@@ -1,0 +1,263 @@
+"""Per-agent output Pydantic schemas.
+
+Each agent declares a Pydantic v2 model for its output. The framework
+validates the LLM's JSON against this model before committing the output.
+A validation failure moves the task to FAILED (the LLM's output was
+malformed; retrying is unlikely to help, so we record the schema error).
+
+The `source` field on measured-value wrappers enforces the "never invent
+metadata / license evidence / QC values / search volumes" rule. A measured
+value without a `source` is rejected by the validator.
+"""
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel, Field, field_validator
+
+
+class SourcedValue(BaseModel):
+    """A measured or verified value with provenance.
+
+    `source` must be one of: ffprobe, ffmpeg, pyscenedetect, phash,
+    pyloudnorm, whisper, web_lookup, human_input, unknown.
+    Values with source='unknown' are allowed only for non-measured fields
+    (the agent's creative judgment, descriptions, suggestions).
+    """
+
+    value: Any
+    source: str = Field(description="Provenance: ffprobe|ffmpeg|pyscenedetect|phash|pyloudnorm|whisper|web_lookup|human_input|unknown")
+    detail: Optional[str] = None
+
+
+VALID_SOURCES = {
+    "ffprobe", "ffmpeg", "pyscenedetect", "phash", "pyloudnorm",
+    "whisper", "web_lookup", "human_input", "unknown",
+}
+
+# Fields whose values MUST come from a deterministic tool (never the LLM).
+# A SourcedValue with source='unknown' or 'human_input' on these fields is rejected.
+HARD_MEASURED_FIELDS = {
+    "duration_seconds", "width", "height", "frame_rate", "audio_channels",
+    "loudness_lufs", "true_peak_dbtp", "sha256", "file_size", "codec",
+    "scene_cuts", "duplicate_of", "checksum", "render_complete",
+}
+
+
+class _BaseAgentOutput(BaseModel):
+    """Common fields on every agent output."""
+
+    agent_id: str
+    schema_version: str = "0.1.0"
+    summary: str = Field(description="One-paragraph summary of what the agent did.")
+    warnings: List[str] = Field(default_factory=list)
+
+
+# ─── A01 Main Orchestrator ─────────────────────────────────────────────────
+
+
+class A01Output(_BaseAgentOutput):
+    agent_id: str = "A01"
+    project_brief: Optional[Dict[str, Any]] = None
+    status_summary: str
+    approval_request: Optional[Dict[str, Any]] = None
+    final_report: Optional[Dict[str, Any]] = None
+
+
+# ─── A02 Footage Analysis ──────────────────────────────────────────────────
+
+
+class MediaItem(BaseModel):
+    """A single media file's analysis entry."""
+
+    file_path: str
+    sha256: str
+    duration_seconds: SourcedValue
+    width: SourcedValue
+    height: SourcedValue
+    frame_rate: SourcedValue
+    audio_tracks: SourcedValue
+    mime: SourcedValue
+    duplicate_of: Optional[SourcedValue] = None
+    scene_cuts: Optional[SourcedValue] = None
+    best_shot_score: Optional[float] = None  # 0..1, agent judgment
+
+
+class A02Output(_BaseAgentOutput):
+    agent_id: str = "A02"
+    media_inventory: List[MediaItem]
+    footage_summary: str
+    recommended_editing_sections: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+# ─── A03 Editing & Storytelling ───────────────────────────────────────────
+
+
+class ShotRef(BaseModel):
+    shot_id: str
+    source_file_id: str  # references a ProjectAsset.sha256 or file_path
+    in_point_seconds: float
+    out_point_seconds: float
+    role: str = Field(description="A-roll | B-roll | cutaway | intro | outro")
+
+
+class A03Output(_BaseAgentOutput):
+    agent_id: str = "A03"
+    editing_blueprint: Dict[str, Any]
+    shots: List[ShotRef]
+    timeline_structure: Dict[str, Any]
+    scene_timing: Dict[str, Any]
+
+
+# ─── A04 Color Grading ─────────────────────────────────────────────────────
+
+
+class A04Output(_BaseAgentOutput):
+    agent_id: str = "A04"
+    color_correction_plan: Dict[str, Any]
+    lut_suggestions: List[Dict[str, Any]]
+    shot_matching_report: Dict[str, Any]
+    highlight_shadow_analysis: Dict[str, Any]
+
+
+# ─── A05 Fusion & Motion Graphics ─────────────────────────────────────────
+
+
+class A05Output(_BaseAgentOutput):
+    agent_id: str = "A05"
+    fusion_workflow: Dict[str, Any]
+    motion_graphics_plan: Dict[str, Any]
+    title_design: Dict[str, Any]
+    template_recommendations: List[Dict[str, Any]]
+
+
+# ─── A06 Audio & Sound Design ──────────────────────────────────────────────
+
+
+class A06Output(_BaseAgentOutput):
+    agent_id: str = "A06"
+    audio_editing_plan: Dict[str, Any]
+    sound_design_blueprint: Dict[str, Any]
+    music_placement: List[Dict[str, Any]]
+    sfx_list: List[Dict[str, Any]]
+    audio_qc: Dict[str, Any]
+    loudness_lufs: Optional[SourcedValue] = None
+    true_peak_dbtp: Optional[SourcedValue] = None
+
+
+# ─── A07 QC & Delivery ────────────────────────────────────────────────────
+
+
+class QCCheck(BaseModel):
+    name: str
+    tool: str = Field(description="ffprobe|ffmpeg|pyloudnorm|sha256|existence")
+    measured: Any
+    threshold: Optional[Any] = None
+    passed: bool
+    detail: Optional[str] = None
+
+
+class A07Output(_BaseAgentOutput):
+    agent_id: str = "A07"
+    qc_report: List[QCCheck]
+    qc_status: str = Field(description="PASS|PASS_WITH_WARNINGS|FAIL|NEEDS_OWNER_REVIEW")
+    technical_errors: List[str] = Field(default_factory=list)
+    delivery_readiness: str
+
+
+# ─── A08 Copyright & Rights ────────────────────────────────────────────────
+
+
+class AssetRights(BaseModel):
+    asset_ref: str
+    rights_state: str = Field(description="CLEARED|CLEARED_WITH_ATTRIBUTION|PENDING|BLOCKED")
+    license_type: Optional[str] = None
+    evidence_pointer: Optional[str] = None
+    attribution_required: bool = False
+    risk_note: Optional[str] = None
+
+
+class A08Output(_BaseAgentOutput):
+    agent_id: str = "A08"
+    rights_report: List[AssetRights]
+    attribution_list: List[str] = Field(default_factory=list)
+    copyright_risk_status: str
+
+
+# ─── A09 Thumbnail & Visual Design ─────────────────────────────────────────
+
+
+class ThumbnailVariation(BaseModel):
+    variation_id: str
+    file_path: str
+    concept: str
+    text_options: List[str]
+    palette: List[str]
+    aspect_ratio: str
+
+
+class A09Output(_BaseAgentOutput):
+    agent_id: str = "A09"
+    thumbnails: List[ThumbnailVariation] = Field(min_length=3, max_length=3)
+    review_report: Dict[str, Any]
+
+
+# ─── A10 SEO & Content Optimization ───────────────────────────────────────
+
+
+class KeywordRow(BaseModel):
+    keyword: str
+    search_volume: Optional[SourcedValue] = None
+    intent: Optional[str] = None
+
+
+class A10Output(_BaseAgentOutput):
+    agent_id: str = "A10"
+    titles: List[str]
+    description: str
+    keywords: List[KeywordRow]
+    tags: List[str]
+    hashtags: List[str]
+    chapters: List[Dict[str, Any]] = Field(
+        description="Each chapter: {title, start_seconds, end_seconds}. "
+                    "Timecodes must come from A03/A07 verified data."
+    )
+    metadata_package: Dict[str, Any]
+
+
+# ─── A11 Social Media & Distribution ───────────────────────────────────────
+
+
+class PlatformPackage(BaseModel):
+    platform: str
+    title: str
+    description: str
+    tags: List[str]
+    hashtags: List[str]
+    category: Optional[str] = None
+    thumbnail_ref: Optional[str] = None
+    video_file_ref: str
+
+
+class A11Output(_BaseAgentOutput):
+    agent_id: str = "A11"
+    platform_packages: List[PlatformPackage]
+    manual_delivery_path: Optional[str] = None
+    publishing_checklist: Dict[str, Any]
+
+
+# ─── Registry ───────────────────────────────────────────────────────────────
+
+AGENT_OUTPUT_MODELS = {
+    "A01": A01Output,
+    "A02": A02Output,
+    "A03": A03Output,
+    "A04": A04Output,
+    "A05": A05Output,
+    "A06": A06Output,
+    "A07": A07Output,
+    "A08": A08Output,
+    "A09": A09Output,
+    "A10": A10Output,
+    "A11": A11Output,
+}

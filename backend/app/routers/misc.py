@@ -1,0 +1,163 @@
+"""Agent configs + errors + events + controller poll router.
+
+Agent configs are read-only for viewers; only the owner can edit them.
+The controller-poll endpoint is for the editing workstation's Resolve
+Controller (HTTPS polling with a service token).
+"""
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from app.auth.rbac import CurrentUser, get_current_user, require_owner, require_viewer
+from app.config import get_settings
+from app.db.base import get_db
+from app.db.models import AgentConfig, Error, Event
+
+# ─── Agent configs ─────────────────────────────────────────────────────────
+
+agents_router = APIRouter(prefix="/agents", tags=["agents"])
+
+
+class AgentConfigResponse(BaseModel):
+    id: int
+    agent_id: str
+    version: str
+    model_id: str
+    schema_version: str
+    max_tokens: int
+    temperature: float
+    is_active: bool
+
+
+@agents_router.get("", response_model=List[AgentConfigResponse])
+def list_agent_configs(
+    user: CurrentUser = Depends(require_viewer),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(AgentConfig).filter(AgentConfig.is_active.is_(True)).order_by(AgentConfig.agent_id).all()
+    return [
+        AgentConfigResponse(
+            id=r.id,
+            agent_id=r.agent_id,
+            version=r.version,
+            model_id=r.model_id,
+            schema_version=r.schema_version,
+            max_tokens=r.max_tokens,
+            temperature=r.temperature,
+            is_active=r.is_active,
+        )
+        for r in rows
+    ]
+
+
+# ─── Errors ────────────────────────────────────────────────────────────────
+
+errors_router = APIRouter(prefix="/errors", tags=["errors"])
+
+
+class ErrorResponse(BaseModel):
+    id: int
+    project_id: Optional[str] = None
+    task_id: Optional[str] = None
+    error_type: str
+    message: str
+    retry_count: int
+    created_at: str
+
+
+@errors_router.get("", response_model=List[ErrorResponse])
+def list_errors(
+    project_id: Optional[str] = None,
+    user: CurrentUser = Depends(require_viewer),
+    db: Session = Depends(get_db),
+):
+    q = db.query(Error)
+    if project_id:
+        q = q.filter(Error.project_id == project_id)
+    rows = q.order_by(Error.created_at.desc()).limit(200).all()
+    return [
+        ErrorResponse(
+            id=r.id,
+            project_id=r.project_id,
+            task_id=r.task_id,
+            error_type=r.error_type,
+            message=r.message,
+            retry_count=r.retry_count,
+            created_at=r.created_at.isoformat(),
+        )
+        for r in rows
+    ]
+
+
+# ─── Events (audit log) ────────────────────────────────────────────────────
+
+events_router = APIRouter(prefix="/events", tags=["events"])
+
+
+class EventResponse(BaseModel):
+    id: int
+    project_id: Optional[str] = None
+    task_id: Optional[str] = None
+    event_type: str
+    from_state: Optional[str] = None
+    to_state: Optional[str] = None
+    by: Optional[str] = None
+    reason: Optional[str] = None
+    created_at: str
+
+
+@events_router.get("", response_model=List[EventResponse])
+def list_events(
+    project_id: Optional[str] = None,
+    user: CurrentUser = Depends(require_viewer),
+    db: Session = Depends(get_db),
+):
+    q = db.query(Event)
+    if project_id:
+        q = q.filter(Event.project_id == project_id)
+    rows = q.order_by(Event.created_at.desc()).limit(500).all()
+    return [
+        EventResponse(
+            id=r.id,
+            project_id=r.project_id,
+            task_id=r.task_id,
+            event_type=r.event_type,
+            from_state=r.from_state,
+            to_state=r.to_state,
+            by=r.by,
+            reason=r.reason,
+            created_at=r.created_at.isoformat(),
+        )
+        for r in rows
+    ]
+
+
+# ─── Controller poll (editing workstation) ───────────────────────────────
+
+controller_router = APIRouter(prefix="/controller", tags=["controller"])
+
+
+class ControllerHeartbeatResponse(BaseModel):
+    ok: bool
+    resolve_api_verified: bool
+
+
+@controller_router.get("/heartbeat", response_model=ControllerHeartbeatResponse)
+def controller_heartbeat(
+    x_service_token: Optional[str] = Header(None, alias="X-Service-Token"),
+):
+    """The Resolve Controller polls this to confirm the backend is reachable
+    and to learn whether the on-station Resolve API has been verified.
+
+    The controller presents the service token. The backend does NOT expose
+    an inbound port to the workstation; the workstation polls.
+    """
+    settings = get_settings()
+    if not x_service_token or x_service_token != settings.CONTROLLER_SERVICE_TOKEN:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid service token")
+    # Phase 2: the verified status is False until Phase 3's probe runs.
+    return ControllerHeartbeatResponse(ok=True, resolve_api_verified=False)

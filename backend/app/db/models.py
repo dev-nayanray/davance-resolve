@@ -1,0 +1,359 @@
+"""SQLAlchemy 2 models for the 11 core tables.
+
+Tables:
+    users, projects, project_assets, tasks, agent_configs, agent_outputs,
+    approvals, renders, publications, errors, events
+
+Hard rules enforced here:
+  - `tasks.idempotency_key` is UNIQUE (duplicate prevention).
+  - `events` and `errors` are append-only (application never UPDATEs/DELETEs).
+  - Original-media folders cannot be written to (enforced at the service
+    layer; the Media Engine opens originals read-only).
+  - Secrets are NEVER stored in any column. API keys and OAuth tokens live
+    only in the PublisherWorker / LLM client environment.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from enum import Enum
+from typing import Any, Dict, Optional
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    Enum as SAEnum,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.base import Base
+from app.db.types import JsonBIfPostgresElseJson
+from app.workflow.states import ProjectStatus, TaskStatus
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# ─── Enums specific to models (not workflow states) ────────────────────────
+
+
+class UserRole(str, Enum):
+    OWNER = "owner"
+    EDITOR = "editor"
+    VIEWER = "viewer"
+    SERVICE = "service"
+
+
+class ApprovalType(str, Enum):
+    EDITING_PLAN = "editing_plan"
+    FINAL_RIGHTS_REVIEW = "final_rights_review"
+    FINAL_RENDER = "final_render"
+    PACKAGE = "package"
+    PUBLISH = "publish"
+    COLOR_GRADE = "color_grade"
+    AUDIO_MIX = "audio_mix"
+
+
+class ApprovalDecision(str, Enum):
+    APPROVE = "APPROVE"
+    REQUEST_CHANGES = "REQUEST_CHANGES"
+    REJECT = "REJECT"
+
+
+class RightsState(str, Enum):
+    CLEARED = "CLEARED"
+    CLEARED_WITH_ATTRIBUTION = "CLEARED_WITH_ATTRIBUTION"
+    PENDING = "PENDING"
+    BLOCKED = "BLOCKED"
+
+
+class QCStatus(str, Enum):
+    PASS = "PASS"
+    PASS_WITH_WARNINGS = "PASS_WITH_WARNINGS"
+    FAIL = "FAIL"
+    NEEDS_OWNER_REVIEW = "NEEDS_OWNER_REVIEW"
+
+
+class PublishStatus(str, Enum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    PUBLISHED = "published"
+    MANUAL = "manual"
+    SCHEDULED = "scheduled"
+    FAILED = "failed"
+
+
+class ValidationStatus(str, Enum):
+    VALID = "VALID"
+    INVALID = "INVALID"
+    SKIPPED = "SKIPPED"
+
+
+# ─── 1. users ───────────────────────────────────────────────────────────────
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
+    role: Mapped[UserRole] = mapped_column(SAEnum(UserRole), nullable=False, default=UserRole.VIEWER)
+    hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+    display_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # Relationship: projects owned by this user
+    projects: Mapped[list["Project"]] = relationship(back_populates="owner")
+
+
+# ─── 2. projects ───────────────────────────────────────────────────────────
+
+
+class Project(Base):
+    __tablename__ = "projects"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)  # UUID
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    slug: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
+    type: Mapped[str] = mapped_column(String(64), nullable=False)  # youtube_essay, short, documentary...
+    status: Mapped[ProjectStatus] = mapped_column(
+        SAEnum(ProjectStatus), nullable=False, default=ProjectStatus.CREATED
+    )
+    owner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    target_platforms: Mapped[Optional[Dict[str, Any]]] = mapped_column(JsonBIfPostgresElseJson, nullable=True)
+    target_duration: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # seconds
+    aspect_ratio: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)  # "16:9", "9:16"
+    frame_rate: Mapped[Optional[float]] = mapped_column(Float, nullable=True)  # 23.976, 24, 25, 29.97, 30, 60...
+    resolution: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)  # "1920x1080"
+    brief: Mapped[Optional[Dict[str, Any]]] = mapped_column(JsonBIfPostgresElseJson, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+    )
+
+    owner: Mapped[Optional[User]] = relationship(back_populates="projects")
+    assets: Mapped[list["ProjectAsset"]] = relationship(back_populates="project", cascade="all, delete-orphan")
+    tasks: Mapped[list["Task"]] = relationship(back_populates="project", cascade="all, delete-orphan")
+
+    __table_args__ = (Index("ix_projects_status", "status"),)
+
+
+# ─── 3. project_assets ─────────────────────────────────────────────────────
+
+
+class ProjectAsset(Base):
+    __tablename__ = "project_assets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    folder: Mapped[str] = mapped_column(String(32), nullable=False)  # "02_Raw_Footage" etc.
+    file_path: Mapped[str] = mapped_column(String(1024), nullable=False)
+    sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    size: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)  # bytes
+    mime: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    rights_state: Mapped[RightsState] = mapped_column(
+        SAEnum(RightsState), nullable=False, default=RightsState.PENDING
+    )
+    evidence_pointer: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
+    attribution: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    metadata_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JsonBIfPostgresElseJson, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+    project: Mapped[Project] = relationship(back_populates="assets")
+
+    __table_args__ = (
+        UniqueConstraint("project_id", "file_path", name="uq_project_asset_path"),
+        Index("ix_project_assets_rights", "rights_state"),
+    )
+
+
+# ─── 4. tasks ──────────────────────────────────────────────────────────────
+
+
+class Task(Base):
+    __tablename__ = "tasks"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)  # UUID
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    stage: Mapped[int] = mapped_column(Integer, nullable=False)  # WorkflowStage value
+    stage_name: Mapped[str] = mapped_column(String(64), nullable=False)  # human-readable
+    agent_id: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)  # "A01".."A11" or null for gates
+    status: Mapped[TaskStatus] = mapped_column(
+        SAEnum(TaskStatus), nullable=False, default=TaskStatus.PENDING, index=True
+    )
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    input_version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    output_id: Mapped[Optional[int]] = mapped_column(ForeignKey("agent_outputs.id"), nullable=True)
+    approval_id: Mapped[Optional[int]] = mapped_column(ForeignKey("approvals.id"), nullable=True)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    correction_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+    )
+
+    project: Mapped[Project] = relationship(back_populates="tasks")
+    output: Mapped[Optional["AgentOutput"]] = relationship(foreign_keys=[output_id])
+    approval: Mapped[Optional["Approval"]] = relationship(foreign_keys=[approval_id])
+
+    __table_args__ = (
+        Index("ix_tasks_project_stage", "project_id", "stage"),
+        Index("ix_tasks_status_heartbeat", "status", "heartbeat_at"),
+    )
+
+
+# ─── 5. agent_configs ──────────────────────────────────────────────────────
+
+
+class AgentConfig(Base):
+    __tablename__ = "agent_configs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    agent_id: Mapped[str] = mapped_column(String(8), nullable=False, index=True)  # "A01".."A11"
+    version: Mapped[str] = mapped_column(String(32), nullable=False)  # semver-ish
+    system_prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    schema_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    model_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    max_tokens: Mapped[int] = mapped_column(Integer, default=2048, nullable=False)
+    temperature: Mapped[float] = mapped_column(Float, default=0.2, nullable=False)
+    tool_allow_list: Mapped[Dict[str, Any]] = mapped_column(JsonBIfPostgresElseJson, nullable=False, default=dict)
+    permission_scope: Mapped[Dict[str, Any]] = mapped_column(JsonBIfPostgresElseJson, nullable=False, default=dict)
+    cost_cap_per_run_usd: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    cost_cap_per_project_usd: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    retry_policy: Mapped[Dict[str, Any]] = mapped_column(JsonBIfPostgresElseJson, nullable=False, default=dict)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+    __table_args__ = (UniqueConstraint("agent_id", "version", name="uq_agent_config_version"),)
+
+
+# ─── 6. agent_outputs ──────────────────────────────────────────────────────
+
+
+class AgentOutput(Base):
+    __tablename__ = "agent_outputs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("tasks.id", ondelete="SET NULL", use_alter=True), nullable=True
+    )
+    agent_id: Mapped[str] = mapped_column(String(8), nullable=False, index=True)
+    config_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    input_version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    output_json: Mapped[Dict[str, Any]] = mapped_column(JsonBIfPostgresElseJson, nullable=False)
+    validation_status: Mapped[ValidationStatus] = mapped_column(
+        SAEnum(ValidationStatus), nullable=False, default=ValidationStatus.VALID
+    )
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+# ─── 7. approvals ──────────────────────────────────────────────────────────
+
+
+class Approval(Base):
+    __tablename__ = "approvals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    approval_type: Mapped[ApprovalType] = mapped_column(SAEnum(ApprovalType), nullable=False)
+    artifact_ref: Mapped[str] = mapped_column(String(128), nullable=False)  # e.g. "agent_outputs:42:v3"
+    artifact_version: Mapped[str] = mapped_column(String(64), nullable=False)  # exact version approved
+    decision: Mapped[ApprovalDecision] = mapped_column(SAEnum(ApprovalDecision), nullable=False)
+    comments: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    decided_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+# ─── 8. renders ────────────────────────────────────────────────────────────
+
+
+class Render(Base):
+    __tablename__ = "renders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id: Mapped[Optional[str]] = mapped_column(ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True)
+    preset: Mapped[str] = mapped_column(String(32), nullable=False)  # youtube_16x9, shorts_9x16, master
+    file_path: Mapped[str] = mapped_column(String(1024), nullable=False)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)  # {slug}_vNN_preset.mp4
+    sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    size: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    duration_seconds: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    codec: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    width: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    height: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    fps: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    qc_status: Mapped[Optional[QCStatus]] = mapped_column(SAEnum(QCStatus), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+# ─── 9. publications ───────────────────────────────────────────────────────
+
+
+class Publication(Base):
+    __tablename__ = "publications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    platform: Mapped[str] = mapped_column(String(32), nullable=False)  # youtube, facebook, instagram
+    package_path: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
+    publish_status: Mapped[PublishStatus] = mapped_column(
+        SAEnum(PublishStatus), nullable=False, default=PublishStatus.PENDING
+    )
+    scheduled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    published_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    platform_video_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+# ─── 10. errors (append-only) ─────────────────────────────────────────────
+
+
+class Error(Base):
+    __tablename__ = "errors"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[Optional[str]] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True)
+    task_id: Mapped[Optional[str]] = mapped_column(ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True, index=True)
+    error_type: Mapped[str] = mapped_column(String(64), nullable=False)  # missing_media, agent_failure...
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    context: Mapped[Optional[Dict[str, Any]]] = mapped_column(JsonBIfPostgresElseJson, nullable=True)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+# ─── 11. events (append-only audit log) ───────────────────────────────────
+
+
+class Event(Base):
+    __tablename__ = "events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[Optional[str]] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True)
+    task_id: Mapped[Optional[str]] = mapped_column(ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True, index=True)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)  # task_transition, approval, controller_call...
+    from_state: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    to_state: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)  # user email or "worker" or "system"
+    reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
