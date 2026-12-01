@@ -1,0 +1,71 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+
+# Platform-managed sandbox folders (not part of the project repo)
+upload/
+download/
+skills/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+.turbo/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# Media & project artifacts (never commit media; lives on the editing workstation / NAS)
+*.drp
+*.dra
+*.mp4
+*.mov
+*.mxf
+*.mkv
+*.avi
+*.wav
+*.aiff
+*.flac
+02_Raw_Footage/
+08_Proxy_Media/
+09_Exports/
+10_Thumbnails/
+14_Archive/
+
+# Logs
+*.log
+logs/
+
+# Local DB / Redis snapshots (dev only)
+*.sqlite
+*.sqlite3
+*.db
+dump.rdb
