@@ -3,6 +3,45 @@
 All notable changes to the Davance Resolve with AI Assistant project are documented here.
 The system is built phase by phase; each phase has an exit gate that must pass (and be owner-approved) before the next phase begins.
 
+## [Phase L3] — 2026-12-02 — Real OpenAI provider implemented
+
+**Status:** COMPLETE — the OpenAI provider is no longer a stub. It calls the real Chat Completions API with structured JSON output + vision + cost tracking + retry. 136 tests passing. The owner can switch from mock to real AI by setting `LLM_PROVIDER=openai` + `LLM_API_KEY`.
+
+### Updated — OpenAI provider (`backend/app/ai/client.py`)
+The `OpenAILLMProvider.structured()` method now calls the real OpenAI Chat Completions API:
+- **Structured JSON output**: `response_format: { type: "json_object" }` — the LLM's response is parsed as JSON + validated against the agent's Pydantic model.
+- **Schema injection**: the Pydantic model's JSON schema is injected into the system prompt so the LLM knows the expected output structure. The measured facts are also included with the instruction "use these; never invent measured values."
+- **Vision support**: when `images` are passed (file paths), the user message content is a list of content blocks — text + base64-encoded `image_url` blocks. This is used by A02 (frame analysis), A04 (scopes), A09 (thumbnail design).
+- **Cost tracking**: per-model cost table (`_COST_PER_1M` — gpt-4o, gpt-4o-mini, gpt-4-turbo, gpt-4, gpt-3.5-turbo). The cost is computed from `prompt_tokens` + `completion_tokens` and returned in the `LLMResult.cost_usd`.
+- **Retry with exponential backoff**: 3 attempts on 429 (rate limit) / 5xx (server error) / timeout. Backoff: 1s, 2s, 4s. Non-retryable 4xx (e.g. 401 invalid key) returns immediately.
+- **Error handling**: JSON parse failure → `ok=False` with the raw output. Schema validation failure → `ok=False` with the schema errors. HTTP error → `ok=False` with the status code + response body. All errors include the token usage (if available) + the duration.
+- **Configurable base URL**: the `base_url` parameter defaults to `https://api.openai.com/v1` but can be overridden for Azure OpenAI or a local proxy.
+
+### Tests
+- 9 new tests in `test_openai_provider.py` (all with mocked httpx — no real API calls):
+  - Calls POST /chat/completions with the right body.
+  - Tracks cost from token usage + the model's rate.
+  - Includes the JSON schema + facts in the system prompt.
+  - Vision: image content blocks are included when images are passed.
+  - Retry on 429 with exponential backoff (3 attempts, 3rd succeeds).
+  - Non-retryable 4xx (401) returns immediately.
+  - Schema validation failure → ok=False with schema errors.
+  - JSON parse failure → ok=False.
+  - Timeout retries (3 attempts, all timeout → ok=False).
+- Full suite: **136 tests passing** (127 + 9 OpenAI provider).
+
+### What this means
+The owner can now use REAL AI for the creative fields:
+```bash
+# In .env:
+LLM_PROVIDER=openai
+LLM_MODEL=gpt-4o-mini  # or gpt-4o for higher quality
+LLM_API_KEY=sk-...your-key...
+```
+The system will call the OpenAI API for A01 (brief), A02 (best-shot score), A03 (editing blueprint), A04 (LUT selection), A09 (thumbnail concepts), A10 (titles/description) — with structured JSON output, cost tracking, and automatic retry. No code change needed.
+
+---
+
 ## [Phase L2] — 2026-12-02 — 5 more agents wired to the LLM
 
 **Status:** COMPLETE — A01, A02, A04, A09, A10 now use the LLM for their creative fields. 127 tests passing. 6 of 11 agents are now AI-assisted.

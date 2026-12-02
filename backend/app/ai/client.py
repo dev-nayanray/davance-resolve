@@ -352,22 +352,41 @@ class MockLLMProvider(LLMProvider):
 
 
 class OpenAILLMProvider(LLMProvider):
-    """OpenAI provider (stub — ready for when the owner provides an API key).
+    """OpenAI provider — calls the Chat Completions API with structured JSON output.
 
     When LLM_PROVIDER=openai + LLM_API_KEY are set, this provider calls the
-    OpenAI API with structured JSON output (response_format json_object)
-    + vision (image_url content blocks). The output is validated against
-    the Pydantic model; a validation failure moves the task to FAILED.
+    OpenAI Chat Completions API with:
+      - `response_format: { type: "json_object" }` for structured JSON output.
+      - Vision support (image_url content blocks with base64-encoded images).
+      - The Pydantic model's JSON schema injected into the system prompt so
+        the LLM knows the expected output structure.
+      - Token usage + cost tracking in the LLMResult.
+      - Retry with exponential backoff on 429 / 5xx (3 attempts).
 
-    The actual API call is implemented when the owner provides an API key
-    (a config change, not a code change).
+    The output is parsed as JSON + validated against the Pydantic model.
+    A validation failure returns `ok=False` with the schema errors (the
+    agent framework moves the task to FAILED — no retry, because the output
+    is wrong, not transient).
+
+    Cost tracking: uses a simple per-model cost table (prompt + completion
+    tokens × the per-million rate). The owner can adjust the rates.
     """
 
     name = "openai"
 
-    def __init__(self, api_key: str, model: str = "gpt-4o"):
+    # Cost per 1M tokens (USD), as of late 2025. Adjust as needed.
+    _COST_PER_1M = {
+        "gpt-4o": {"prompt": 2.50, "completion": 10.00},
+        "gpt-4o-mini": {"prompt": 0.15, "completion": 0.60},
+        "gpt-4-turbo": {"prompt": 10.00, "completion": 30.00},
+        "gpt-4": {"prompt": 30.00, "completion": 60.00},
+        "gpt-3.5-turbo": {"prompt": 0.50, "completion": 1.50},
+    }
+
+    def __init__(self, api_key: str, model: str = "gpt-4o", base_url: str = "https://api.openai.com/v1"):
         self._api_key = api_key
         self._model = model
+        self._base_url = base_url.rstrip("/")
 
     def structured(
         self,
@@ -379,11 +398,141 @@ class OpenAILLMProvider(LLMProvider):
         max_tokens: int = 2048,
         temperature: float = 0.2,
     ) -> LLMResult:
+        import json as _json
+        import base64
+        import httpx
+        import time as _time
+
+        start = _time.monotonic()
+        facts = facts or {}
+
+        # Build the system prompt: the agent's role + the JSON schema.
+        schema = output_model.model_json_schema()
+        schema_str = _json.dumps(schema, indent=2, default=str)
+        full_system = (
+            f"{system_prompt}\n\n"
+            f"You MUST respond with a single JSON object that matches this schema:\n"
+            f"{schema_str}\n\n"
+            f"Measured facts (use these; never invent measured values):\n"
+            f"{_json.dumps(facts, default=str, indent=2)}\n"
+        )
+
+        # Build the messages: system + user (with optional image content blocks).
+        messages: List[Dict[str, Any]] = [{"role": "system", "content": full_system}]
+
+        # Build the user message content (text + optional images).
+        if images:
+            # Vision: the user content is a list of content blocks.
+            content: List[Dict[str, Any]] = [{"type": "text", "text": user_prompt}]
+            for img_path in images:
+                try:
+                    with open(img_path, "rb") as f:
+                        img_data = base64.b64encode(f.read()).decode("utf-8")
+                    # Detect the MIME type from the extension.
+                    ext = img_path.rsplit(".", 1)[-1].lower() if "." in img_path else "jpeg"
+                    mime = f"image/{ext}" if ext in {"png", "jpeg", "jpg", "gif", "webp"} else "image/jpeg"
+                    content.append({
+                        "type": "image_url",
+                        "image_url": {"url": f"data:{mime};base64,{img_data}"},
+                    })
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(f"failed to load image {img_path}: {exc!r}")
+            messages.append({"role": "user", "content": content})
+        else:
+            messages.append({"role": "user", "content": user_prompt})
+
+        # Build the request body.
+        body = {
+            "model": self._model,
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "response_format": {"type": "json_object"},
+        }
+
+        # Call the API with retry on 429 / 5xx.
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+        }
+        url = f"{self._base_url}/chat/completions"
+
+        last_error: Optional[str] = None
+        for attempt in range(3):
+            try:
+                resp = httpx.post(url, json=body, headers=headers, timeout=60)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    # Extract the content + usage.
+                    content_str = data["choices"][0]["message"]["content"]
+                    usage = data.get("usage", {})
+                    prompt_tokens = usage.get("prompt_tokens", 0)
+                    completion_tokens = usage.get("completion_tokens", 0)
+
+                    # Parse the JSON content.
+                    try:
+                        raw = _json.loads(content_str)
+                    except _json.JSONDecodeError as exc:
+                        return LLMResult(
+                            ok=False, error=f"JSON parse error: {exc!r}", raw_output=content_str,
+                            prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
+                            duration_ms=int((_time.monotonic() - start) * 1000),
+                            provider=self.name, model=self._model,
+                        )
+
+                    # Validate against the Pydantic model.
+                    try:
+                        output = output_model.model_validate(raw)
+                    except ValidationError as exc:
+                        return LLMResult(
+                            ok=False, error=f"schema error: {exc.errors()[:3]}",
+                            raw_output=content_str,
+                            prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
+                            duration_ms=int((_time.monotonic() - start) * 1000),
+                            provider=self.name, model=self._model,
+                        )
+
+                    # Compute cost.
+                    cost = self._compute_cost(prompt_tokens, completion_tokens)
+
+                    return LLMResult(
+                        ok=True, output=output, raw_output=content_str,
+                        prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
+                        cost_usd=cost,
+                        duration_ms=int((_time.monotonic() - start) * 1000),
+                        provider=self.name, model=self._model,
+                    )
+                elif resp.status_code == 429 or resp.status_code >= 500:
+                    # Retryable: rate limit or server error.
+                    last_error = f"HTTP {resp.status_code}: {resp.text[:200]}"
+                    wait = 2 ** attempt  # 1s, 2s, 4s
+                    logger.warning(f"OpenAI API {resp.status_code}; retrying in {wait}s (attempt {attempt+1}/3)")
+                    _time.sleep(wait)
+                else:
+                    # Non-retryable (4xx other than 429).
+                    return LLMResult(
+                        ok=False,
+                        error=f"HTTP {resp.status_code}: {resp.text[:200]}",
+                        duration_ms=int((_time.monotonic() - start) * 1000),
+                        provider=self.name, model=self._model,
+                    )
+            except httpx.TimeoutException:
+                last_error = "timeout"
+                _time.sleep(2 ** attempt)
+            except Exception as exc:  # noqa: BLE001
+                last_error = f"exception: {exc!r}"
+                _time.sleep(2 ** attempt)
+
         return LLMResult(
-            ok=False,
-            error="OpenAI provider not yet implemented (set LLM_PROVIDER=mock to use the mock)",
+            ok=False, error=last_error or "unknown error after 3 retries",
+            duration_ms=int((_time.monotonic() - start) * 1000),
             provider=self.name, model=self._model,
         )
+
+    def _compute_cost(self, prompt_tokens: int, completion_tokens: int) -> float:
+        """Compute the USD cost from token usage."""
+        rates = self._COST_PER_1M.get(self._model, self._COST_PER_1M["gpt-4o"])
+        return (prompt_tokens / 1_000_000) * rates["prompt"] + (completion_tokens / 1_000_000) * rates["completion"]
 
 
 # ─── Client singleton ─────────────────────────────────────────────────────
