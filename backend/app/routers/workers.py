@@ -214,11 +214,12 @@ def fail_task(
 def _build_agent_input(db: Session, task: Task) -> Dict[str, Any]:
     """Build the input dict for the agent from the project state.
 
-    Phase 2: returns a minimal dict with the project brief and the upstream
-    agent outputs (by stage). Phase 3 will add real media inventory, footage
-    analysis, etc., pulled from the database and the media engine.
+    Phase 3: pulls real data — for A02, the scanned files from
+    `project_assets`; for A03, the A02 `media_inventory`; for A08, the
+    asset registry. The agent receives real, measured data, not synthetic
+    placeholders.
     """
-    from app.db.models import AgentOutput, Project
+    from app.db.models import AgentOutput, Project, ProjectAsset
     from app.workflow.stages import WorkflowStage
 
     project = db.get(Project, task.project_id)
@@ -233,6 +234,26 @@ def _build_agent_input(db: Session, task: Task) -> Dict[str, Any]:
             "resolution": project.resolution,
             **(project.brief or {}),
         }
+        # For A02 (Media Scan / Footage Analysis), pass the real scanned files.
+        if task.agent_id == "A02":
+            assets = db.query(ProjectAsset).filter(ProjectAsset.project_id == task.project_id).all()
+            input_data["files"] = [
+                {"file_path": a.file_path, "sha256": a.sha256 or ""}
+                for a in assets
+                if a.folder in {"02_Raw_Footage", "03_Audio", "04_Images", "05_Stock_Media"}
+            ]
+        # For A08 (Rights Intake / Final Rights Review), pass the asset registry.
+        if task.agent_id == "A08":
+            assets = db.query(ProjectAsset).filter(ProjectAsset.project_id == task.project_id).all()
+            input_data["assets"] = [
+                {
+                    "asset_ref": a.file_path,
+                    "license_type": (a.metadata_json or {}).get("license_type"),
+                    "evidence_pointer": a.evidence_pointer,
+                    "commercial_use": (a.metadata_json or {}).get("commercial_use", True),
+                }
+                for a in assets
+            ]
     # Pull upstream agent outputs for this project (latest per stage).
     upstream = (
         db.query(AgentOutput)
@@ -253,6 +274,4 @@ def _build_agent_input(db: Session, task: Task) -> Dict[str, Any]:
             input_data["media_inventory"] = out.output_json.get("media_inventory", [])
         elif stage_name == "editing_plan":
             input_data["editing_plan"] = out.output_json
-        elif stage_name == "rights_intake":
-            input_data["assets"] = out.output_json.get("rights_report", [])
     return input_data

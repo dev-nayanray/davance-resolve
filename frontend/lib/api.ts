@@ -175,4 +175,20 @@ export const api = {
   listErrors: (projectId?: string) =>
     apiFetch<ErrorRow[]>(`/errors${projectId ? `?project_id=${projectId}` : ""}`),
   listAgentConfigs: () => apiFetch<any[]>("/agents"),
+  // ─── Phase 3: Media Engine ───────────────────────────────────────────────
+  listAssets: (projectId: string) => apiFetch<any[]>(`/projects/${projectId}/assets`),
+  mediaIntake: (projectId: string, projectRoot: string) =>
+    apiFetch<any>(`/projects/${projectId}/media_intake`, {
+      method: "POST",
+      body: JSON.stringify({ project_root: projectRoot }),
+    }),
+  updateAssetRights: (
+    projectId: string,
+    assetId: number,
+    data: { license_type?: string; evidence_pointer?: string; commercial_use?: boolean; attribution?: string },
+  ) =>
+    apiFetch<any>(`/projects/${projectId}/assets/${assetId}`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    }),
 };

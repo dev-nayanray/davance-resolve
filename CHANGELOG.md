@@ -3,9 +3,110 @@
 All notable changes to the Davance Resolve with AI Assistant project are documented here.
 The system is built phase by phase; each phase has an exit gate that must pass (and be owner-approved) before the next phase begins.
 
+## [Phase 3] — 2026-12-02 — Media Intake, Analysis, Editing Plan, Resolve Timeline MVP
+
+**Status:** IN PROGRESS (Media Engine + real agents + OTIO + Resolve Controller code complete + tested on dev sandbox; Gate A pending on-station verification by owner).
+
+### Added — Media Engine (`backend/app/media/`)
+- `engine.py` — real implementations:
+  - `extract_metadata()` — FFprobe → duration, width, height, fps, audio tracks; every measured value carries `source: "ffprobe"`.
+  - `compute_sha256()` — streaming SHA-256 (1 MB chunks).
+  - `compute_phash()` — Pillow + imagehash perceptual hash for duplicate detection.
+  - `detect_scenes()` — PySceneDetect ContentDetector; returns cut times.
+  - `generate_proxy()` — 720p H.264 + mono AAC proxy to 08_Proxy_Media (originals NOT modified).
+  - `extract_frame()` — low-res JPEG frame to 06_AI_Assets for vision input.
+  - `transcribe_audio()` — faster-whisper on the proxy (NOT the original).
+  - `scan_folder()` — walks 02_Raw_Footage/03_Audio/04_Images/05_Stock_Media (originals read-only).
+  - `init_project_folders()` — creates the 14 standard folders; chmod 0555 on originals.
+- `otio_export.py` — OpenTimelineIO exporter: A03 editing blueprint → `.otio` file in 07_Resolve_Project.
+
+### Added — Real agents (`backend/app/agents/`)
+- `a02_real.py` — A02 Footage Analysis: uses Media Engine; produces schema-valid A02Output with per-field `source` provenance (ffprobe, pyscenedetect, phash); handles corrupt files gracefully.
+- `a03_real.py` — A03 Editing & Storytelling: produces a deterministic blueprint with per-shot ID + sha256 + timecode provenance; the source-of-truth validator enforces that every shot references a real source file.
+- `a08_real.py` — A08 Copyright & Rights: deterministic rights rules; CLEARED requires recognized license + non-empty evidence file present on disk; non-commercial license in commercial project → BLOCKED; unrecognized license → PENDING. NO legal guarantee.
+- `synthetic.py` — updated the registry: A02, A03, A08 now use the real implementations; A01, A04–A07, A09–A11 still use synthetic stubs (replaced in later phases).
+
+### Added — Resolve Controller (editing workstation package, `resolve_controller/`)
+- `README.md` — full setup instructions for the editing workstation.
+- `.env.example` — controller configuration.
+- `requirements.txt` — `requests`, `loguru` (DaVinciResolveScript is provided by Resolve, not pip).
+- `probe/verify_api.py` — the one-time API verification probe: imports DaVinciResolveScript, prints the version, lists methods on the major API objects, optionally creates a test project, exports a `.drp` backup, writes `RESOLVE_API_VERIFIED.json`. The probe does NOT delete anything.
+- `controller/adapter.py` — the Resolve adapter with the 15-command allow-list (NO delete), per-command `.drp` backup for critical commands, defensive `Result` type, save-after-each-command.
+- `controller/main.py` — the polling service: polls `GET /controller/pending_commands` every 2s, executes one command at a time, posts the result to `POST /controller/result`. Stays in stub mode (returns `ok=False, error='resolve-api-not-verified'`) until `RESOLVE_API_VERIFIED.json` exists.
+
+### Added — Backend Resolve Controller client (`backend/app/resolve/`)
+- `client.py` — `ResolveControllerClient` enqueues commands (stored as `events` rows with `event_type='controller_command'`) and polls for results. The 15-command allow-list mirrors the controller's. NO delete command.
+- `__init__.py`.
+
+### Added — Backend routers
+- `projects.py` — added:
+  - `POST /projects/{id}/media_intake` — scans the project's media folders (02_Raw_Footage, 03_Audio, 04_Images, 05_Stock_Media), creates `project_assets` rows with sha256 + size. Editor+ only.
+  - `GET /projects/{id}/assets` — list a project's assets (folder, sha256, size, rights_state). Viewer+.
+  - `PATCH /projects/{id}/assets/{asset_id}` — owner-only: update an asset's license_type + evidence_pointer + commercial_use + attribution. A08 reads this metadata.
+- `workers.py` — updated `_build_agent_input()` to pass real data: for A02, the scanned files from `project_assets`; for A08, the asset registry with license metadata.
+- `misc.py` — added:
+  - `GET /controller/pending_commands` — the controller polls this (service token) to get the next command.
+  - `POST /controller/result` — the controller posts the result; the backend marks the command done and appends a `controller_result` event.
+
+### Added — Frontend
+- `app/projects/[id]/assets/page.tsx` — Assets & Rights page: run Media Intake, list assets grouped by folder, show rights_state badges. Editor+ can run intake; owner can update rights.
+- `lib/api.ts` — added `listAssets`, `mediaIntake`, `updateAssetRights` API calls.
+- `app/projects/[id]/page.tsx` — added a link to the Assets & Rights page.
+
+### Added — Documentation
+- `docs/RESOLVE_INTEGRATION.md` — the full Phase 3 Resolve integration contract: architecture, the 5 setup steps (install Python, configure Resolve's scripting env, run the probe, configure the controller, run the controller), the 15-command allow-list (no delete), what the controller does NOT do, known public Resolve API issues, the 8 UNKNOWNs that must be verified on-station, the Gate A exit criteria, the file inventory.
+
+### Tests
+- 18 new Phase 3 tests in `test_phase3.py`:
+  - FFprobe metadata extraction (sourced values, audio-only file has no video stream).
+  - SHA-256 stability; pHash returns a hex string.
+  - PySceneDetect scene cuts.
+  - Folder scan (walks originals read-only).
+  - Engine rejects writes to original-media folders.
+  - A02 real agent: produces a valid output from real media; handles corrupt files gracefully.
+  - A03 real agent: produces a blueprint with real shot provenance; handles no-usable-footage.
+  - A08 rights rules: CLEARED requires recognized license + evidence file; PENDING for missing evidence / unrecognized license; BLOCKED for non-commercial in commercial project.
+  - OTIO export: writes a valid .otio file with the right clip count.
+  - End-to-end: A02 → A03 → OTIO export on real media.
+- Full suite: **45 tests passing** (27 Phase 2 + 18 Phase 3).
+
+### Constraints honored
+- Originals are read-only (Media Engine opens them O_RDONLY; `_assert_writable_folder` rejects writes to 02_Raw_Footage / 03_Audio / 04_Images / 05_Stock_Media).
+- No delete command in the Resolve Controller allow-list.
+- The controller polls the backend over HTTPS; no inbound port on the editing workstation.
+- One Resolve command at a time.
+- `.drp` backup before critical commands.
+- The LLM never decides workflow state (the Python state machine does).
+- Source-of-truth validator rejects invented metadata (every measured value has `source: ffprobe|pyscenedetect|phash|whisper`).
+- No agents created without owner approval; no dependencies installed without justification.
+
+### Phase 3 UNKNOWNs (must be verified on-station before Gate A)
+1. The exact installed Resolve version (Help → About).
+2. The editing workstation's OS (Windows / macOS / Linux).
+3. The Python version `fusionscript` was built against (3.10–3.12 expected).
+4. The filesystem paths to `DaVinciResolveScript.py`, `Modules/`, `fusionscript`.
+5. The required environment variables and their values.
+6. Whether OTIO import is natively supported in the installed Resolve version.
+7. Whether the editing workstation can reach the backend over HTTPS.
+8. Real raw footage (3–10 short clips) for the Gate A test.
+
+Until the probe runs on-station and produces `RESOLVE_API_VERIFIED.json`, the controller stays in stub mode and Gate A cannot pass.
+
+### Phase 3 exit criteria — Gate A (PENDING)
+- A real project with real raw footage produces an approved editing plan (owner APPROVE in the Approval Inbox).
+- The Resolve Controller, on the editing workstation, creates a Resolve timeline that matches the approved plan (clip count + duration verified).
+- The Resolve project is saved and a `.drp` backup exists in `14_Archive`.
+- Owner approves Gate A sign-off.
+
+### Next phase
+Phase 4 — Color, Fusion, Audio, Rights, QC.
+Prerequisite: Phase 3 passes Gate A on-station (the owner runs the probe, the controller verifies against the installed Resolve, a real project produces an approved timeline).
+
+---
+
 ## [Phase 2] — 2026-12-02 — Core Engine, Database, Tasks, Approvals
 
-**Status:** IN PROGRESS (backend core complete + tested; frontend scaffold complete; ready for owner review).
+**Status:** COMPLETE — owner approved.
 
 ### Added — Backend (`backend/`)
 - **docker-compose.yml** — Postgres 16 + Redis 7 + backend + worker + reaper + frontend; PublisherWorker stubbed (Phase 6).

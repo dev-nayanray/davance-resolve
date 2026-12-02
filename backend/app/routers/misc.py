@@ -3,9 +3,16 @@
 Agent configs are read-only for viewers; only the owner can edit them.
 The controller-poll endpoint is for the editing workstation's Resolve
 Controller (HTTPS polling with a service token).
+
+The controller flow:
+  1. GET /controller/pending_commands  (controller polls with service token)
+  2. POST /controller/result           (controller posts the result)
+  3. GET /controller/heartbeat          (liveness check)
 """
 from __future__ import annotations
 
+import json
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
@@ -161,3 +168,116 @@ def controller_heartbeat(
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid service token")
     # Phase 2: the verified status is False until Phase 3's probe runs.
     return ControllerHeartbeatResponse(ok=True, resolve_api_verified=False)
+
+
+# ─── Controller pending-commands + result submission ──────────────────────
+
+
+class PendingCommand(BaseModel):
+    command_id: str
+    command: str
+    payload: Dict[str, Any]
+
+
+class PendingCommandsResponse(BaseModel):
+    commands: List[PendingCommand]
+
+
+class ControllerResultRequest(BaseModel):
+    command_id: str
+    ok: bool
+    value: Optional[Any] = None
+    error: Optional[str] = None
+    method: Optional[str] = None
+    resolve_version: Optional[str] = None
+    duration_ms: int = 0
+
+
+def _require_service_token(x_service_token: Optional[str]) -> None:
+    settings = get_settings()
+    if not x_service_token or x_service_token != settings.CONTROLLER_SERVICE_TOKEN:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid service token")
+
+
+@controller_router.get("/pending_commands", response_model=PendingCommandsResponse)
+def controller_pending_commands(
+    x_service_token: Optional[str] = Header(None, alias="X-Service-Token"),
+    db: Session = Depends(get_db),
+):
+    """The controller polls this to get the next pending command(s).
+
+    Returns up to 1 command at a time (the controller runs one Resolve command
+    at a time). Returns an empty list if there's nothing to do.
+    """
+    _require_service_token(x_service_token)
+    # Find the oldest un-acked controller_command event.
+    cmd_event = (
+        db.query(Event)
+        .filter(Event.event_type == "controller_command")
+        .order_by(Event.created_at.asc())
+        .first()
+    )
+    if cmd_event is None:
+        return PendingCommandsResponse(commands=[])
+    try:
+        d = json.loads(cmd_event.reason)
+    except json.JSONDecodeError:
+        # Malformed — mark it as done by changing the event_type.
+        cmd_event.event_type = "controller_command_malformed"
+        db.commit()
+        return PendingCommandsResponse(commands=[])
+    return PendingCommandsResponse(
+        commands=[PendingCommand(command_id=d["command_id"], command=d["command"], payload=d.get("payload", {}))]
+    )
+
+
+@controller_router.post("/result", status_code=status.HTTP_201_CREATED)
+def controller_submit_result(
+    result: ControllerResultRequest,
+    x_service_token: Optional[str] = Header(None, alias="X-Service-Token"),
+    db: Session = Depends(get_db),
+):
+    """The controller posts the result of a command here.
+
+    On success, the corresponding controller_command event is marked done
+    (event_type changed to 'controller_command_done') and a controller_result
+    event is appended so the backend client can pick it up.
+    """
+    _require_service_token(x_service_token)
+    # Mark the matching command as done.
+    cmd_event = (
+        db.query(Event)
+        .filter(Event.event_type == "controller_command")
+        .order_by(Event.created_at.asc())
+        .first()
+    )
+    if cmd_event is not None:
+        try:
+            d = json.loads(cmd_event.reason)
+            if d.get("command_id") == result.command_id:
+                cmd_event.event_type = "controller_command_done"
+        except json.JSONDecodeError:
+            pass
+    # Append the result event.
+    db.add(
+        Event(
+            project_id=cmd_event.project_id if cmd_event else None,
+            event_type="controller_result",
+            to_state="ok" if result.ok else "error",
+            reason=json.dumps(
+                {
+                    "command_id": result.command_id,
+                    "ok": result.ok,
+                    "value": result.value,
+                    "error": result.error,
+                    "method": result.method,
+                    "resolve_version": result.resolve_version,
+                    "duration_ms": result.duration_ms,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                }
+            ),
+            by="controller",
+        )
+    )
+    db.commit()
+    return {"ok": True}

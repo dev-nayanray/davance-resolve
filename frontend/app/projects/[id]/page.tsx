@@ -84,6 +84,9 @@ export default function ProjectTimelinePage() {
         </div>
         <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
           <span className={`status-badge status-${project.status}`}>{project.status}</span>
+          <Link href={`/projects/${projectId}/assets`} className="btn" style={{ fontSize: "0.8rem" }}>
+            Assets & Rights
+          </Link>
           <button className="btn btn-primary" onClick={advance} disabled={advancing}>
             {advancing ? "Advancing…" : "Advance Workflow"}
           </button>

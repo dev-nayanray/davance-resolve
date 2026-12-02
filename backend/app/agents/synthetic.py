@@ -345,15 +345,23 @@ class A11Synthetic(BaseAgent):
 
 
 # Registry: agent_id → BaseAgent instance.
+# Phase 3: A02, A03, A08 use real implementations (Media Engine + deterministic
+# rules). A01, A04–A07, A09–A11 still use synthetic stubs (replaced in later
+# phases). The registry is the single switch: when a real agent is ready,
+# we replace the synthetic entry here and the worker picks it up automatically.
+from app.agents.a02_real import A02Real
+from app.agents.a03_real import A03Real
+from app.agents.a08_real import A08Real
+
 SYNTHETIC_AGENTS = {
     "A01": A01Synthetic(),
-    "A02": A02Synthetic(),
-    "A03": A03Synthetic(),
+    "A02": A02Real(),  # Phase 3: real (Media Engine)
+    "A03": A03Real(),  # Phase 3: real (deterministic blueprint)
     "A04": A04Synthetic(),
     "A05": A05Synthetic(),
     "A06": A06Synthetic(),
     "A07": A07Synthetic(),
-    "A08": A08Synthetic(),
+    "A08": A08Real(),  # Phase 3: real (rights rules)
     "A09": A09Synthetic(),
     "A10": A10Synthetic(),
     "A11": A11Synthetic(),

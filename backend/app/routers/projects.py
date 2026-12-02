@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
-from app.auth.rbac import CurrentUser, require_editor, require_viewer
+from app.auth.rbac import CurrentUser, require_editor, require_owner, require_viewer
 from app.db.base import get_db
 from app.db.models import Project, Task
 from app.workflow import machine
@@ -166,6 +166,168 @@ def advance_project(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found")
     result = machine.advance(db, project_id)
     return result
+
+
+# ─── Phase 3: Media Intake ────────────────────────────────────────────────
+
+
+class MediaIntakeRequest(BaseModel):
+    project_root: str = Field(description="Absolute path to the project root (with 14 folders).")
+
+
+class MediaIntakeResponse(BaseModel):
+    scanned: int
+    assets_created: int
+    folders_scanned: List[str]
+
+
+@router.post("/{project_id}/media_intake", response_model=MediaIntakeResponse)
+def media_intake(
+    project_id: str,
+    req: MediaIntakeRequest,
+    user: CurrentUser = Depends(require_editor),
+    db: Session = Depends(get_db),
+):
+    """Scan the project's media folders and create `project_assets` rows.
+
+    Walks 02_Raw_Footage, 03_Audio, 04_Images, 05_Stock_Media under
+    `project_root`. For each file: compute sha256, size, extension, and
+    create a `project_assets` row. The originals are read-only (the Media
+    Engine opens them O_RDONLY).
+
+    This populates the asset registry that A02 (Footage Analysis) and A08
+    (Rights Intake) read from. The Media Scan workflow stage then advances.
+    """
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found")
+    if not req.project_root or not req.project_root.strip():
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "project_root is required")
+
+    from app.media import engine
+    from app.db.models import ProjectAsset
+
+    folders = ["02_Raw_Footage", "03_Audio", "04_Images", "05_Stock_Media"]
+    total_assets = 0
+    scanned_count = 0
+    scanned_folders: List[str] = []
+    for folder in folders:
+        files = engine.scan_folder(req.project_root, folder)
+        if files:
+            scanned_folders.append(folder)
+        for f in files:
+            scanned_count += 1
+            # Idempotent: skip if an asset row for this path already exists.
+            existing = (
+                db.query(ProjectAsset)
+                .filter(ProjectAsset.project_id == project_id, ProjectAsset.file_path == f.file_path)
+                .first()
+            )
+            if existing is not None:
+                # Update sha256/size in case the file changed (rare).
+                existing.sha256 = f.sha256
+                existing.size = f.size
+                continue
+            db.add(
+                ProjectAsset(
+                    project_id=project_id,
+                    folder=folder,
+                    file_path=f.file_path,
+                    sha256=f.sha256,
+                    size=f.size,
+                    mime=f.extension,  # extension as a placeholder; A02 fills ffprobe mime
+                    rights_state="PENDING",  # A08 will resolve this
+                    metadata_json={},
+                )
+            )
+            total_assets += 1
+    db.commit()
+    return MediaIntakeResponse(scanned=scanned_count, assets_created=total_assets, folders_scanned=scanned_folders)
+
+
+class AssetResponse(BaseModel):
+    id: int
+    folder: str
+    file_path: str
+    sha256: Optional[str] = None
+    size: Optional[int] = None
+    rights_state: str
+    evidence_pointer: Optional[str] = None
+    attribution: Optional[str] = None
+
+
+@router.get("/{project_id}/assets", response_model=List[AssetResponse])
+def list_assets(
+    project_id: str,
+    user: CurrentUser = Depends(require_viewer),
+    db: Session = Depends(get_db),
+):
+    """List a project's assets (media + rights states)."""
+    from app.db.models import ProjectAsset
+
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found")
+    rows = db.query(ProjectAsset).filter(ProjectAsset.project_id == project_id).order_by(ProjectAsset.folder, ProjectAsset.file_path).all()
+    return [
+        AssetResponse(
+            id=r.id,
+            folder=r.folder,
+            file_path=r.file_path,
+            sha256=r.sha256,
+            size=r.size,
+            rights_state=r.rights_state.value,
+            evidence_pointer=r.evidence_pointer,
+            attribution=r.attribution,
+        )
+        for r in rows
+    ]
+
+
+class UpdateAssetRightsRequest(BaseModel):
+    license_type: Optional[str] = None
+    evidence_pointer: Optional[str] = None
+    commercial_use: bool = True
+    attribution: Optional[str] = None
+
+
+@router.patch("/{project_id}/assets/{asset_id}", response_model=AssetResponse)
+def update_asset_rights(
+    project_id: str,
+    asset_id: int,
+    req: UpdateAssetRightsRequest,
+    user: CurrentUser = Depends(require_owner),
+    db: Session = Depends(get_db),
+):
+    """Owner-only: update an asset's license metadata.
+
+    A08 (Rights Intake) reads this metadata to compute the rights_state.
+    CLEARED requires a recognized license_type + a non-empty evidence_pointer.
+    """
+    from app.db.models import ProjectAsset
+
+    asset = db.get(ProjectAsset, asset_id)
+    if asset is None or asset.project_id != project_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "asset not found")
+    asset.evidence_pointer = req.evidence_pointer or asset.evidence_pointer
+    asset.attribution = req.attribution or asset.attribution
+    meta = dict(asset.metadata_json or {})
+    if req.license_type is not None:
+        meta["license_type"] = req.license_type
+    meta["commercial_use"] = req.commercial_use
+    asset.metadata_json = meta
+    db.commit()
+    db.refresh(asset)
+    return AssetResponse(
+        id=asset.id,
+        folder=asset.folder,
+        file_path=asset.file_path,
+        sha256=asset.sha256,
+        size=asset.size,
+        rights_state=asset.rights_state.value,
+        evidence_pointer=asset.evidence_pointer,
+        attribution=asset.attribution,
+    )
 
 
 def _project_to_response(p: Project) -> ProjectResponse:

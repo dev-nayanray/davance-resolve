@@ -1,0 +1,5 @@
+requests>=2.31
+loguru>=0.7
+# DaVinciResolveScript is NOT installed via pip — it comes with DaVinci Resolve
+# Studio and is made importable via the RESOLVE_SCRIPT_API / RESOLVE_SCRIPT_LIB /
+# PYTHONPATH environment variables (see README.md and docs/RESOLVE_INTEGRATION.md).
