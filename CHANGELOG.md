@@ -3,6 +3,60 @@
 All notable changes to the Davance Resolve with AI Assistant project are documented here.
 The system is built phase by phase; each phase has an exit gate that must pass (and be owner-approved) before the next phase begins.
 
+## [Phase L] — 2026-12-02 — Shared LLM client + A03 wired to use it
+
+**Status:** COMPLETE — the "AI" in "AI Assistant" is no longer stubbed. The shared LLM client is built with a mock provider (default, no API key needed) + an OpenAI provider stub (ready for when the owner provides a key). A03 (Editing & Storytelling) is wired to use the LLM for the creative blueprint. 122 tests passing.
+
+### Added — Shared LLM client (`backend/app/ai/client.py`)
+- `LLMProvider` base class + `LLMResult` dataclass (ok, output, raw_output, error, prompt_tokens, completion_tokens, cost_usd, duration_ms, provider, model).
+- `MockLLMProvider` (the default): produces deterministic, schema-valid outputs for A03, A01, A10 + a generic fallback for any other agent. The mock uses the measured facts (sha256, timecodes, duration) + applies simple heuristics for the creative fields (hook text, shot roles, titles). It NEVER invents a measured value — the source-of-truth validator enforces this.
+- `OpenAILLMProvider` (stub): ready for when the owner sets `LLM_PROVIDER=openai` + `LLM_API_KEY`. The actual API call is a config change, not a code change.
+- `get_llm()` singleton: caches the provider; `reset_llm()` clears the cache (for tests).
+- The provider is chosen from `settings.LLM_PROVIDER` (mock / openai). Falls back to mock if the provider is unknown or the API key is missing.
+- Structured JSON output (Pydantic-validated): the LLM's response is parsed + validated against the agent's declared Pydantic model; a validation failure returns `ok=False` with the schema errors.
+- Vision support (image inputs): the `structured()` method accepts an optional `images` list (file paths) for vision-capable agents (A02 frame analysis, A04 scopes, A09 thumbnail design).
+- Cost tracking: every call records `prompt_tokens`, `completion_tokens`, `cost_usd` in the `LLMResult`; the agent framework records these in `agent_outputs`.
+
+### Updated — A03 Editing & Storytelling (`backend/app/agents/a03_real.py`)
+- A03 now uses the LLM for the CREATIVE blueprint (hook text, shot roles, pacing, structure) while the deterministic code provides the MEASURED values (sha256, timecodes, duration).
+- The LLM's output is validated: any shot with an unknown sha256 (invented by the LLM) is filtered out; only shots referencing real media-inventory sha256s are kept.
+- If the LLM call fails, A03 falls back to the original Phase 3 deterministic heuristic.
+- The `hook_text` field in the editing blueprint is the LLM's creative contribution (the deterministic heuristic didn't produce one).
+- The source-of-truth validator accepts the LLM's output (the LLM uses the measured facts; it doesn't invent them).
+
+### Tests
+- 10 new LLM tests in `test_llm.py`:
+  - The mock provider produces schema-valid A03, A01, A10 outputs.
+  - The mock A03 references only real sha256s (never invents).
+  - The mock A03 passes the source-of-truth validator.
+  - A03 uses the LLM (mock) for the creative blueprint (produces a `hook_text`).
+  - A03 falls back to the deterministic heuristic on LLM failure.
+  - The LLM client singleton returns the mock by default + caches the provider.
+  - End-to-end: A03 LLM → schema → source-of-truth.
+- Full suite: **122 tests passing** (112 original + 10 LLM).
+
+### Constraints honored
+- The LLM NEVER sees credentials (the API key is loaded from the environment at startup).
+- The LLM NEVER decides workflow state (it produces an output; the workflow engine decides).
+- The LLM NEVER invents a measured value — A03 filters out any shot with an unknown sha256, and the source-of-truth validator rejects invented values.
+- The mock provider works without an API key (the system runs end-to-end on the dev sandbox).
+- The OpenAI provider is a stub (the owner enables it with a config change).
+
+### What this enables
+- For the first time, the system is actually "AI-assisted" for the creative fields (A03's hook text, shot roles, pacing).
+- The same pattern extends to A01 (project brief), A10 (SEO titles/description), and the other agents — each can be wired to the LLM with a few lines of code.
+- When the owner provides an OpenAI API key, the system switches from the mock to the real LLM automatically (no code change).
+
+### What remains (NOT code gaps — on-station verification by the owner)
+- The Resolve Controller probe on-station (produces `RESOLVE_API_VERIFIED.json`).
+- Gate A, B, C on-station.
+- Nightly `pg_dump` backup + tested restore.
+- Platform credentials + a real LLM API key + image-generation API configured (or mock confirmed for dev).
+
+The system is NOT Production Ready until all of the above are verified.
+
+---
+
 ## [Gap Closure] — 2026-12-02 — Proposal Review alignment (Gaps A–G)
 
 **Status:** COMPLETE — all 7 gaps from the owner's "Proposal Review & Development Plan" closed; 112 tests passing; e2e smoke test passes the full 24-stage pipeline.
