@@ -32,11 +32,10 @@ from app.media.otio_export import export_blueprint_to_otio
 from app.agents.a02_real import A02Real
 from app.agents.a03_real import A03Real
 from app.agents.a08_real import A08Real, _resolve_rights_state
+from app.tests._fixtures import ensure_fixtures
 
-FIXTURES = Path(__file__).resolve().parent / "fixtures"
-CLIP_A = str(FIXTURES / "clip_a.mp4")
-CLIP_B = str(FIXTURES / "clip_b.mp4")
-CLIP_C = str(FIXTURES / "clip_c.mp4")
+# Generate the fixtures on demand (they're not committed to the repo).
+CLIP_A, CLIP_B, CLIP_C = ensure_fixtures()
 
 
 # ─── Media Engine: ffprobe ──────────────────────────────────────────────────
