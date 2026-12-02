@@ -22,6 +22,7 @@ from app.routers.misc import (
     events_router,
 )
 from app.routers.projects import router as projects_router
+from app.routers.publishing import router as publishing_router
 from app.routers.renders import router as renders_router
 from app.routers.workers import router as workers_router
 
@@ -61,6 +62,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(projects_router)
     app.include_router(renders_router)
+    app.include_router(publishing_router)
     app.include_router(approvals_router)
     app.include_router(workers_router)
     app.include_router(agents_router)

@@ -93,20 +93,30 @@ services:
     command: python -m app.workflow.reaper
     restart: unless-stopped
 
-  # PublisherWorker (Phase 6) — disabled until platform credentials are configured.
-  # To enable: uncomment and set platform OAuth env vars in .env.
+  # PublisherWorker (Phase 6) — the ONLY component with platform API credentials.
+  # DISABLED by default. To enable:
+  #   1. Uncomment this block.
+  #   2. Set the platform OAuth env vars (YOUTUBE_*, FACEBOOK_*, INSTAGRAM_*) in
+  #      a Docker secret (NOT in the .env file).
+  #   3. Re-up: docker compose up -d publisher
+  # Manual delivery satisfies Gate B without enabling this service.
   # publisher:
   #   build:
-  #     context: ./backend
+  #     context: ./publisher_worker
   #   environment:
-  #     DATABASE_URL: postgresql+psycopg://davance:davance@postgres:5432/davance
-  #     REDIS_URL: redis://redis:6379/0
+  #     BACKEND_URL: http://backend:8000
+  #     CONTROLLER_SERVICE_TOKEN: ${CONTROLLER_SERVICE_TOKEN}
+  #     # YOUTUBE_CLIENT_ID: ...
+  #     # YOUTUBE_CLIENT_SECRET: ...
+  #     # YOUTUBE_REFRESH_TOKEN: ...
+  #     # FACEBOOK_APP_ID: ...
+  #     # FACEBOOK_APP_SECRET: ...
+  #     # FACEBOOK_PAGE_ACCESS_TOKEN: ...
+  #     # INSTAGRAM_BUSINESS_ACCOUNT_ID: ...
   #   depends_on:
-  #     postgres:
+  #     backend:
   #       condition: service_healthy
-  #     redis:
-  #       condition: service_healthy
-  #   command: dramatiq app.publishing.worker
+  #   command: python -m worker.main
   #   restart: unless-stopped
 
   frontend:

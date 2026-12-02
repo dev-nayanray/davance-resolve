@@ -3,6 +3,87 @@
 All notable changes to the Davance Resolve with AI Assistant project are documented here.
 The system is built phase by phase; each phase has an exit gate that must pass (and be owner-approved) before the next phase begins.
 
+## [Phase 6] — 2026-12-02 — Thumbnail, SEO, Social Publishing
+
+**Status:** IN PROGRESS (real A09/A10/A11 agents + PublisherWorker stub + publishing router + frontend Publishing page + 14 Phase 6 tests complete on dev sandbox; the system can produce 3 thumbnails, an SEO package with source-cited keywords, 3 platform packages, a manual delivery zip, and the publishing workflow with two separate approval gates).
+
+### Added — Image generation helper (`backend/app/media/`)
+- `image_gen.py` — `generate_thumbnail()` produces a real JPEG file at the requested aspect ratio. The mock provider uses Pillow to draw a gradient + noise + text overlay; the real provider (when the owner configures IMAGE_API_PROVIDER) calls the configured image API. `thumbnail_size_for_aspect()` maps 16:9 / 9:16 / 1:1 / 4:5 to (1280,720) / (720,1280) / (1080,1080) / (1080,1350).
+
+### Added — Real agents (`backend/app/agents/`)
+- `a09_real.py` — A09 Thumbnail & Visual Design: produces EXACTLY 3 thumbnail variations (schema-enforced `min_length=3, max_length=3`). Each variation has a distinct concept (bold-text-on-gradient, key-frame-minimal, question-style), a distinct color palette, and provenance (provider, model, seed, file_path). Real JPEG files written to `10_Thumbnails/` so the dashboard can preview them. Picks the right aspect-ratio size (vertical for shorts).
+- `a10_real.py` — A10 SEO & Content Optimization: produces 2-3 titles, a description, tags, hashtags, chapters with VERIFIED timecodes (from A03's scene_timing — never invented), and keywords with provenance `source: "web_lookup"` and an explicit "Estimated — no live keyword API configured; verify with a real keyword tool before publishing" detail. The hard rule (the LLM never invents search volumes) is enforced by the schema + the source-of-truth validator.
+- `a11_real.py` — A11 Social Media & Distribution: produces 3 platform packages (YouTube with thumbnail_ref + Education category, Facebook without thumbnail + hashtags-in-description, Instagram with thumbnail + caption). Each package has a per-platform-truncated title + description + tags + hashtags + thumbnail_ref + video_file_ref. A11 has NO platform API access. Also builds a MANUAL DELIVERY zip (`11_SEO_Package/{slug}_manual_delivery.zip`) containing the video, the thumbnail, a per-platform `metadata_<platform>.json`, and a `README.md` with platform-specific upload instructions.
+- `synthetic.py` — registry updated: A09, A10, A11 now use the real implementations. Only A01 (Main Orchestrator) remains synthetic (it's a coordinator; Phase 7 may add an LLM).
+- `schemas.py` — extended `ThumbnailVariation` with width, height, provider, model, seed, error (all optional) so the validator accepts the real A09 output.
+
+### Added — PublisherWorker package (`publisher_worker/`)
+A SEPARATE service that runs as its own Docker Compose container (DISABLED by default; uncommented when the owner configures platform credentials). It is the ONLY component with platform API credentials.
+- `README.md` — full setup instructions; explains that the worker is the only component with platform credentials, that credentials are NEVER logged, and that manual delivery satisfies Gate B without enabling the worker.
+- `.env.example` — YouTube / Facebook / Instagram credential slots (load from a Docker secret in production, NOT from .env).
+- `requirements.txt` — `requests`, `loguru`.
+- `worker/platforms.py` — platform adapters (publish_to_youtube / publish_to_facebook / publish_to_instagram). Phase 6 stubs: return `error: 'platform-API-not-configured'` when credentials are missing. The real implementation (Phase 7+) uses the Google API client / Facebook Graph SDK / Instagram Graph API to refresh OAuth tokens + upload videos + set metadata.
+- `worker/main.py` — the polling loop: polls `GET /publishing/pending` (service-token auth) every 5s, picks up tasks where the owner has approved Publish Approval (workflow stage 19 = APPROVED), calls the platform adapter, posts the result to `POST /publishing/result`. Logs which platforms have credentials configured (informational only).
+
+### Added — Backend routers
+- `publishing.py` (new) — mounted at `/projects/{project_id}/publishing`:
+  - `GET /publishing/packages` — get the A09 thumbnails + A10 SEO package + A11 platform packages (viewer+).
+  - `GET /publishing` — list the project's `publications` rows (viewer+).
+  - `POST /publishing/manual_delivery` — mark the project as manually delivered (owner-only); creates a `publications` row with `publish_status='manual'` and the manual delivery zip path.
+  - `GET /publishing/manual_delivery/download` — download the manual delivery zip (viewer+).
+  - `GET /publishing/pending` — the PublisherWorker polls this for pending publish tasks (service-token auth); returns publications with `publish_status='approved'`.
+  - `POST /publishing/result` — the PublisherWorker posts the result of a publish attempt (service-token auth); updates the publication row to `published` (with platform_video_id) or `failed` (with error).
+
+### Added — Frontend
+- `app/projects/[id]/publishing/page.tsx` — Publishing page: shows the 3 thumbnails (A09), the SEO package (A10), the 3 platform packages (A11), the two SEPARATE approval gates (Package Approval stage 18 + Publish Approval stage 19 + Publishing/Manual Delivery stage 20), the manual delivery download + "Mark as manually delivered" button (owner-only), and the publications list (per-platform publish status, video_id, error).
+- Timeline page — added a "Publishing" link next to "QC Reports".
+- `lib/api.ts` — added `getPackages`, `listPublications`, `markManualDelivery`, `manualDeliveryDownloadUrl`.
+
+### Added — Infrastructure
+- `docker-compose.yml` — the PublisherWorker is now a separately-commented service block with a clear DISABLED-by-default note + setup instructions. The owner uncomments it and sets the platform OAuth env vars (from a Docker secret) when ready.
+
+### Tests
+- 14 new Phase 6 tests in `test_phase6.py`:
+  - Image-gen helper: produces a real JPEG at the requested size; aspect-ratio map correct.
+  - A09 real: produces EXACTLY 3 thumbnails (distinct concepts + palettes); files are real JPEGs; vertical aspect for shorts.
+  - A10 real: produces titles/description/tags/hashtags/chapters; keyword volumes labeled Estimated (source: web_lookup, detail mentions "Estimated"); chapters use verified timecodes from A03's scene_timing (opening=10, main=100, closing=30 → chapters end at 10/110/140); fallback to 3 equal chapters when scene_timing missing.
+  - A11 real: produces 3 platform packages (YouTube/Facebook/Instagram); manual delivery zip is a real zip with video + thumbnail + per-platform metadata.json + README.md (with YouTube/Facebook/Instagram upload instructions); YouTube package references the thumbnail; Facebook doesn't.
+  - PublisherWorker stubs: return `platform-API-not-configured` when credentials are missing (Phase 6 default).
+  - End-to-end: A02 → A03 → A09 → A10 → A11; the source-of-truth validator accepts every output; 3 thumbnails + 3 platform packages + manual delivery zip all produced.
+- Full suite: **91 tests passing** (27 P2 + 18 P3 + 18 P4 + 14 P5 + 14 P6).
+
+### Constraints honored
+- Source-of-truth: every measured value carries a deterministic source; the LLM cannot invent media metadata, license evidence, technical QC values, or keyword search volumes. A10's keyword volumes are explicitly labeled Estimated/Unverified with a source citation.
+- 3 thumbnails exactly (schema-enforced min_length=3, max_length=3).
+- Chapters use verified timecodes from A03 (never invented).
+- Two SEPARATE approval gates: Package Approval (stage 18) and Publish Approval (stage 19). Only the owner can approve or publish.
+- Manual delivery is a first-class path: the owner can download the manual delivery zip at any time and mark the project as manually delivered. This satisfies Gate B without enabling the PublisherWorker.
+- A11 has NO platform API access. The PublisherWorker (separate service) is the ONLY component with platform credentials.
+- Credentials are loaded from the environment (Docker secret in production); NEVER logged.
+- The PublisherWorker is DISABLED by default in docker-compose.yml; the owner uncomments it and sets credentials when ready.
+- The LLM never decides workflow state (the Python state machine does).
+
+### Phase 6 exit criteria
+- A09 produces 3 thumbnails (each a real JPEG file at the target aspect ratio).
+- A10 produces a complete SEO package with source-cited keywords (volumes labeled Estimated/Unverified) and verified chapter timecodes.
+- A11 produces 3 platform packages + a manual delivery zip with the video, thumbnail, per-platform metadata, and a README with upload instructions.
+- The publishing workflow has two SEPARATE approval gates (Package Approval + Publish Approval); only the owner can approve or publish.
+- Manual delivery works (download + mark as manually delivered) without the PublisherWorker.
+- The PublisherWorker is a code-complete stub: it polls the backend, picks up tasks where Publish Approval is recorded, and posts results. The actual platform API calls return `platform-API-not-configured` until the owner configures credentials.
+
+### Phase 6 UNKNOWNs (must be configured before the PublisherWorker can actually publish)
+- YouTube Data API credentials (client ID + secret + refresh token).
+- Facebook Graph API credentials (app ID + secret + page access token).
+- Instagram Graph API credentials (business account ID + access token; requires a linked Facebook page).
+- The image-generation API provider + model + API key (for the real A09 image provider; the mock uses Pillow).
+
+The manual delivery path satisfies Gate B without any of these.
+
+### Next phase
+Phase 7 — Final Testing and Production Readiness. Runs 3 real projects end-to-end, executes the 11 failure drills (missing media, NAS failure, Resolve disconnect, Resolve closed mid-render, API key revoked, agent timeout, render failure, BLOCKED asset, QC failure, owner rejection, restart + recovery), verifies backup + restore, performance, and cost. The owner declares Production Ready after Gate C passes.
+
+---
+
 ## [Phase 5] — 2026-12-02 — Render, Export, Delivery
 
 **Status:** IN PROGRESS (render pipeline + post-render QC + delivery report + 14 Phase 5 tests complete on dev sandbox; Gate B pending on-station Resolve verification by owner).

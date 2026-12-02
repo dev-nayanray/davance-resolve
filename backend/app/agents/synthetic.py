@@ -351,6 +351,9 @@ class A11Synthetic(BaseAgent):
 # we replace the synthetic entry here and the worker picks it up automatically.
 # Phase 4: A04, A05, A06, A07 use real implementations (color/audio/QC
 # analysis with measurable sources). A01, A09, A10, A11 still synthetic.
+# Phase 6: A09, A10, A11 use real implementations (thumbnails, SEO, social).
+# Only A01 (Main Orchestrator) remains synthetic — it's a coordinator, not
+# a producer; Phase 7 may add an LLM to it.
 from app.agents.a02_real import A02Real
 from app.agents.a03_real import A03Real
 from app.agents.a04_real import A04Real
@@ -358,9 +361,12 @@ from app.agents.a05_real import A05Real
 from app.agents.a06_real import A06Real
 from app.agents.a07_real import A07Real
 from app.agents.a08_real import A08Real
+from app.agents.a09_real import A09Real
+from app.agents.a10_real import A10Real
+from app.agents.a11_real import A11Real
 
 SYNTHETIC_AGENTS = {
-    "A01": A01Synthetic(),
+    "A01": A01Synthetic(),  # coordinator; Phase 7 may add an LLM
     "A02": A02Real(),  # Phase 3: real (Media Engine)
     "A03": A03Real(),  # Phase 3: real (deterministic blueprint)
     "A04": A04Real(),  # Phase 4: real (FFmpeg + numpy color analysis)
@@ -368,9 +374,9 @@ SYNTHETIC_AGENTS = {
     "A06": A06Real(),  # Phase 4: real (librosa + pyloudnorm)
     "A07": A07Real(),  # Phase 4: real (pre-render QC with FFprobe)
     "A08": A08Real(),  # Phase 3: real (rights rules)
-    "A09": A09Synthetic(),
-    "A10": A10Synthetic(),
-    "A11": A11Synthetic(),
+    "A09": A09Real(),  # Phase 6: real (image gen + Pillow, 3 thumbnails)
+    "A10": A10Real(),  # Phase 6: real (SEO package, source-cited keywords)
+    "A11": A11Real(),  # Phase 6: real (platform packages + manual delivery)
 }
 
 

@@ -196,6 +196,12 @@ class ThumbnailVariation(BaseModel):
     text_options: List[str]
     palette: List[str]
     aspect_ratio: str
+    width: Optional[int] = None
+    height: Optional[int] = None
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    seed: Optional[int] = None
+    error: Optional[str] = None
 
 
 class A09Output(_BaseAgentOutput):

@@ -204,4 +204,16 @@ export const api = {
     apiFetch<{ report_path: string; render_count: number; approval_count: number }>(`/projects/${projectId}/renders/delivery_report`, { method: "POST" }),
   renderDownloadUrl: (projectId: string, renderId: number) =>
     `/api/projects/${projectId}/renders/${renderId}/download`,
+  // ─── Phase 6: Publishing ────────────────────────────────────────────────
+  getPackages: (projectId: string) =>
+    apiFetch<any>(`/projects/${projectId}/publishing/packages`),
+  listPublications: (projectId: string) =>
+    apiFetch<any[]>(`/projects/${projectId}/publishing`),
+  markManualDelivery: (projectId: string, platform: string) =>
+    apiFetch<any>(`/projects/${projectId}/publishing/manual_delivery`, {
+      method: "POST",
+      body: JSON.stringify({ platform }),
+    }),
+  manualDeliveryDownloadUrl: (projectId: string) =>
+    `/api/projects/${projectId}/publishing/manual_delivery/download`,
 };
