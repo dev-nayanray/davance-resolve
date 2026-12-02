@@ -191,4 +191,17 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(data),
     }),
+  // ─── Phase 5: Renders + delivery ────────────────────────────────────────
+  listRenders: (projectId: string) => apiFetch<any[]>(`/projects/${projectId}/renders`),
+  dispatchRender: (projectId: string, data: { preset: string; source_clip_path?: string; exports_root?: string; produce_corrupt?: boolean; produce_zero_frames?: boolean }) =>
+    apiFetch<any>(`/projects/${projectId}/renders/dispatch`, { method: "POST", body: JSON.stringify(data) }),
+  runPostRenderQC: (projectId: string, renderId: number, expectedDuration?: number) =>
+    apiFetch<any>(`/projects/${projectId}/renders/post_render_qc`, {
+      method: "POST",
+      body: JSON.stringify({ render_id: renderId, expected_duration: expectedDuration }),
+    }),
+  generateDeliveryReport: (projectId: string) =>
+    apiFetch<{ report_path: string; render_count: number; approval_count: number }>(`/projects/${projectId}/renders/delivery_report`, { method: "POST" }),
+  renderDownloadUrl: (projectId: string, renderId: number) =>
+    `/api/projects/${projectId}/renders/${renderId}/download`,
 };

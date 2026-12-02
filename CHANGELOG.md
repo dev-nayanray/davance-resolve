@@ -3,6 +3,83 @@
 All notable changes to the Davance Resolve with AI Assistant project are documented here.
 The system is built phase by phase; each phase has an exit gate that must pass (and be owner-approved) before the next phase begins.
 
+## [Phase 5] — 2026-12-02 — Render, Export, Delivery
+
+**Status:** IN PROGRESS (render pipeline + post-render QC + delivery report + 14 Phase 5 tests complete on dev sandbox; Gate B pending on-station Resolve verification by owner).
+
+### Added — Render pipeline (`backend/app/render/`)
+- `presets.py` — 3 configurable presets:
+  - `youtube_16x9`: 1920x1080, 30fps, H.264, AAC, ~10 Mbps, mp4.
+  - `shorts_9x16`: 1080x1920 (vertical), 30fps, H.264, AAC, ~10 Mbps, mp4.
+  - `master`: 1920x1080, 30fps, ProRes 422 HQ, PCM 16-bit, mov.
+  - `make_filename()` — versioned filenames: `{slug}_v{NN}_{preset}.{container}` (slug sanitized; version zero-padded).
+  - `render_settings()` — the render-settings dict passed to the Resolve Controller's `render_add_job`.
+- `mock_renderer.py` — dev/test renderer that uses ffmpeg to produce a REAL rendered file at the preset's resolution + codec + container. Supports `produce_corrupt` and `produce_zero_frames` flags to exercise the post-render QC failure paths (the zero-frame flag simulates the publicly-reported AddRenderJob HEVC bug).
+- `post_render_qc.py` — full post-render QC suite on the RENDERED file. 13 checks, each with a deterministic tool source:
+  - `file_exists` (existence), `ffprobe_readable` (ffprobe), `resolution` (ffprobe), `frame_rate` (ffprobe), `aspect_ratio` (ffprobe), `duration` (ffprobe), `audio_sync` (ffprobe), `black_frames` (ffmpeg blackdetect), `freeze_frames` (ffmpeg freezedetect), `render_complete` (ffmpeg — first/middle/last frames non-black), `loudness_lufs` (pyloudnorm), `true_peak_dbtp` (pyloudnorm), `loudness_within_target` (pyloudnorm — PASS/WARN/FAIL against preset), `corrupt_file` (ffmpeg full decode test), `checksum_sha256` (sha256).
+  - Returns `qc_status` (PASS / PASS_WITH_WARNINGS / FAIL) + `render_metadata` (sha256, size, duration, width, height, fps, codec, loudness, true peak).
+- `dispatcher.py` — handles both the mock path (dev) and the real path (production):
+  - Dev/test (`APP_ENV != 'production'`): calls the mock renderer (ffmpeg) on the first usable clip from the project's assets.
+  - Production: enqueues `render_add_job` + `render_start` to the Resolve Controller via `ResolveControllerClient` (critical → `.drp` backup first), then polls `render_status` until done.
+  - Creates a `renders` row with version + sha256 + ffprobe metadata.
+- `delivery_report.py` — generates a delivery report PDF in `13_Reports/` with reportlab. Summarizes: project metadata, the A03 editing plan, all renders (preset, version, sha256, duration, qc_status), the post-render QC reports (per-check pass/fail + measured values), the A08 rights report, the full approval history. Every technical value in the report comes from a deterministic tool (FFprobe, FFmpeg, pyloudnorm, sha256) — no values invented by the LLM.
+
+### Added — Real A07 post-render agent (`backend/app/agents/`)
+- `a07_post_render.py` — `A07PostRenderReal`: runs the full `post_render_qc` suite on the rendered file. Produces a schema-valid A07Output with the post-render QC report; every check has a deterministic `tool` source so the source-of-truth validator accepts it. The worker picks the pre-render or post-render variant based on the workflow stage (12 = pre-render, 14 = post-render).
+
+### Added — Backend routers
+- `renders.py` (new) — mounted at `/projects/{project_id}/renders`:
+  - `GET /renders` — list a project's renders (viewer+).
+  - `GET /renders/{render_id}` — get a single render.
+  - `POST /renders/dispatch` — dispatch a render with a preset (editor+). Uses the mock renderer in dev, the Resolve Controller in production.
+  - `POST /renders/post_render_qc` — run the full post-render QC suite on a rendered file; updates the render's qc_status + sha256 + metadata (editor+).
+  - `POST /renders/delivery_report` — generate the delivery report PDF (owner-only).
+  - `GET /renders/{render_id}/download` — download the rendered file (viewer+).
+
+### Added — Frontend
+- `app/projects/[id]/qc/page.tsx` — QC Reports page extended with the Phase 5 render pipeline:
+  - Dispatch buttons for YouTube 16:9, Shorts 9:16, and Master (ProRes).
+  - Per-render row showing filename, preset, version, dimensions, duration, size, sha256, qc_status badge.
+  - "Run post-render QC" button per render.
+  - Download link for each render.
+  - "Generate delivery report (PDF)" button (owner-only) — shows the generated PDF path.
+  - Notes about the QC failure-handling rules and the zero-frame HEVC bug detection.
+
+### Tests
+- 14 new Phase 5 tests in `test_phase5.py`:
+  - Presets: 3 presets exist; versioned filenames with sanitized slug; render_settings has expected keys.
+  - Mock renderer: produces a real .mp4 at the preset's resolution (1920x1080 horizontal, 1080x1920 vertical).
+  - Post-render QC: PASS on a clean render; FAIL on a corrupt file (ffprobe fails); FAIL on a zero-frame render (render_complete check rejects all-black frames — simulates the AddRenderJob HEVC bug); records sha256; records loudness from pyloudnorm.
+  - A07 post-render agent: produces a valid A07Output; the source-of-truth validator accepts it; handles missing file path.
+  - Delivery report: generates a real PDF file (> 1KB).
+  - End-to-end: render → post-render QC → delivery report PDF.
+- Full suite: **77 tests passing** (27 P2 + 18 P3 + 18 P4 + 14 P5).
+
+### Constraints honored
+- Source-of-truth: every QC value comes from a deterministic tool (ffprobe / ffmpeg / pyloudnorm / sha256 / existence); the LLM cannot invent QC values.
+- Post-render QC defends against the publicly-reported AddRenderJob zero-frame HEVC bug (the render_complete check samples first/middle/last frames and rejects all-black renders).
+- Versioned filenames: `{slug}_v{NN}_{preset}.{container}` — the version increments per render of the same preset for the same project.
+- Delivery report PDF: every technical value comes from a deterministic tool; no values invented by the LLM.
+- The LLM never decides workflow state.
+- Owner-only on the delivery report and Final Render Approval.
+- The render dispatcher uses the mock renderer (ffmpeg) in dev/test and the Resolve Controller in production (no behavior change for the workflow engine).
+
+### Phase 5 exit criteria — Gate B (PENDING)
+- A real project renders (at least the `youtube_16x9` preset).
+- The rendered file passes post-render QC (PASS or PASS_WITH_WARNINGS).
+- The owner approves Final Render Approval for that exact `renders.version`.
+- A complete delivery report exists in `13_Reports/`.
+
+### Phase 5 UNKNOWNs (must be verified on-station before Gate B)
+Same as Phase 3: the editing workstation's Resolve version, OS, Python version, scripting paths, env vars, OTIO import support, network reachability, and real raw footage. Phase 5's render dispatcher uses the mock renderer on the dev sandbox (produces real .mp4 files via ffmpeg); in production it enqueues `render_add_job` + `render_start` to the Resolve Controller, which calls Resolve's `Project.AddRenderJob` + `StartRendering` (verified on-station by the probe).
+
+The post-render QC suite runs identically in dev and production (it operates on the rendered FILE, not on Resolve).
+
+### Next phase
+Phase 6 — Thumbnail, SEO, Social Publishing. Adds real A09 (3 thumbnail variations via image API + Pillow), real A10 (SEO package with source-cited keywords), real A11 (platform packages for YouTube/Facebook/Instagram with manual delivery fallback), and the PublisherWorker (Phase 6; disabled until platform credentials are configured).
+
+---
+
 ## [Phase 4] — 2026-12-02 — Color, Fusion, Audio, Rights, QC
 
 **Status:** IN PROGRESS (real A04/A05/A06/A07 agents + 18 Phase 4 tests + frontend QC Reports page complete; pre-render QC is measurable on the dev sandbox; Gate A→Phase 5 pending on-station Resolve verification).
