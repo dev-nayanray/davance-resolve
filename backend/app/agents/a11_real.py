@@ -195,8 +195,14 @@ class A11Real(BaseAgent):
         thumbnails = input_data.get("thumbnails", []) if isinstance(input_data.get("thumbnails"), list) else []
         render_file_path = input_data.get("render_file_path", "")
         seo_package_root = input_data.get("seo_package_root") or "/tmp/davance_seo_package"
+        # Gap G: read the A08 rights report to check for AI-generated assets.
+        rights_report = input_data.get("rights_report", []) if isinstance(input_data.get("rights_report"), list) else []
 
         project_slug = brief.get("slug") or (brief.get("name", "project").lower().replace(" ", "-"))
+
+        # Gap G: if any asset in the rights report is AI-generated, set the
+        # AI-content disclosure flag for each platform.
+        ai_generated_present = any(r.get("ai_generated", False) for r in rights_report)
 
         # Pick the first title + description + tags + hashtags from A10.
         titles = seo_package.get("titles", [])
@@ -211,6 +217,13 @@ class A11Real(BaseAgent):
 
         platform_packages: List[Dict[str, Any]] = []
         for platform, template in PLATFORM_TEMPLATES.items():
+            # Gap G: set the AI-content disclosure flag per platform.
+            disclosure = None
+            if ai_generated_present:
+                if platform == "youtube":
+                    disclosure = "self_disclosure_altered_content"
+                elif platform in {"facebook", "instagram"}:
+                    disclosure = "ai_generated_content_label"
             pkg = {
                 "platform": platform,
                 "title": _truncate(title, template["max_title_length"]),
@@ -220,6 +233,8 @@ class A11Real(BaseAgent):
                 "category": template["category"],
                 "thumbnail_ref": thumbnail_ref if template["requires_thumbnail"] else None,
                 "video_file_ref": render_file_path,
+                # Gap G: AI-content disclosure flag (set when A08 marks any asset AI-generated).
+                "ai_content_disclosure": disclosure,
             }
             platform_packages.append(pkg)
 

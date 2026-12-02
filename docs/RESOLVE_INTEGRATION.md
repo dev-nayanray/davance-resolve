@@ -148,31 +148,57 @@ stays in stub mode: every command returns `ok=False, error='resolve-api-not-veri
 the backend records the failure as an `events` row, and the workflow engine
 moves the task to FAILED (and after 2 correction rounds, NEEDS_REVIEW).
 
-## The allow-list (15 commands, no delete)
+## The allow-list (17 commands, no delete)
 
 The controller's allow-list (`controller/adapter.py`):
 
-| Command | Purpose | Critical? |
-|---|---|---|
-| `ping` | health check | no |
-| `open_project` | open an existing project by name | no |
-| `create_project` | create a new project by name | no |
-| `save_project` | save the current project | no |
-| `export_drp` | export a `.drp` backup | yes |
-| `import_media` | import media files into the media pool | no |
-| `create_bin` | create a bin (folder) in the media pool | no |
-| `import_otio` | import an OTIO file as a timeline | yes |
-| `create_timeline_from_clips` | fallback: create a timeline clip-by-clip | yes |
-| `add_marker` | add a marker at a frame | no |
-| `apply_lut` | apply a LUT (TEST PROJECT ONLY — not wired in Phase 3) | n/a |
-| `render_add_job` | add a render job | yes |
-| `render_start` | start the render queue | yes |
-| `render_status` | poll render status | no |
-| `close_project` | close the current project | yes |
+| Command | Purpose | Critical? | Category (Gap C) |
+|---|---|---|---|
+| `ping` | health check | no | API |
+| `open_project` | open an existing project by name | no | API |
+| `create_project` | create a new project by name | no | API |
+| `save_project` | save the current project | no | API |
+| `export_drp` | export a `.drp` backup | yes | API |
+| `import_media` | import media files into the media pool | no | API |
+| `create_bin` | create a bin (folder) in the media pool | no | API |
+| `import_otio` | import an OTIO file as a timeline | yes | File-based |
+| `create_timeline_from_clips` | fallback: create a timeline clip-by-clip | yes | API |
+| `add_marker` | add a marker at a frame | no | API |
+| `apply_lut` | apply a LUT (TEST PROJECT ONLY) | n/a | API |
+| `render_add_job` | add a render job | yes | API |
+| `render_start` | start the render queue | yes | API |
+| `render_status` | poll render status | no | API |
+| `close_project` | close the current project | yes | API |
+| `audio_cleanup` (Gap D) | ffmpeg afftdn + loudnorm on copies in `03_Audio/processed/` | no | File-based |
+| `render_proxy` (Gap E) | ffmpeg 720p H.264 proxy to `08_Proxy_Media/` | no | File-based |
 
 There is **NO delete command** in the allow-list. The controller rejects
 any command not in this list (defense in depth — the backend also enforces
 its own allow-list in `resolve/client.py`).
+
+## Capability matrix — API / file-based / manual-assisted (Gap C)
+
+The proposal (section 7.1) classifies each Resolve operation into 3 categories.
+This table is the explicit record. Confirm each API method against the scripting
+README that ships with your Resolve 20 install (Help → Documentation → Developer).
+
+| Operation | Category | How |
+|---|---|---|
+| Open / create / save project | **API** | `ProjectManager.CreateProject`, `LoadProject`, `SaveProject` |
+| Import media, build bins | **API** | `MediaPool.AddSubFolder`, `MediaPool.AddClipsToMediaPool` (folders 02–06) |
+| Build timeline from editing blueprint | **File-based** (recommended) | Convert blueprint to OTIO or FCPXML, then `MediaPool.ImportTimelineFromFile`; supports cuts, tracks, simple dissolves |
+| Build timeline (fallback) | **API** | `CreateEmptyTimeline` + `AppendToTimeline` with start/end frame, track, record frame per clip |
+| Markers (notes for editor, chapters) | **API** | `Timeline.AddMarker` / `TimelineItem.AddMarker` |
+| Transitions, J/L cuts, speed ramps | **Manual-assisted** | Agent writes markers with instructions; editor applies in Resolve |
+| Color: LUT and primary correction | **API** | `TimelineItem.SetLUT`, `TimelineItem.SetCDL`, or apply a saved grade with `Timeline.ApplyGradeFromDRX` |
+| Color: windows, tracking, secondaries | **Manual-assisted** | Plan + markers; colorist finishes in Resolve; owner approves |
+| Fusion titles, lower thirds | **API** | `Timeline.InsertFusionTitleIntoTimeline` or `TimelineItem.ImportFusionComp` with tested templates |
+| Audio clean-up, normalising | **File-based** (Gap D) | `ffmpeg -af afftdn,loudnorm` on copies in `03_Audio/processed/`, then import |
+| Audio mix, music ducking, Fairlight FX | **Manual-assisted** | Audio plan as markers + level sheet; editor mixes in Fairlight |
+| Render queue and export | **API** | `LoadRenderPreset`, `SetRenderSettings`, `AddRenderJob`, `StartRendering`, poll `GetRenderJobStatus` |
+| Proxy preview for browser | **File-based** (Gap E) | `ffmpeg` 720p H.264 proxy to `08_Proxy_Media/`; served by the backend |
+| Project backup | **API** | `ProjectManager.ExportProject` to `.drp` in `07_Resolve_Project` |
+| Status reporting | **API** | Controller heartbeat + result JSON to the backend |
 
 ## What the controller does NOT do
 

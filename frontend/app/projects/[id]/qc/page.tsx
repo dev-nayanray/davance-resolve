@@ -88,9 +88,9 @@ export default function ProjectQCPage() {
   if (error) return <p style={{ color: "#f87171" }}>Error: {error}</p>;
   if (!project) return <p>Project not found.</p>;
 
-  const preQcTask = project.tasks?.find((t) => t.stage === 12);
-  const postQcTask = project.tasks?.find((t) => t.stage === 14);
-  const renderTask = project.tasks?.find((t) => t.stage === 13);
+  const preQcTask = project.tasks?.find((t) => t.stage === 14);
+  const postQcTask = project.tasks?.find((t) => t.stage === 16);
+  const renderTask = project.tasks?.find((t) => t.stage === 15);
 
   const qcStatusBadge = (status: string | undefined | null) => {
     if (!status) return "status-PENDING";

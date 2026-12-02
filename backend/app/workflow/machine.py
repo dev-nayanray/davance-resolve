@@ -553,6 +553,8 @@ def record_approval(
     # The gate stage is the stage whose name matches the approval_type suffix.
     gate_stage_map = {
         "editing_plan": WorkflowStage.EDITING_PLAN_APPROVAL,
+        "color_grade": WorkflowStage.COLOR_APPROVAL,         # Gap A
+        "audio_mix": WorkflowStage.AUDIO_APPROVAL,           # Gap A
         "final_rights_review": WorkflowStage.FINAL_RIGHTS_REVIEW,
         "final_render": WorkflowStage.FINAL_RENDER_APPROVAL,
         "package": WorkflowStage.PACKAGE_APPROVAL,

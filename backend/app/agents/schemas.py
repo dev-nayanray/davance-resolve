@@ -177,6 +177,7 @@ class AssetRights(BaseModel):
     evidence_pointer: Optional[str] = None
     attribution_required: bool = False
     risk_note: Optional[str] = None
+    ai_generated: bool = False  # Gap G: AI-content disclosure flag
 
 
 class A08Output(_BaseAgentOutput):
@@ -245,6 +246,7 @@ class PlatformPackage(BaseModel):
     category: Optional[str] = None
     thumbnail_ref: Optional[str] = None
     video_file_ref: str
+    ai_content_disclosure: Optional[str] = None  # Gap G: AI-content disclosure flag
 
 
 class A11Output(_BaseAgentOutput):

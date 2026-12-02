@@ -51,6 +51,8 @@ ALLOWED_COMMANDS = {
     "render_start",               # start the render queue
     "render_status",              # poll render status
     "close_project",              # close the current project
+    "audio_cleanup",              # Gap D: ffmpeg afftdn + loudnorm on copies (file-based)
+    "render_proxy",               # Gap E: ffmpeg 720p H.264 proxy (file-based)
     # NO delete commands. NO publish commands. NO creative automation beyond the above.
 }
 

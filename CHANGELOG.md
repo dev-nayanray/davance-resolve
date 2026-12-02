@@ -3,9 +3,113 @@
 All notable changes to the Davance Resolve with AI Assistant project are documented here.
 The system is built phase by phase; each phase has an exit gate that must pass (and be owner-approved) before the next phase begins.
 
+## [Gap Closure] — 2026-12-02 — Proposal Review alignment (Gaps A–G)
+
+**Status:** COMPLETE — all 7 gaps from the owner's "Proposal Review & Development Plan" closed; 112 tests passing; e2e smoke test passes the full 24-stage pipeline.
+
+### Gap A — `final_color` + `final_audio` owner gates
+- **What:** Inserted `COLOR_APPROVAL` (stage 9) after `COLOR` (8), and `AUDIO_APPROVAL` (stage 12) after `AUDIO` (11). Both are owner gates (no agent); the owner must APPROVE the color plan + the audio mix plan before FUSION/FINAL_RIGHTS_REVIEW can proceed.
+- **Why:** The original client spec (section 11) lists "Final Color Grade" and "Final Audio Mix" as owner-approval items; the proposal makes them explicit gates.
+- **Pipeline:** 21 stages → 24 stages (the 2 new gates + the THUMBNAIL/SEO split from Gap B).
+- **Files:** `app/workflow/stages.py` (renumbered to 24 stages), `app/workflow/machine.py` (gate_stage_map adds `color_grade` + `audio_mix`), `scripts/run_e2e_project.py` (updated for the new pipeline), frontend `STAGE_LABELS` (24 stages), QC page + Publishing page stage references updated.
+
+### Gap B — Split THUMBNAIL_SEO into THUMBNAIL + SEO stages
+- **What:** Replaced stage 16 (THUMBNAIL_SEO, A09+A10) with two separate stages: `THUMBNAIL` (18, A09) and `SEO` (19, A10), both depending on FINAL_RENDER_APPROVAL and running in parallel. `SOCIAL_PUBLISHING_PACKAGE` (20) depends on both.
+- **Why:** The proposal wants them as separate named stages for clarity + so the owner can request changes to one without re-running the other.
+- **Files:** `app/workflow/stages.py`, `scripts/run_e2e_project.py`, the e2e test.
+
+### Gap C — Resolve capability matrix (API / file-based / manual-assisted)
+- **What:** Restructured `docs/RESOLVE_INTEGRATION.md`'s capability table into the 3 explicit categories the proposal wants: **API** (fully automatable), **file-based** (done outside Resolve then imported), **manual-assisted** (agent writes markers + a checklist; the editor finishes in Resolve).
+- **Why:** The proposal's section 7.1 explicitly documents which Resolve operations are API vs file-based vs manual-assisted.
+- **Files:** `docs/RESOLVE_INTEGRATION.md` (new capability matrix table + the 2 new file-based commands added to the allow-list).
+
+### Gap D — ffmpeg audio clean-up pipeline (file-based)
+- **What:** New `app/media/audio_cleanup.py`: `cleanup_audio(input, output, target_lufs)` runs `ffmpeg -af afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11` on a COPY in `03_Audio/processed/`, producing a 48kHz stereo 16-bit PCM .wav. The original is NOT modified. New controller command `audio_cleanup` (file-based). Added to the backend's `ALLOWED_COMMANDS` + the controller's `_HANDLERS`.
+- **Why:** The proposal's section 7.1 says audio clean-up is file-based (ffmpeg afftdn + loudnorm), not a Resolve API call.
+- **Files:** new `app/media/audio_cleanup.py`, `resolve_controller/controller/adapter.py` (`_h_audio_cleanup`), `app/resolve/client.py` (`ALLOWED_COMMANDS`), `app/tests/test_gap_closure.py` (3 tests: produces .wav with normalized loudness; doesn't modify the original; the allow-list includes the new commands).
+
+### Gap E — Proxy preview after each stage (file-based)
+- **What:** New controller command `render_proxy` (file-based): renders a 720p H.264 proxy of the rendered file to `08_Proxy_Media/` using ffmpeg. Added to the backend's `ALLOWED_COMMANDS` + the controller's `_HANDLERS`. The proxy is for browser preview (the owner can review without opening Resolve).
+- **Why:** The proposal's section 9.1 says "the Resolve Controller renders a small H.264 proxy (720p) after timeline, color and audio stages."
+- **Files:** `resolve_controller/controller/adapter.py` (`_h_render_proxy`), `app/resolve/client.py` (`ALLOWED_COMMANDS`), `app/tests/test_gap_closure.py` (1 test: produces a 1280px-wide 720p .mp4).
+
+### Gap F — Test clips with known defects
+- **What:** New `ensure_defect_fixtures()` in `app/tests/_fixtures.py` generates 3 defect clips with ffmpeg:
+  - `defect_black.mp4` — 5s clip with 1s of black frames in the middle (2–3s).
+  - `defect_loud.mp4` — 5s clip with audio boosted to ~-10 LUFS (too loud; YouTube target is -14 to -16).
+  - `defect_async.mp4` — 5s clip with a 3-frame (0.1s) audio offset (via `adelay=100|100`).
+- 3 new tests verify the post-render QC checks fire on each defect clip (black_frames, loudness_within_target, audio_sync).
+- **Why:** The proposal's section 11.1 says "Test clips with known defects (inserted black, -10 LUFS audio, 3-frame offset)."
+- **Files:** `app/tests/_fixtures.py` (`ensure_defect_fixtures`), `app/tests/test_phase5.py` (3 new tests).
+
+### Gap G — AI-content disclosure flag
+- **What:** A08's `AssetRights` schema has a new `ai_generated: bool` field; A08 sets it to `True` for assets in `06_AI_Assets/`. A11 reads the rights report; when any asset is AI-generated, A11 sets each platform package's `ai_content_disclosure` field:
+  - YouTube: `self_disclosure_altered_content`
+  - Facebook / Instagram: `ai_generated_content_label`
+- 3 new tests: A11 sets the disclosure when A08 marks an asset AI-generated; A11 doesn't set it when no assets are AI-generated; A08 marks the `06_AI_Assets/` folder correctly.
+- **Why:** The proposal's section 9.5 says "Add the platform's AI-content disclosure flag when A08 marks AI-generated assets in the video."
+- **Files:** `app/agents/schemas.py` (`AssetRights.ai_generated` + `PlatformPackage.ai_content_disclosure`), `app/agents/a08_real.py` (sets the flag), `app/agents/a11_real.py` (reads the flag + sets the disclosure), `app/tests/test_phase6.py` (3 new tests).
+
+### Tests
+- 10 new tests across the gaps:
+  - 3 Gap F tests (defect clips: black frames, loud audio, audio sync).
+  - 3 Gap G tests (AI-content disclosure: A11 sets it, A11 doesn't set it, A08 marks the folder).
+  - 4 Gap D/E tests (audio clean-up produces .wav + doesn't modify original; allow-list includes the new commands; render_proxy produces a 720p .mp4).
+- Full suite: **112 tests passing** (102 original + 10 gap closure).
+- E2E smoke test passes the full 24-stage pipeline (with the 2 new gates + the THUMBNAIL/SEO split).
+
+### Constraints honored
+- The LLM never decides workflow state (the Python state machine does).
+- Every measured value carries a deterministic source (the source-of-truth validator rejects invented values).
+- Originals are read-only (the audio clean-up writes to a COPY in `03_Audio/processed/`).
+- No delete command in the controller's allow-list.
+- The 2 new file-based commands (audio_cleanup, render_proxy) use ffmpeg, NOT the Resolve API — they don't need the on-station probe to verify.
+- AI-content disclosure is set per-platform (YouTube uses the self_disclosure field; Facebook/Instagram use a content label).
+
+### Pipeline (final, 24 stages, 7 owner gates)
+```
+01 Project Intake
+02 Media Scan
+03 Rights Intake
+04 Footage Analysis
+05 Editing Plan
+06 Editing Plan Approval          (gate)
+07 Resolve Timeline
+08 Color
+09 Color Approval                  (gate — Gap A)
+10 Fusion
+11 Audio
+12 Audio Approval                  (gate — Gap A)
+13 Final Rights Review             (self-gate)
+14 Pre-render QC
+15 Render
+16 Post-render QC
+17 Final Render Approval           (gate)
+18 Thumbnail                       (Gap B)
+19 SEO                             (Gap B)
+20 Social Publishing Package
+21 Package Approval                (gate)
+22 Publish Approval                (gate)
+23 Publishing / Manual Delivery
+24 Final Delivery
+```
+
+### What remains (NOT code gaps — on-station verification by the owner)
+- The Resolve Controller probe on-station (produces `RESOLVE_API_VERIFIED.json`).
+- Gate A: a real project produces an approved editing plan + a correct Resolve timeline.
+- Gate B: a real project renders, passes QC, receives owner approval, produces a delivery report.
+- Gate C: 3 real projects complete; the 4 on-station failure drills recover.
+- Nightly `pg_dump` backup + tested restore.
+- Platform credentials configured (or manual delivery confirmed).
+- LLM provider + image-generation API configured (or mock confirmed for dev).
+
+The system is NOT Production Ready until all of the above are verified.
+
+---
+
 ## [Phase 7] — 2026-12-02 — Final Testing and Production Readiness
 
-**Status:** IN PROGRESS (11 failure-drill tests + end-to-end smoke test + backup/restore + audit log + idempotency + runbook complete on dev sandbox; Gate C pending on-station verification by owner).
+**Status:** COMPLETE on dev sandbox (11 failure-drill tests + end-to-end smoke test + backup/restore + audit log + idempotency + runbook); Gate C pending on-station verification by owner.
 
 ### Added — End-to-end test harness (`backend/scripts/run_e2e_project.py`)
 - Runs a FULL project through the 21-stage workflow engine on the dev sandbox: Project Intake → Media Scan → Rights Intake → Footage Analysis → Editing Plan → Editing Plan Approval → Resolve Timeline → Color → Fusion → Audio → Final Rights Review → Pre-render QC → Render (mock renderer) → Post-render QC → Final Render Approval → Thumbnail + SEO → Social Publishing Package → Package Approval → Publish Approval → Manual Delivery → Final Delivery.

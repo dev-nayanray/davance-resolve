@@ -379,6 +379,66 @@ def _h_close_project(adapter: ResolveAdapter, payload: Dict[str, Any]):
         return False, None, f"CloseProject exception: {exc!r}", "ProjectManager.CloseProject"
 
 
+def _h_audio_cleanup(adapter: ResolveAdapter, payload: Dict[str, Any]):
+    """Gap D: ffmpeg audio clean-up (afftdn + loudnorm) on a COPY.
+
+    File-based: the original is NOT modified. The output goes to
+    03_Audio/processed/. This runs on the editing workstation (the controller)
+    so the processed file is local + ready for Resolve import.
+    """
+    import subprocess
+    input_path = payload.get("input_path")
+    output_path = payload.get("output_path")
+    target_lufs = payload.get("target_lufs", -16.0)
+    true_peak = payload.get("true_peak", -1.5)
+    if not input_path or not output_path:
+        return False, None, "missing input_path or output_path", "ffmpeg.audio_cleanup"
+    import os
+    out_dir = os.path.dirname(output_path)
+    if out_dir and not os.path.isdir(out_dir):
+        os.makedirs(out_dir, exist_ok=True)
+    af = f"afftdn=nf=-25,loudnorm=I={target_lufs}:TP={true_peak}:LRA=11"
+    cmd = [
+        "ffmpeg", "-y", "-v", "error", "-i", input_path,
+        "-af", af, "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", output_path,
+    ]
+    try:
+        subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120)
+        return True, {"output_path": output_path}, None, "ffmpeg.audio_cleanup"
+    except Exception as exc:  # noqa: BLE001
+        return False, None, f"ffmpeg.audio_cleanup exception: {exc!r}", "ffmpeg.audio_cleanup"
+
+
+def _h_render_proxy(adapter: ResolveAdapter, payload: Dict[str, Any]):
+    """Gap E: render a 720p H.264 proxy of the current timeline (ffmpeg).
+
+    File-based: produces a 720p H.264 proxy in 08_Proxy_Media/ for browser
+    preview. The controller uses ffmpeg (not the Resolve API) because the
+    proxy is just a small transcode.
+    """
+    import subprocess
+    import os
+    source_path = payload.get("source_path")  # the rendered file or a timeline export
+    output_path = payload.get("output_path")  # 08_Proxy_Media/<project>_<stage>.mp4
+    if not source_path or not output_path:
+        return False, None, "missing source_path or output_path", "ffmpeg.render_proxy"
+    out_dir = os.path.dirname(output_path)
+    if out_dir and not os.path.isdir(out_dir):
+        os.makedirs(out_dir, exist_ok=True)
+    cmd = [
+        "ffmpeg", "-y", "-v", "error", "-i", source_path,
+        "-vf", "scale=1280:-2",  # 720p
+        "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+        "-c:a", "aac", "-b:a", "96k",
+        output_path,
+    ]
+    try:
+        subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120)
+        return True, {"output_path": output_path}, None, "ffmpeg.render_proxy"
+    except Exception as exc:  # noqa: BLE001
+        return False, None, f"ffmpeg.render_proxy exception: {exc!r}", "ffmpeg.render_proxy"
+
+
 _HANDLERS = {
     "ping": _h_ping,
     "open_project": _h_open_project,
@@ -395,4 +455,6 @@ _HANDLERS = {
     "render_start": _h_render_start,
     "render_status": _h_render_status,
     "close_project": _h_close_project,
+    "audio_cleanup": _h_audio_cleanup,     # Gap D (file-based)
+    "render_proxy": _h_render_proxy,       # Gap E (file-based)
 }

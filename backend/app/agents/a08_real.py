@@ -143,6 +143,9 @@ class A08Real(BaseAgent):
             if attribution_required and license_type:
                 attributions.append(f"{asset_ref}: {license_type} (attribution required)")
 
+            # Gap G: AI-content disclosure — assets in 06_AI_Assets are AI-generated.
+            ai_generated = "06_AI_Assets" in asset_ref or a.get("ai_generated", False)
+
             report.append(
                 {
                     "asset_ref": asset_ref,
@@ -151,6 +154,7 @@ class A08Real(BaseAgent):
                     "evidence_pointer": evidence_pointer,
                     "attribution_required": attribution_required,
                     "risk_note": risk_note,
+                    "ai_generated": ai_generated,
                 }
             )
 

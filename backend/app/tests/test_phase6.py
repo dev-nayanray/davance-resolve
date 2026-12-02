@@ -32,6 +32,7 @@ from app.media.image_gen import generate_thumbnail, thumbnail_size_for_aspect
 from app.agents.a09_real import A09Real
 from app.agents.a10_real import A10Real
 from app.agents.a11_real import A11Real
+from app.agents.a08_real import A08Real
 from app.agents.a02_real import A02Real
 from app.agents.a03_real import A03Real
 from app.agents.validator import validate_output
@@ -373,3 +374,62 @@ def test_end_to_end_a09_to_a11_with_validator():
         assert len(a09_result.output_json["thumbnails"]) == 3
         assert len(a11_result.output_json["platform_packages"]) == 3
         assert os.path.isfile(a11_result.output_json["manual_delivery_path"])
+
+
+# ─── Gap G: AI-content disclosure flag ────────────────────────────────────
+
+
+def test_a11_sets_ai_disclosure_when_a08_marks_ai_generated():
+    """Gap G: A11 sets the AI-content disclosure flag when A08 marks an asset AI-generated."""
+    a11 = A11Real()
+    result = a11.run({
+        "brief": {"name": "AI Test", "slug": "ai-test"},
+        "seo_package": {"titles": ["T"], "description": "d", "tags": [], "hashtags": []},
+        "thumbnails": [{"file_path": "/tmp/t.jpg"}],
+        "render_file_path": "/tmp/r.mp4",
+        "seo_package_root": "/tmp/davance_seo_ai_test",
+        # A08 rights report with an AI-generated asset.
+        "rights_report": [{"asset_ref": "06_AI_Assets/avatar.mp4", "rights_state": "CLEARED", "ai_generated": True}],
+    })
+    assert result.ok, result.error
+    for pkg in result.output_json["platform_packages"]:
+        assert pkg["ai_content_disclosure"] is not None
+        if pkg["platform"] == "youtube":
+            assert pkg["ai_content_disclosure"] == "self_disclosure_altered_content"
+        else:
+            assert pkg["ai_content_disclosure"] == "ai_generated_content_label"
+
+
+def test_a11_no_disclosure_when_no_ai_generated_assets():
+    """Gap G: A11 does NOT set the disclosure flag when no assets are AI-generated."""
+    a11 = A11Real()
+    result = a11.run({
+        "brief": {"name": "No AI", "slug": "no-ai"},
+        "seo_package": {"titles": ["T"], "description": "d", "tags": [], "hashtags": []},
+        "thumbnails": [{"file_path": "/tmp/t.jpg"}],
+        "render_file_path": "/tmp/r.mp4",
+        "seo_package_root": "/tmp/davance_seo_no_ai_test",
+        "rights_report": [{"asset_ref": "02_Raw_Footage/clip.mp4", "rights_state": "CLEARED", "ai_generated": False}],
+    })
+    assert result.ok
+    for pkg in result.output_json["platform_packages"]:
+        assert pkg["ai_content_disclosure"] is None
+
+
+def test_a08_marks_ai_assets_folder_as_ai_generated():
+    """Gap G: A08 marks assets in 06_AI_Assets as ai_generated=True."""
+    a08 = A08Real()
+    result = a08.run({
+        "assets": [{"asset_ref": "06_AI_Assets/avatar.mp4", "license_type": "owner-owned", "evidence_pointer": None}],
+        "project_root": "",
+    })
+    assert result.ok
+    assert result.output_json["rights_report"][0]["ai_generated"] is True
+
+    # A non-AI asset is not marked.
+    result2 = a08.run({
+        "assets": [{"asset_ref": "02_Raw_Footage/clip.mp4", "license_type": "owner-owned", "evidence_pointer": None}],
+        "project_root": "",
+    })
+    assert result2.ok
+    assert result2.output_json["rights_report"][0]["ai_generated"] is False

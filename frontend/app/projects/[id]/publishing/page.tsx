@@ -69,9 +69,9 @@ export default function ProjectPublishingPage() {
   if (error) return <p style={{ color: "#f87171" }}>Error: {error}</p>;
   if (!project) return <p>Project not found.</p>;
 
-  const packageApprovalTask = project.tasks?.find((t) => t.stage === 18);
-  const publishApprovalTask = project.tasks?.find((t) => t.stage === 19);
-  const publishingTask = project.tasks?.find((t) => t.stage === 20);
+  const packageApprovalTask = project.tasks?.find((t) => t.stage === 21);
+  const publishApprovalTask = project.tasks?.find((t) => t.stage === 22);
+  const publishingTask = project.tasks?.find((t) => t.stage === 23);
 
   const badge = (status: string) => {
     const map: Record<string, string> = {

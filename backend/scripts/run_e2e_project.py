@@ -237,70 +237,106 @@ def run_e2e_project(
         if verbose:
             logger.info("Stage 6 (Editing Plan Approval): APPROVED")
 
-        # ─── Stages 7–11: Resolve Timeline (no-op on dev), Color, Fusion, Audio, Rights ─
-        for stage_num in [7, 8, 9, 10, 11]:
+        # ─── Stages 7–13: Resolve Timeline, Color (+approval), Fusion, Audio (+approval), Rights ─
+        # Gap A: COLOR_APPROVAL (stage 9) + AUDIO_APPROVAL (stage 12) are owner gates
+        # inserted after COLOR (8) and AUDIO (11). The agent stages run; the gates
+        # are approved inline.
+        # Stages with agents: 7 (RESOLVE_TIMELINE), 8 (COLOR), 10 (FUSION), 11 (AUDIO), 13 (FINAL_RIGHTS_REVIEW).
+        # Stages that are gates: 9 (COLOR_APPROVAL), 12 (AUDIO_APPROVAL).
+        for stage in [WorkflowStage.RESOLVE_TIMELINE, WorkflowStage.COLOR]:
             machine.advance(db, project.id)
-            tasks = db.query(Task).filter(Task.project_id == project.id, Task.stage == stage_num).all()
+            tasks = db.query(Task).filter(Task.project_id == project.id, Task.stage == int(stage)).all()
             for t in tasks:
                 if t.status == TaskStatus.QUEUED:
                     machine.start_task(db, t.id, worker_id="e2e")
                     _run_agent_for_task(db, t, project_root)
             if verbose:
-                logger.info(f"Stage {stage_num}: complete")
+                logger.info(f"Stage {int(stage)} ({stage.name}): complete")
 
-        # ─── Stage 11: Final Rights Review approval gate ─────────────────
-        # Stage 11 is a self-gate: the A08 agent runs first (producing the
-        # rights report), then the owner approves. The agent was run above
-        # in the stages loop. Now approve the gate.
-        s11 = db.query(Task).filter(Task.project_id == project.id, Task.stage == 11).first()
-        if s11:
-            db.expire_all()
-            s11 = db.get(Task, s11.id)
-            if s11.status == TaskStatus.SUCCEEDED and s11.output_id:
-                _approve_gate(db, project, "final_rights_review", f"agent_outputs:{s11.output_id}", s11.input_version or "v1", owner.id)
-                if verbose:
-                    logger.info("Stage 11 (Final Rights Review): APPROVED")
-            elif verbose:
-                logger.info(f"Stage 11 (Final Rights Review): status={s11.status.value} (skipping approval)")
-
-        # ─── Stage 12: Pre-render QC ─────────────────────────────────────
+        # ─── Stage 9: Color Approval gate (Gap A) ──────────────────────────
         machine.advance(db, project.id)
-        s12 = db.query(Task).filter(Task.project_id == project.id, Task.stage == 12).first()
-        if s12:
-            machine.start_task(db, s12.id, worker_id="e2e")
-            _run_agent_for_task(db, s12, project_root)
+        s8 = db.query(Task).filter(Task.project_id == project.id, Task.stage == int(WorkflowStage.COLOR)).first()
+        if s8 and s8.output_id:
+            _approve_gate(db, project, "color_grade", f"agent_outputs:{s8.output_id}", s8.input_version or "v1", owner.id)
             if verbose:
-                t = db.get(Task, s12.id)
-                logger.info(f"Stage 12 (Pre-render QC): {t.status.value}")
+                logger.info("Stage 9 (Color Approval): APPROVED")
 
-        # ─── Stage 13: Render (mock renderer) ────────────────────────────
+        # ─── Stages 10 (Fusion) + 11 (Audio) ──────────────────────────────
+        for stage in [WorkflowStage.FUSION, WorkflowStage.AUDIO]:
+            machine.advance(db, project.id)
+            tasks = db.query(Task).filter(Task.project_id == project.id, Task.stage == int(stage)).all()
+            for t in tasks:
+                if t.status == TaskStatus.QUEUED:
+                    machine.start_task(db, t.id, worker_id="e2e")
+                    _run_agent_for_task(db, t, project_root)
+            if verbose:
+                logger.info(f"Stage {int(stage)} ({stage.name}): complete")
+
+        # ─── Stage 12: Audio Approval gate (Gap A) ─────────────────────────
         machine.advance(db, project.id)
-        s13 = db.query(Task).filter(Task.project_id == project.id, Task.stage == 13).first()
+        s11 = db.query(Task).filter(Task.project_id == project.id, Task.stage == int(WorkflowStage.AUDIO)).first()
+        if s11 and s11.output_id:
+            _approve_gate(db, project, "audio_mix", f"agent_outputs:{s11.output_id}", s11.input_version or "v1", owner.id)
+            if verbose:
+                logger.info("Stage 12 (Audio Approval): APPROVED")
+
+        # ─── Stage 13: Final Rights Review (self-gate) ─────────────────────
+        # The A08 agent runs first, then the owner approves.
+        machine.advance(db, project.id)
+        s13_tasks = db.query(Task).filter(Task.project_id == project.id, Task.stage == int(WorkflowStage.FINAL_RIGHTS_REVIEW)).all()
+        for t in s13_tasks:
+            if t.status == TaskStatus.QUEUED:
+                machine.start_task(db, t.id, worker_id="e2e")
+                _run_agent_for_task(db, t, project_root)
+        if verbose:
+            logger.info(f"Stage 13 (Final Rights Review): agent complete")
+        # Approve the self-gate.
+        s13 = db.query(Task).filter(Task.project_id == project.id, Task.stage == int(WorkflowStage.FINAL_RIGHTS_REVIEW)).first()
         if s13:
-            machine.start_task(db, s13.id, worker_id="e2e")
-            # Use the mock renderer directly (the dispatcher needs a source clip).
+            db.expire_all()
+            s13 = db.get(Task, s13.id)
+            if s13.status == TaskStatus.SUCCEEDED and s13.output_id:
+                _approve_gate(db, project, "final_rights_review", f"agent_outputs:{s13.output_id}", s13.input_version or "v1", owner.id)
+                if verbose:
+                    logger.info("Stage 13 (Final Rights Review): APPROVED")
+
+        # ─── Stage 14: Pre-render QC ─────────────────────────────────────
+        machine.advance(db, project.id)
+        s14 = db.query(Task).filter(Task.project_id == project.id, Task.stage == int(WorkflowStage.PRE_RENDER_QC)).first()
+        if s14:
+            machine.start_task(db, s14.id, worker_id="e2e")
+            _run_agent_for_task(db, s14, project_root)
+            if verbose:
+                t = db.get(Task, s14.id)
+                logger.info(f"Stage 14 (Pre-render QC): {t.status.value}")
+
+        # ─── Stage 15: Render (mock renderer) ────────────────────────────
+        machine.advance(db, project.id)
+        s15 = db.query(Task).filter(Task.project_id == project.id, Task.stage == int(WorkflowStage.RENDER)).first()
+        render = None
+        if s15:
+            machine.start_task(db, s15.id, worker_id="e2e")
             from app.db.models import ProjectAsset
             asset = db.query(ProjectAsset).filter(ProjectAsset.project_id == project.id, ProjectAsset.folder == "02_Raw_Footage").first()
             source_clip = asset.file_path if asset else clips[0]
             exports_root = os.path.join(project_root, "09_Exports")
             render = dispatch_render(
-                db=db, task=s13, project=project, preset_name=preset_name,
+                db=db, task=s15, project=project, preset_name=preset_name,
                 source_clip_path=source_clip, exports_root=exports_root,
             )
-            # Mark the task succeeded with a synthetic output (the render row is the artifact).
             machine.complete_task(
-                db, s13.id, output_json={"render_id": render.id, "file_path": render.file_path},
-                agent_id="A01", config_version="0.1.0", input_version=s13.input_version or "v1",
+                db, s15.id, output_json={"render_id": render.id, "file_path": render.file_path},
+                agent_id="A01", config_version="0.1.0", input_version=s15.input_version or "v1",
             )
             if verbose:
-                logger.info(f"Stage 13 (Render): {render.filename} (sha256={render.sha256[:12] if render.sha256 else '—'}…)")
+                logger.info(f"Stage 15 (Render): {render.filename}")
 
-        # ─── Stage 14: Post-render QC ────────────────────────────────────
+        # ─── Stage 16: Post-render QC ────────────────────────────────────
         machine.advance(db, project.id)
-        s14 = db.query(Task).filter(Task.project_id == project.id, Task.stage == 14).first()
+        s16 = db.query(Task).filter(Task.project_id == project.id, Task.stage == int(WorkflowStage.POST_RENDER_QC)).first()
         render = db.query(Render).filter(Render.project_id == project.id).order_by(Render.created_at.desc()).first()
-        if s14 and render:
-            machine.start_task(db, s14.id, worker_id="e2e")
+        if s16 and render:
+            machine.start_task(db, s16.id, worker_id="e2e")
             from app.agents.a07_post_render import A07PostRenderReal
             agent = A07PostRenderReal()
             result = agent.run({
@@ -309,10 +345,9 @@ def run_e2e_project(
             })
             if result.ok:
                 machine.complete_task(
-                    db, s14.id, output_json=result.output_json, agent_id="A07",
-                    config_version="0.1.0", input_version=s14.input_version or "v1",
+                    db, s16.id, output_json=result.output_json, agent_id="A07",
+                    config_version="0.1.0", input_version=s16.input_version or "v1",
                 )
-                # Update the render's qc_status + metadata.
                 from app.db.models import QCStatus
                 try:
                     render.qc_status = QCStatus(result.output_json["qc_status"])
@@ -320,42 +355,50 @@ def run_e2e_project(
                     pass
                 db.commit()
             if verbose:
-                t = db.get(Task, s14.id)
-                logger.info(f"Stage 14 (Post-render QC): {t.status.value} (qc_status={render.qc_status.value if render.qc_status else '—'})")
+                t = db.get(Task, s16.id)
+                logger.info(f"Stage 16 (Post-render QC): {t.status.value}")
 
-        # ─── Stage 15: Final Render Approval gate ────────────────────────
+        # ─── Stage 17: Final Render Approval gate ────────────────────────
         machine.advance(db, project.id)
-        _approve_gate(db, project, "final_render", f"renders:{render.id}", f"v{render.version:02d}", owner.id)
-        if verbose:
-            logger.info("Stage 15 (Final Render Approval): APPROVED")
+        if render:
+            _approve_gate(db, project, "final_render", f"renders:{render.id}", f"v{render.version:02d}", owner.id)
+            if verbose:
+                logger.info("Stage 17 (Final Render Approval): APPROVED")
 
-        # ─── Stage 16: Thumbnail + SEO (A09 + A10 in parallel) ────────────
+        # ─── Stages 18 + 19: Thumbnail (A09) + SEO (A10) in parallel (Gap B) ─
         machine.advance(db, project.id)
-        s16_tasks = db.query(Task).filter(Task.project_id == project.id, Task.stage == 16).all()
-        for t in s16_tasks:
-            if t.status == TaskStatus.QUEUED:
-                machine.start_task(db, t.id, worker_id="e2e")
-                # Add the thumbnails_root / seo_package_root for A09/A11.
-                input_data = {"project_root": project_root}
-                if t.agent_id == "A09":
-                    input_data["thumbnails_root"] = os.path.join(project_root, "10_Thumbnails")
-                elif t.agent_id == "A11":
-                    input_data["seo_package_root"] = os.path.join(project_root, "11_SEO_Package")
-                agent = get_agent(t.agent_id)
-                result = agent.run(input_data)
-                if result.ok:
-                    machine.complete_task(
-                        db, t.id, output_json=result.output_json, agent_id=t.agent_id,
-                        config_version="0.1.0", input_version=t.input_version or "v1",
-                    )
-        if verbose:
-            logger.info("Stage 16 (Thumbnail + SEO): complete")
+        for stage in [WorkflowStage.THUMBNAIL, WorkflowStage.SEO]:
+            tasks = db.query(Task).filter(Task.project_id == project.id, Task.stage == int(stage)).all()
+            for t in tasks:
+                if t.status == TaskStatus.QUEUED:
+                    machine.start_task(db, t.id, worker_id="e2e")
+                    input_data = {"project_root": project_root}
+                    if t.agent_id == "A09":
+                        input_data["thumbnails_root"] = os.path.join(project_root, "10_Thumbnails")
+                        # A09 needs the brief + editing_plan.
+                        input_data["brief"] = {"name": project.name, "slug": project.slug, "aspect_ratio": project.aspect_ratio or "16:9", "type": project.type}
+                        a03 = db.query(AgentOutput).filter(AgentOutput.project_id == project.id, AgentOutput.agent_id == "A03").order_by(AgentOutput.created_at.desc()).first()
+                        input_data["editing_plan"] = a03.output_json if a03 else {}
+                    elif t.agent_id == "A10":
+                        # A10 needs the brief + editing_plan.
+                        input_data["brief"] = {"name": project.name, "type": project.type}
+                        a03 = db.query(AgentOutput).filter(AgentOutput.project_id == project.id, AgentOutput.agent_id == "A03").order_by(AgentOutput.created_at.desc()).first()
+                        input_data["editing_plan"] = a03.output_json if a03 else {}
+                    agent = get_agent(t.agent_id)
+                    result = agent.run(input_data)
+                    if result.ok:
+                        machine.complete_task(
+                            db, t.id, output_json=result.output_json, agent_id=t.agent_id,
+                            config_version="0.1.0", input_version=t.input_version or "v1",
+                        )
+            if verbose:
+                logger.info(f"Stage {int(stage)} ({stage.name}): complete")
 
-        # ─── Stage 17: Social Publishing Package (A11) ───────────────────
+        # ─── Stage 20: Social Publishing Package (A11) ───────────────────
         machine.advance(db, project.id)
-        s17 = db.query(Task).filter(Task.project_id == project.id, Task.stage == 17).first()
-        if s17:
-            machine.start_task(db, s17.id, worker_id="e2e")
+        s20 = db.query(Task).filter(Task.project_id == project.id, Task.stage == int(WorkflowStage.SOCIAL_PUBLISHING_PACKAGE)).first()
+        if s20:
+            machine.start_task(db, s20.id, worker_id="e2e")
             a09 = db.query(AgentOutput).filter(AgentOutput.project_id == project.id, AgentOutput.agent_id == "A09").order_by(AgentOutput.created_at.desc()).first()
             a10 = db.query(AgentOutput).filter(AgentOutput.project_id == project.id, AgentOutput.agent_id == "A10").order_by(AgentOutput.created_at.desc()).first()
             input_data = {
@@ -369,30 +412,29 @@ def run_e2e_project(
             result = agent.run(input_data)
             if result.ok:
                 machine.complete_task(
-                    db, s17.id, output_json=result.output_json, agent_id="A11",
-                    config_version="0.1.0", input_version=s17.input_version or "v1",
+                    db, s20.id, output_json=result.output_json, agent_id="A11",
+                    config_version="0.1.0", input_version=s20.input_version or "v1",
                 )
             if verbose:
-                logger.info(f"Stage 17 (Social Publishing Package): complete")
+                logger.info(f"Stage 20 (Social Publishing Package): complete")
 
-        # ─── Stage 18: Package Approval gate ──────────────────────────────
+        # ─── Stage 21: Package Approval gate ──────────────────────────────
         machine.advance(db, project.id)
-        _approve_gate(db, project, "package", f"agent_outputs:{s17.output_id if s17 else 0}", "v1", owner.id)
+        _approve_gate(db, project, "package", f"agent_outputs:{s20.output_id if s20 else 0}", "v1", owner.id)
         if verbose:
-            logger.info("Stage 18 (Package Approval): APPROVED")
+            logger.info("Stage 21 (Package Approval): APPROVED")
 
-        # ─── Stage 19: Publish Approval gate ──────────────────────────────
+        # ─── Stage 22: Publish Approval gate ──────────────────────────────
         machine.advance(db, project.id)
-        _approve_gate(db, project, "publish", f"agent_outputs:{s17.output_id if s17 else 0}", "v1", owner.id)
+        _approve_gate(db, project, "publish", f"agent_outputs:{s20.output_id if s20 else 0}", "v1", owner.id)
         if verbose:
-            logger.info("Stage 19 (Publish Approval): APPROVED")
+            logger.info("Stage 22 (Publish Approval): APPROVED")
 
-        # ─── Stage 20: Manual Delivery ───────────────────────────────────
+        # ─── Stage 23: Manual Delivery ───────────────────────────────────
         machine.advance(db, project.id)
-        s20 = db.query(Task).filter(Task.project_id == project.id, Task.stage == 20).first()
-        if s20:
-            machine.start_task(db, s20.id, worker_id="e2e")
-            # Mark the publication as manual.
+        s23 = db.query(Task).filter(Task.project_id == project.id, Task.stage == int(WorkflowStage.PUBLISHING_OR_MANUAL)).first()
+        if s23:
+            machine.start_task(db, s23.id, worker_id="e2e")
             a11 = db.query(AgentOutput).filter(AgentOutput.project_id == project.id, AgentOutput.agent_id == "A11").order_by(AgentOutput.created_at.desc()).first()
             manual_path = (a11.output_json or {}).get("manual_delivery_path") if a11 else None
             if manual_path:
@@ -402,21 +444,19 @@ def run_e2e_project(
                 ))
                 db.commit()
             machine.complete_task(
-                db, s20.id, output_json={"platform": "manual", "publish_status": "manual"},
-                agent_id="A11", config_version="0.1.0", input_version=s20.input_version or "v1",
+                db, s23.id, output_json={"platform": "manual", "publish_status": "manual"},
+                agent_id="A11", config_version="0.1.0", input_version=s23.input_version or "v1",
             )
             if verbose:
-                logger.info("Stage 20 (Manual Delivery): complete")
+                logger.info("Stage 23 (Manual Delivery): complete")
 
-        # ─── Stage 21: Final Delivery ─────────────────────────────────────
+        # ─── Stage 24: Final Delivery ─────────────────────────────────────
         machine.advance(db, project.id)
-        s21 = db.query(Task).filter(Task.project_id == project.id, Task.stage == 21).first()
-        if s21:
-            machine.start_task(db, s21.id, worker_id="e2e")
-            # Generate the delivery report.
+        s24 = db.query(Task).filter(Task.project_id == project.id, Task.stage == int(WorkflowStage.FINAL_DELIVERY)).first()
+        if s24:
+            machine.start_task(db, s24.id, worker_id="e2e")
             report_path = os.path.join(project_root, "13_Reports", f"delivery_{project.slug}.pdf")
             renders = db.query(Render).filter(Render.project_id == project.id).all()
-            approvals = db.query(AgentOutput).filter(AgentOutput.project_id == project.id).all()
             try:
                 generate_delivery_report(
                     project=project, renders=renders,
@@ -426,11 +466,11 @@ def run_e2e_project(
             except Exception as exc:
                 logger.warning(f"delivery report generation failed: {exc!r}")
             machine.complete_task(
-                db, s21.id, output_json={"delivery_report": report_path},
-                agent_id="A01", config_version="0.1.0", input_version=s21.input_version or "v1",
+                db, s24.id, output_json={"delivery_report": report_path},
+                agent_id="A01", config_version="0.1.0", input_version=s24.input_version or "v1",
             )
             if verbose:
-                logger.info(f"Stage 21 (Final Delivery): complete (report={report_path})")
+                logger.info(f"Stage 24 (Final Delivery): complete (report={report_path})")
 
         machine.advance(db, project.id)
         db.refresh(project)
