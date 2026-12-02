@@ -33,6 +33,8 @@ class SourcedValue(BaseModel):
 VALID_SOURCES = {
     "ffprobe", "ffmpeg", "pyscenedetect", "phash", "pyloudnorm",
     "whisper", "web_lookup", "human_input", "unknown",
+    # Phase 4 additions: librosa (audio feature extraction), sha256 (checksums).
+    "librosa", "sha256",
 }
 
 # Fields whose values MUST come from a deterministic tool (never the LLM).

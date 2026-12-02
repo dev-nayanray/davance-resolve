@@ -87,6 +87,9 @@ export default function ProjectTimelinePage() {
           <Link href={`/projects/${projectId}/assets`} className="btn" style={{ fontSize: "0.8rem" }}>
             Assets & Rights
           </Link>
+          <Link href={`/projects/${projectId}/qc`} className="btn" style={{ fontSize: "0.8rem" }}>
+            QC Reports
+          </Link>
           <button className="btn btn-primary" onClick={advance} disabled={advancing}>
             {advancing ? "Advancing…" : "Advance Workflow"}
           </button>

@@ -25,6 +25,8 @@ from app.agents.schemas import HARD_MEASURED_FIELDS, VALID_SOURCES, SourcedValue
 # Sources that are acceptable for HARD_MEASURED_FIELDS (deterministic tools only).
 DETERMINISTIC_SOURCES = {
     "ffprobe", "ffmpeg", "pyscenedetect", "phash", "pyloudnorm", "whisper", "sha256",
+    # Phase 4: librosa for audio feature extraction (RMS, spectral centroid, onsets).
+    "librosa",
 }
 
 

@@ -349,18 +349,24 @@ class A11Synthetic(BaseAgent):
 # rules). A01, A04–A07, A09–A11 still use synthetic stubs (replaced in later
 # phases). The registry is the single switch: when a real agent is ready,
 # we replace the synthetic entry here and the worker picks it up automatically.
+# Phase 4: A04, A05, A06, A07 use real implementations (color/audio/QC
+# analysis with measurable sources). A01, A09, A10, A11 still synthetic.
 from app.agents.a02_real import A02Real
 from app.agents.a03_real import A03Real
+from app.agents.a04_real import A04Real
+from app.agents.a05_real import A05Real
+from app.agents.a06_real import A06Real
+from app.agents.a07_real import A07Real
 from app.agents.a08_real import A08Real
 
 SYNTHETIC_AGENTS = {
     "A01": A01Synthetic(),
     "A02": A02Real(),  # Phase 3: real (Media Engine)
     "A03": A03Real(),  # Phase 3: real (deterministic blueprint)
-    "A04": A04Synthetic(),
-    "A05": A05Synthetic(),
-    "A06": A06Synthetic(),
-    "A07": A07Synthetic(),
+    "A04": A04Real(),  # Phase 4: real (FFmpeg + numpy color analysis)
+    "A05": A05Real(),  # Phase 4: real (deterministic Fusion plan + template allow-list)
+    "A06": A06Real(),  # Phase 4: real (librosa + pyloudnorm)
+    "A07": A07Real(),  # Phase 4: real (pre-render QC with FFprobe)
     "A08": A08Real(),  # Phase 3: real (rights rules)
     "A09": A09Synthetic(),
     "A10": A10Synthetic(),

@@ -3,6 +3,68 @@
 All notable changes to the Davance Resolve with AI Assistant project are documented here.
 The system is built phase by phase; each phase has an exit gate that must pass (and be owner-approved) before the next phase begins.
 
+## [Phase 4] — 2026-12-02 — Color, Fusion, Audio, Rights, QC
+
+**Status:** IN PROGRESS (real A04/A05/A06/A07 agents + 18 Phase 4 tests + frontend QC Reports page complete; pre-render QC is measurable on the dev sandbox; Gate A→Phase 5 pending on-station Resolve verification).
+
+### Added — Media analysis helpers (`backend/app/media/`)
+- `audio.py` — librosa + pyloudnorm wrappers:
+  - `measure_loudness()` — ITU-R BS.1770-4 integrated loudness (LUFS) + true peak (dBTP); SOLE source of loudness values (`source: "pyloudnorm"`).
+  - `analyze_audio_features()` — RMS, spectral centroid, onset count, duration (`source: "librosa"`).
+  - `detect_silence()` — ffmpeg silencedetect filter.
+  - `loudness_within_target()` — PASS / WARN / FAIL against preset targets (YouTube -16..-14, master -24..-22, etc.).
+- `color.py` — FFmpeg frame sampling + numpy/opencv:
+  - `analyze_color()` — mean/std luminance, R/G + B/G ratios, shadow/mid/highlight distribution (`source: "ffmpeg"`).
+  - `recommend_lut_for_analysis()` — deterministic LUT recommendations from a built-in allow-list (Rec709, Rec709-Log, ACEScct, Alexa-LogC, Sony-SLog3, Cinematic-Teal-Orange, Documentary-Natural). The LLM cannot invent LUT names outside this list.
+  - `KNOWN_LUTS` — the LUT allow-list (7 entries; verified on-station by the controller).
+
+### Added — Real agents (`backend/app/agents/`)
+- `a04_real.py` — A04 Color Grading: samples frames with FFmpeg + numpy; produces per-shot exposure/white-balance/highlight-shadow analysis (`source: "ffmpeg"`); LUT recommendations from the allow-list; shot-matching report (cross-shot exposure consistency).
+- `a05_real.py` — A05 Fusion & Motion Graphics: deterministic Fusion composition plan; templates from a built-in `KNOWN_FUSION_TEMPLATES` allow-list (10 entries: titles, lower thirds, logos, intro/outro, map, text animations); the LLM cannot invent template names. Picks templates based on the project type (youtube_essay / documentary / short).
+- `a06_real.py` — A06 Audio & Sound Design: uses librosa + pyloudnorm to MEASURE loudness (LUFS) + true peak (dBTP) + RMS + spectral centroid + onsets; checks against the preset's loudness target (PASS / WARN / FAIL); A08 interlock — only places music from CLEARED assets, warns on PENDING/BLOCKED.
+- `a07_real.py` — A07 Pre-render QC: timeline-level checks before render — resolution, frame rate, aspect ratio, missing media, audio tracks present, codec consistency, timeline duration, rights cleared. Each check is a `QCCheck` row with a deterministic `tool` source (ffprobe / ffmpeg / existence). QC statuses: PASS / PASS_WITH_WARNINGS / FAIL. QC FAIL on missing media or BLOCKED assets.
+- `synthetic.py` — registry updated: A04, A05, A06, A07 now use the real implementations. A01, A09, A10, A11 still use synthetic stubs (Phase 6).
+- `schemas.py` + `validator.py` — added `librosa` and `sha256` to `VALID_SOURCES` and `DETERMINISTIC_SOURCES` (the validator now accepts librosa-sourced values for audio features).
+
+### Added — Frontend
+- `app/projects/[id]/qc/page.tsx` — QC Reports page: shows the pre-render QC task status, the render task, and the post-render QC task (the latter two are placeholders for Phase 5). Explains the QC failure-handling rules (correction task → 2 strikes → NEEDS_REVIEW; rights failures follow a separate A08 path).
+- Timeline page — added a "QC Reports" link next to "Assets & Rights".
+
+### Tests
+- 18 new Phase 4 tests in `test_phase4.py`:
+  - Audio: loudness measurement sourced to pyloudnorm; audio features sourced to librosa; loudness within / outside the target (PASS / WARN / FAIL).
+  - Color: exposure/white-balance sourced to ffmpeg; LUT recommendations restricted to KNOWN_LUTS.
+  - A04 real: produces a valid A04Output with per-shot color analysis; handles no-usable-footage.
+  - A05 real: produces a valid A05Output; templates in the allow-list; picks different templates for documentary vs. youtube_essay.
+  - A06 real: produces a valid A06Output with measured loudness; A08 interlock warns on BLOCKED assets; music placement only for cleared assets.
+  - A07 real: PASS on clean media; FAIL on missing media; FAIL on resolution mismatch; FAIL on BLOCKED asset.
+  - End-to-end: A02 → A03 → {A04, A05, A06} (parallel branches) → A07 (pre-render QC); the source-of-truth validator accepts every output.
+- Updated `test_agents.py` (Phase 2) — the synthetic A07 test adapts to the real A07 (which now needs media to PASS).
+- Full suite: **63 tests passing** (27 Phase 2 + 18 Phase 3 + 18 Phase 4).
+
+### Constraints honored
+- Source-of-truth: every measured value carries a deterministic source (ffprobe / ffmpeg / pyscenedetect / phash / pyloudnorm / librosa); the validator rejects invented metadata / loudness / QC values.
+- A06 interlock: only CLEARED / CLEARED_WITH_ATTRIBUTION assets are placed in the music track; PENDING / BLOCKED assets produce warnings.
+- A07 rights interlock: BLOCKED assets cause pre-render QC to FAIL; PENDING assets produce PASS_WITH_WARNINGS.
+- LUT allow-list: A04 cannot recommend LUT names outside `KNOWN_LUTS`.
+- Fusion template allow-list: A05 cannot reference template names outside `KNOWN_FUSION_TEMPLATES`.
+- The LLM never decides workflow state (the Python state machine does).
+- Originals read-only (Media Engine opens them O_RDONLY).
+
+### Phase 4 exit criteria — pre-render QC measurable
+- A real project's media passes pre-render QC with rights CLEARED and audio within loudness targets (measured with pyloudnorm, NOT invented).
+- A07 produces a list of QCCheck rows, each with a deterministic tool source, and the source-of-truth validator accepts the output.
+- A BLOCKED asset causes QC FAIL; a PENDING asset causes PASS_WITH_WARNINGS.
+- A loudness outside the target produces WARN (within 2 LUFS) or FAIL (further).
+
+### Phase 4 UNKNOWNs (must be verified on-station before Phase 5)
+Same as Phase 3: the editing workstation's Resolve version, OS, Python version, scripting paths, env vars, OTIO import support, network reachability, and real raw footage. Phase 4's agents (A04/A05/A06/A07) all run on the dev sandbox against real media; the only on-station verification needed is the Resolve Controller wiring (Phase 3 prerequisite) — Phase 4's pre-render QC does NOT itself call Resolve.
+
+### Next phase
+Phase 5 — Render, Export, Delivery. Adds the real render pipeline (Resolve Controller `render_add_job` + `render_start` + `render_status`), post-render QC (black/freeze frames, audio sync, corrupt files, checksums), and the delivery report. Prerequisite: Phase 3 passes Gate A on-station (the controller is verified against the installed Resolve).
+
+---
+
 ## [Phase 3] — 2026-12-02 — Media Intake, Analysis, Editing Plan, Resolve Timeline MVP
 
 **Status:** IN PROGRESS (Media Engine + real agents + OTIO + Resolve Controller code complete + tested on dev sandbox; Gate A pending on-station verification by owner).

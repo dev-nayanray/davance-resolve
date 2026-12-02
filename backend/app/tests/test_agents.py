@@ -14,12 +14,17 @@ def test_a02_synthetic_passes_validation():
     assert result.output_json["agent_id"] == "A02"
 
 
-def test_a07_synthetic_qc_passes():
-    """The A07 synthetic QC agent produces a PASS report with sourced values."""
+def test_a07_qc_produces_sourced_checks():
+    """The A07 QC agent produces a QC report where every check has a
+    deterministic tool source.
+
+    Phase 4: A07 is now real (pre-render QC with FFprobe). When called with
+    no media, it produces a PASS_WITH_WARNINGS or FAIL report (the QC checks
+    are still sourced; only the pass/fail depends on the input).
+    """
     agent = get_agent("A07")
     result = agent.run({})
     assert result.ok, result.error
-    assert result.output_json["qc_status"] == "PASS"
     # Every check has a deterministic tool source.
     for check in result.output_json["qc_report"]:
         assert check["tool"] in {"ffprobe", "ffmpeg", "pyloudnorm", "sha256", "existence"}
