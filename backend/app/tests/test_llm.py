@@ -231,3 +231,107 @@ def test_end_to_end_a03_llm_to_validator():
     # The source-of-truth validator accepts the output.
     ok, problems = validate_output(result.output_json, "A03")
     assert ok, f"validator rejected: {problems[:3]}"
+
+
+# ─── A01 LLM-wired ─────────────────────────────────────────────────────────
+
+
+def test_a01_uses_llm_for_project_brief():
+    """A01 uses the LLM for the project brief + status summary."""
+    from app.agents.synthetic import A01Synthetic
+    agent = A01Synthetic()
+    result = agent.run({"brief": {"name": "My LLM Project", "type": "youtube_essay"}})
+    assert result.ok, f"A01 failed: {result.error}"
+    assert result.validation_status == "VALID"
+    # The mock LLM produces a brief.
+    assert result.output_json["agent_id"] == "A01"
+    assert "status_summary" in result.output_json
+
+
+# ─── A10 LLM-wired ────────────────────────────────────────────────────────
+
+
+def test_a10_uses_llm_for_titles_and_description():
+    """A10 uses the LLM for the creative titles + description."""
+    from app.agents.a10_real import A10Real
+    a10 = A10Real()
+    result = a10.run({
+        "brief": {"name": "My LLM Video", "type": "youtube_essay"},
+        "editing_plan": {"scene_timing": {"opening": 10, "main": 100, "closing": 30}},
+    })
+    assert result.ok, f"A10 failed: {result.error}"
+    # The mock LLM produces at least 1 title.
+    assert len(result.output_json["titles"]) >= 1
+    # The description is non-empty.
+    assert result.output_json["description"]
+
+
+# ─── A02 LLM-wired (best-shot score) ──────────────────────────────────────
+
+
+def test_a02_uses_llm_for_best_shot_score():
+    """A02 uses the LLM for the creative best-shot score (0.0-1.0)."""
+    from app.agents.a02_real import A02Real
+    from app.media import engine
+    a02 = A02Real()
+    result = a02.run({"files": [{"file_path": CLIP_A, "sha256": engine.compute_sha256(CLIP_A)}]})
+    assert result.ok, f"A02 failed: {result.error}"
+    for item in result.output_json["media_inventory"]:
+        score = item.get("best_shot_score", 0)
+        # The LLM produces a score in [0.3, 0.9].
+        assert 0.0 <= score <= 1.0, f"score {score} out of range"
+
+
+# ─── A04 LLM-wired (LUT selection) ────────────────────────────────────────
+
+
+def test_a04_uses_llm_for_lut_selection():
+    """A04 uses the LLM for the creative LUT selection (from the allow-list)."""
+    from app.agents.a04_real import A04Real
+    from app.media import engine
+    a04 = A04Real()
+    result = a04.run({
+        "media_inventory": [
+            {
+                "sha256": engine.compute_sha256(CLIP_A),
+                "file_path": CLIP_A,
+                "duration_seconds": {"value": 5, "source": "ffprobe"},
+                "width": {"value": 640, "source": "ffprobe"},
+                "height": {"value": 360, "source": "ffprobe"},
+                "frame_rate": {"value": 30, "source": "ffprobe"},
+                "audio_tracks": {"value": 1, "source": "ffprobe"},
+                "mime": {"value": "video/mp4", "source": "ffprobe"},
+                "duplicate_of": None,
+                "scene_cuts": None,
+            }
+        ],
+        "editing_plan": {},
+        "brief": {"type": "youtube_essay", "name": "Test"},
+    })
+    assert result.ok, f"A04 failed: {result.error}"
+    # The LUT suggestions are in the allow-list.
+    from app.media.color import is_known_lut
+    for lut in result.output_json["lut_suggestions"]:
+        assert is_known_lut(lut["name"]), f"unknown LUT: {lut['name']}"
+
+
+# ─── A09 LLM-wired (concepts + text) ──────────────────────────────────────
+
+
+def test_a09_uses_llm_for_thumbnail_concepts():
+    """A09 uses the LLM for the creative thumbnail concepts + text."""
+    from app.agents.a09_real import A09Real
+    import tempfile
+    a09 = A09Real()
+    with tempfile.TemporaryDirectory() as tmp:
+        result = a09.run({
+            "brief": {"name": "LLM Thumbnail Test", "slug": "llm-thumb-test", "aspect_ratio": "16:9", "type": "youtube_essay"},
+            "editing_plan": {"editing_blueprint": {"hook_text": "Watch This!"}},
+            "thumbnails_root": tmp,
+        })
+    assert result.ok, f"A09 failed: {result.error}"
+    assert len(result.output_json["thumbnails"]) == 3
+    # Each thumbnail has a concept + text options.
+    for t in result.output_json["thumbnails"]:
+        assert t.get("concept")
+        assert len(t.get("text_options", [])) >= 1

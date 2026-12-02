@@ -49,6 +49,25 @@ class A01Synthetic(BaseAgent):
 
     def produce_output(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
         brief = input_data.get("brief", {})
+        # Phase L: use the LLM for the project brief + status summary.
+        try:
+            from app.ai.client import get_llm
+            llm = get_llm()
+            result = llm.structured(
+                system_prompt=(
+                    "You are the Main Orchestrator. You write the project brief "
+                    "and the status summary. You NEVER decide workflow state — the "
+                    "Python state machine does. You summarize progress for the owner "
+                    "and draft approval requests."
+                ),
+                user_prompt=f"Project: {brief.get('name', 'project')}\nType: {brief.get('type', 'youtube_essay')}",
+                output_model=A01Output,
+                facts=brief,
+            )
+            if result.ok and result.output:
+                return result.output.model_dump()
+        except Exception:
+            pass  # fall through to the deterministic fallback
         return {
             "agent_id": "A01",
             "schema_version": "0.1.0",

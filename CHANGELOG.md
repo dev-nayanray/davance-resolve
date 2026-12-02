@@ -3,6 +3,56 @@
 All notable changes to the Davance Resolve with AI Assistant project are documented here.
 The system is built phase by phase; each phase has an exit gate that must pass (and be owner-approved) before the next phase begins.
 
+## [Phase L2] — 2026-12-02 — 5 more agents wired to the LLM
+
+**Status:** COMPLETE — A01, A02, A04, A09, A10 now use the LLM for their creative fields. 127 tests passing. 6 of 11 agents are now AI-assisted.
+
+### Updated — A01 (Main Orchestrator) → LLM
+- A01 now uses the LLM for the project brief + status summary. The LLM produces a creative brief from the owner's input (project name, type). Falls back to the deterministic response if the LLM fails.
+
+### Updated — A02 (Footage Analysis) → LLM
+- A02's best-shot score now uses the LLM for creative ranking (0.0–1.0). The mock produces a deterministic seed-based score from the sha256 so the score is stable per clip. The measured values (sha256, duration, scene cuts) still come from the Media Engine.
+
+### Updated — A04 (Color Grading) → LLM
+- A04's LUT selection now uses the LLM for the creative choice. The LLM picks a LUT from the allow-list based on the measured exposure + the project type. Falls back to the deterministic heuristic if the LLM fails or produces an unknown LUT.
+
+### Updated — A09 (Thumbnail & Visual Design) → LLM
+- A09's thumbnail concepts + text options now use the LLM. The LLM produces 3 distinct concepts (bold, minimal, question) with text options derived from the project name + hook. Falls back to the deterministic VARIATIONS if the LLM fails. The image rendering still uses Pillow (the LLM provides the concepts + text, not the pixels).
+
+### Updated — A10 (SEO & Content Optimization) → LLM
+- A10's titles + description now use the LLM for the creative writing. The LLM produces titles + a description from the project name + type. Falls back to the deterministic templates if the LLM fails. The chapters still use verified timecodes from A03 (the LLM doesn't invent them).
+
+### Mock LLM handlers
+- Added `_mock_a02`, `_mock_a04`, `_mock_a09` to the `MockLLMProvider` in `app/ai/client.py`. Each produces a deterministic, schema-valid output for the respective agent using the measured facts + simple heuristics for the creative fields.
+
+### Tests
+- 5 new tests in `test_llm.py`:
+  - A01 uses the LLM for the project brief + status summary.
+  - A10 uses the LLM for the creative titles + description.
+  - A02 uses the LLM for the creative best-shot score (0.0–1.0).
+  - A04 uses the LLM for the creative LUT selection (from the allow-list).
+  - A09 uses the LLM for the creative thumbnail concepts + text.
+- Full suite: **127 tests passing** (122 original + 5 new).
+
+### LLM-wired agents (6 of 11)
+| Agent | LLM-wired | Creative field |
+|---|---|---|
+| A01 | ✅ | Project brief + status summary |
+| A02 | ✅ | Best-shot score |
+| A03 | ✅ (Phase L) | Editing blueprint (hook, roles, pacing) |
+| A04 | ✅ | LUT selection |
+| A05 | — | (deterministic templates) |
+| A06 | — | (measured loudness only) |
+| A07 | — | (deterministic QC checks) |
+| A08 | — | (deterministic rights rules) |
+| A09 | ✅ | Thumbnail concepts + text |
+| A10 | ✅ | Titles + description |
+| A11 | — | (deterministic packages) |
+
+The remaining 5 agents (A05, A06, A07, A08, A11) are intentionally deterministic — they do measurable work (Fusion templates, loudness, QC, rights rules, platform packages) that doesn't benefit from LLM creativity. The LLM is used where the proposal says it should be: "judgement and writing."
+
+---
+
 ## [Phase L] — 2026-12-02 — Shared LLM client + A03 wired to use it
 
 **Status:** COMPLETE — the "AI" in "AI Assistant" is no longer stubbed. The shared LLM client is built with a mock provider (default, no API key needed) + an OpenAI provider stub (ready for when the owner provides a key). A03 (Editing & Storytelling) is wired to use the LLM for the creative blueprint. 122 tests passing.

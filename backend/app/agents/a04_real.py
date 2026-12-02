@@ -82,7 +82,7 @@ class A04Real(BaseAgent):
         r_g_ratios = [a["r_g_ratio"]["value"] for a in analyses if a["r_g_ratio"]["value"] is not None]
         b_g_ratios = [a["b_g_ratio"]["value"] for a in analyses if a["b_g_ratio"]["value"] is not None]
 
-        # Use the first analysis for the LUT recommendation (Phase 4 heuristic).
+        # Use the first analysis for the LUT recommendation.
         first_analysis = color_engine.ColorAnalysis(
             mean_luminance=mean_lums[0] if mean_lums else None,
             std_luminance=None,
@@ -90,7 +90,32 @@ class A04Real(BaseAgent):
             b_g_ratio=b_g_ratios[0] if b_g_ratios else None,
             shadow_ratio=None, mid_ratio=None, highlight_ratio=None,
         )
-        lut_recs = color_engine.recommend_lut_for_analysis(first_analysis, project_type)
+        # Phase L: use the LLM for the creative LUT selection; fall back to
+        # the deterministic heuristic.
+        lut_recs: List[str] = []
+        try:
+            from app.ai.client import get_llm
+            from app.agents.schemas import A04Output
+            llm = get_llm()
+            result = llm.structured(
+                system_prompt=(
+                    "You are the Color Grading Agent. You recommend LUTs from the "
+                    "allow-list based on the measured exposure + the project type. "
+                    "You NEVER invent LUT names outside the allow-list."
+                ),
+                user_prompt=f"Project type: {project_type}\nMean luminance: {mean_lums[0] if mean_lums else 128}",
+                output_model=A04Output,
+                facts={"project_type": project_type, "mean_luminance": mean_lums[0] if mean_lums else 128},
+            )
+            if result.ok and result.output:
+                for lut in result.output.lut_suggestions:
+                    name = lut.name
+                    if color_engine.is_known_lut(name):
+                        lut_recs.append(name)
+        except Exception:
+            pass
+        if not lut_recs:
+            lut_recs = color_engine.recommend_lut_for_analysis(first_analysis, project_type)
 
         # Shot-matching: compute the spread of mean luminance; if the spread
         # is small (< 20), shots match well. If > 30, they need correction.

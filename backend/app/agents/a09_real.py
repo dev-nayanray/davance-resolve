@@ -75,12 +75,45 @@ class A09Real(BaseAgent):
         if not hook_text:
             hook_text = project_name
 
+        # Phase L: use the LLM for the creative thumbnail concepts + text.
+        llm_concepts: List[Dict[str, Any]] = []
+        try:
+            from app.ai.client import get_llm
+            llm = get_llm()
+            result = llm.structured(
+                system_prompt=(
+                    "You are the Thumbnail & Visual Design Agent. You produce exactly "
+                    "3 thumbnail variations with distinct concepts + text. You pick "
+                    "the concept, the text options, and the color palette."
+                ),
+                user_prompt=f"Project: {project_name}\nHook: {hook_text}\nAspect: {aspect}",
+                output_model=A09Output,
+                facts={"name": project_name, "aspect_ratio": aspect, "thumbnails_root": thumbnails_root, "hook_text": hook_text},
+            )
+            if result.ok and result.output:
+                for t in result.output.thumbnails:
+                    llm_concepts.append({
+                        "variation_id": t.variation_id,
+                        "concept": t.concept,
+                        "text_options": t.text_options,
+                        "palette": t.palette,
+                    })
+        except Exception:
+            pass
+
         width, height = thumbnail_size_for_aspect(aspect)
 
+        # Use the LLM's concepts if available, else the deterministic VARIATIONS.
+        variations_to_use = llm_concepts if llm_concepts else [
+            {"variation_id": v["id"], "concept": v["concept"], "text_options": v["text_options"], "palette": v["palette"]}
+            for v in VARIATIONS
+        ]
+
         thumbnails: List[Dict[str, Any]] = []
-        for i, v in enumerate(VARIATIONS):
-            file_path = os.path.join(thumbnails_root, f"{project_slug}_{v['id']}.jpg")
-            text = v["text_options"][0]  # Phase 6 deterministic; Phase 7+ LLM picks.
+        for i, v in enumerate(variations_to_use[:3]):
+            variation_id = v.get("variation_id", f"v{i+1}")
+            file_path = os.path.join(thumbnails_root, f"{project_slug}_{variation_id}.jpg")
+            text = v["text_options"][0] if v.get("text_options") else hook_text
             try:
                 img = generate_thumbnail(
                     output_path=file_path,
@@ -89,12 +122,12 @@ class A09Real(BaseAgent):
                     height=height,
                     palette=v["palette"],
                     text=text,
-                    seed=hashlib.md5(f"{project_slug}-{v['id']}".encode()).hexdigest().__hash__() & 0xFFFFFFFF,
+                    seed=hashlib.md5(f"{project_slug}-{variation_id}".encode()).hexdigest().__hash__() & 0xFFFFFFFF,
                     provider="mock",
                 )
                 thumbnails.append(
                     {
-                        "variation_id": v["id"],
+                        "variation_id": variation_id,
                         "file_path": img.file_path,
                         "concept": v["concept"],
                         "text_options": v["text_options"],
@@ -111,7 +144,7 @@ class A09Real(BaseAgent):
                 # If image generation fails, record the variation with an error.
                 thumbnails.append(
                     {
-                        "variation_id": v["id"],
+                        "variation_id": variation_id,
                         "file_path": file_path,
                         "concept": v["concept"],
                         "text_options": v["text_options"],

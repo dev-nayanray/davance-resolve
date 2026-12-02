@@ -73,8 +73,34 @@ class A10Real(BaseAgent):
         project_name = brief.get("name", "Project")
         project_type = brief.get("type", "youtube_essay")
 
-        # Titles — 2-3 deterministic suggestions based on the project name + type.
-        if project_type == "youtube_essay":
+        # Phase L: use the LLM for the creative titles + description.
+        llm_titles: List[str] = []
+        llm_description = ""
+        try:
+            from app.ai.client import get_llm
+            llm = get_llm()
+            scene_timing = editing_plan.get("scene_timing", {}) if isinstance(editing_plan, dict) else {}
+            result = llm.structured(
+                system_prompt=(
+                    "You are the SEO & Content Optimization Agent. You write titles, "
+                    "descriptions, tags, and hashtags. You NEVER invent keyword search "
+                    "volumes — mark anything you estimate as 'Estimated' or 'Unverified'. "
+                    "Chapters must use verified timecodes from the editing plan."
+                ),
+                user_prompt=f"Project: {project_name}\nType: {project_type}\nScene timing: {scene_timing}",
+                output_model=A10Output,
+                facts={"name": project_name, "type": project_type},
+            )
+            if result.ok and result.output:
+                llm_titles = list(result.output.titles)
+                llm_description = result.output.description
+        except Exception:
+            pass
+
+        # Titles — use the LLM's titles if available, else the deterministic fallback.
+        if llm_titles:
+            titles = llm_titles
+        elif project_type == "youtube_essay":
             titles = [
                 f"{project_name} — Complete Guide (2026)",
                 f"How to Make {project_name} Like a Pro",
@@ -96,12 +122,15 @@ class A10Real(BaseAgent):
                 f"{project_name} Quick Tip",
             ]
 
-        # Description — references the hook + the chapters.
-        description = (
-            f"In this video we cover {project_name}. "
-            "Chapters are listed below with verified timecodes from the editing plan. "
-            "Like and subscribe for more content."
-        )
+        # Description — use the LLM's description if available, else the deterministic one.
+        if llm_description:
+            description = llm_description
+        else:
+            description = (
+                f"In this video we cover {project_name}. "
+                "Chapters are listed below with verified timecodes from the editing plan. "
+                "Like and subscribe for more content."
+            )
 
         # Tags — project-type defaults + project name.
         tags = list(DEFAULT_KEYWORDS.get(project_type, ["video", "tutorial"]))

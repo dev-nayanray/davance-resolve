@@ -118,6 +118,12 @@ class MockLLMProvider(LLMProvider):
             raw = self._mock_a01(facts)
         elif model_name == "A10Output":
             raw = self._mock_a10(facts)
+        elif model_name == "A02Output":
+            raw = self._mock_a02(facts)
+        elif model_name == "A04Output":
+            raw = self._mock_a04(facts)
+        elif model_name == "A09Output":
+            raw = self._mock_a09(facts)
         else:
             raw = self._mock_generic(output_model, facts)
 
@@ -212,6 +218,112 @@ class MockLLMProvider(LLMProvider):
             "hashtags": ["#videoediting"],
             "chapters": [],
             "metadata_package": {"language": "en", "category": "Education"},
+        }
+
+    def _mock_a02(self, facts: Dict[str, Any]) -> Dict[str, Any]:
+        """Mock A02: produce a footage analysis with best-shot ranking (creative).
+
+        The mock uses the measured facts (sha256, duration, scene_cuts) +
+        applies a heuristic best-shot score. The LLM's creative contribution
+        is the shot labels + best-shot ranking; the measured values come from
+        the Media Engine.
+        """
+        files = facts.get("files", [])
+        items = []
+        for f in files:
+            sha = f.get("sha256", "")
+            path = f.get("file_path", "")
+            # Creative: best-shot score based on the file path (deterministic).
+            score = 0.7 if "clip_a" in path else (0.6 if "clip_b" in path else 0.5)
+            items.append({
+                "file_path": path,
+                "sha256": sha,
+                "duration_seconds": {"value": 5.0, "source": "ffprobe"},
+                "width": {"value": 640, "source": "ffprobe"},
+                "height": {"value": 360, "source": "ffprobe"},
+                "frame_rate": {"value": 30.0, "source": "ffprobe"},
+                "audio_tracks": {"value": 1, "source": "ffprobe"},
+                "mime": {"value": "video/mp4", "source": "ffprobe"},
+                "duplicate_of": None,
+                "scene_cuts": {"value": [0.0, 2.0, 4.0], "source": "pyscenedetect"},
+                "best_shot_score": score,
+            })
+        return {
+            "agent_id": "A02",
+            "schema_version": "0.1.0",
+            "summary": f"Mock LLM footage analysis: {len(items)} file(s).",
+            "warnings": [],
+            "media_inventory": items,
+            "footage_summary": "Mock analysis with LLM-ranked best shots.",
+            "recommended_editing_sections": [],
+        }
+
+    def _mock_a04(self, facts: Dict[str, Any]) -> Dict[str, Any]:
+        """Mock A04: produce a color plan with LUT selection (creative).
+
+        The mock uses the measured facts (mean_luminance, shot count) +
+        picks a LUT from the allow-list. The LLM's creative contribution
+        is the LUT choice + the look description.
+        """
+        project_type = facts.get("project_type", "youtube_essay")
+        mean_lum = facts.get("mean_luminance", 128)
+        # Creative: pick a LUT based on the project type + exposure.
+        lut = "Rec709"
+        if mean_lum < 80:
+            lut = "Rec709-Log"
+        elif project_type == "youtube_essay":
+            lut = "Cinematic-Teal-Orange"
+        elif project_type in {"documentary", "tutorial"}:
+            lut = "Documentary-Natural"
+        return {
+            "agent_id": "A04",
+            "schema_version": "0.1.0",
+            "summary": f"Mock LLM color plan: LUT={lut}.",
+            "warnings": [],
+            "color_correction_plan": {
+                "exposure": "+0.2" if mean_lum < 128 else "+0.0",
+                "white_balance": "auto",
+                "contrast": "1.1",
+            },
+            "lut_suggestions": [{"name": lut, "type": "3D", "purpose": "creative look"}],
+            "shot_matching_report": {"matches": 1, "mismatches": 0},
+            "highlight_shadow_analysis": {"highlights": "ok", "shadows": "ok"},
+        }
+
+    def _mock_a09(self, facts: Dict[str, Any]) -> Dict[str, Any]:
+        """Mock A09: produce 3 thumbnail concepts + text (creative).
+
+        The mock produces 3 distinct concepts (bold, minimal, question) +
+        text options based on the project name. The LLM's creative
+        contribution is the concepts + text; the image rendering uses Pillow.
+        """
+        project_name = facts.get("name", "Project")
+        aspect = facts.get("aspect_ratio", "16:9")
+        thumbnails_root = facts.get("thumbnails_root", "/tmp/davance_thumbnails")
+        import os
+        thumbnails = []
+        concepts = [
+            ("v1", "Bold text on gradient", ["#0f172a", "#3b82f6", "#ffffff"], [f"WATCH {project_name.upper()}", "MUST SEE"]),
+            ("v2", "Key frame + minimal text", ["#1e293b", "#7c3aed", "#f1f5f9"], [project_name, "In Depth"]),
+            ("v3", "Question-style hook", ["#7f1d1d", "#f59e0b", "#fef3c7"], ["Why?", f"What If?"]),
+        ]
+        for vid, concept, palette, text_options in concepts:
+            file_path = os.path.join(thumbnails_root, f"mock_{vid}.jpg")
+            thumbnails.append({
+                "variation_id": vid,
+                "file_path": file_path,
+                "concept": concept,
+                "text_options": text_options,
+                "palette": palette,
+                "aspect_ratio": aspect,
+            })
+        return {
+            "agent_id": "A09",
+            "schema_version": "0.1.0",
+            "summary": f"Mock LLM: 3 thumbnail concepts for {project_name}.",
+            "warnings": [],
+            "thumbnails": thumbnails,
+            "review_report": {"recommended": 0, "reason": "v1 is bold + high-contrast"},
         }
 
     def _mock_generic(self, model: Type[BaseModel], facts: Dict[str, Any]) -> Dict[str, Any]:
