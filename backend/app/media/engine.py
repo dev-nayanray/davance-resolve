@@ -387,16 +387,17 @@ PROJECT_FOLDERS = [
 
 
 def init_project_folders(project_root: str) -> None:
-    """Create the 14 standard project folders under `project_root`."""
+    """Create the 14 standard project folders under `project_root`.
+
+    Note: the originals-folders (02_Raw_Footage, 03_Audio, 04_Images,
+    05_Stock_Media) are NOT chmod'd read-only at the OS level — that would
+    break the initial media intake (copying clips IN). Read-only enforcement
+    is at the SERVICE LAYER: `_assert_writable_folder` rejects any write
+    attempt to these folders from the Media Engine or agents. The OS-level
+    chmod is a nice-to-have for production NAS setups; the owner can apply
+    it manually after intake if desired.
+    """
     for folder in PROJECT_FOLDERS:
         path = os.path.join(project_root, folder)
         if not os.path.isdir(path):
             os.makedirs(path, exist_ok=True)
-    # Make the originals read-only at the OS level (chmod 0555 = r-xr-xr-x).
-    # Files inside can still be read, but not deleted or overwritten.
-    for folder in ["02_Raw_Footage", "03_Audio", "04_Images", "05_Stock_Media"]:
-        path = os.path.join(project_root, folder)
-        try:
-            os.chmod(path, 0o555)
-        except OSError:
-            pass  # not fatal; the service layer also enforces read-only

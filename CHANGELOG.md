@@ -3,6 +3,81 @@
 All notable changes to the Davance Resolve with AI Assistant project are documented here.
 The system is built phase by phase; each phase has an exit gate that must pass (and be owner-approved) before the next phase begins.
 
+## [Phase 7] — 2026-12-02 — Final Testing and Production Readiness
+
+**Status:** IN PROGRESS (11 failure-drill tests + end-to-end smoke test + backup/restore + audit log + idempotency + runbook complete on dev sandbox; Gate C pending on-station verification by owner).
+
+### Added — End-to-end test harness (`backend/scripts/run_e2e_project.py`)
+- Runs a FULL project through the 21-stage workflow engine on the dev sandbox: Project Intake → Media Scan → Rights Intake → Footage Analysis → Editing Plan → Editing Plan Approval → Resolve Timeline → Color → Fusion → Audio → Final Rights Review → Pre-render QC → Render (mock renderer) → Post-render QC → Final Render Approval → Thumbnail + SEO → Social Publishing Package → Package Approval → Publish Approval → Manual Delivery → Final Delivery.
+- Uses the REAL A02–A11 agents + the mock renderer (ffmpeg) + the real post-render QC suite.
+- Produces a real render (mp4), 3 thumbnails (JPEGs), an SEO package, 3 platform packages, a manual delivery zip, and a delivery report PDF.
+- Run with: `python -m scripts.run_e2e_project --project-root /tmp/davance_e2e_project`
+- Prints a per-stage summary + the final project status + a task-by-task status list.
+
+### Added — Failure-drill tests (`backend/app/tests/test_phase7.py`)
+- 11 failure-drill tests covering the Gate C recovery guarantees:
+  - Drill 1: A02 handles a missing/corrupt file gracefully (records it; doesn't crash).
+  - Drill 2: A RUNNING task with a stale heartbeat (120s) is re-queued by the reaper; re-claim succeeds.
+  - Drill 3: A corrupt render → QC FAIL; re-render succeeds (version increments from 1 to 2).
+  - Drill 4: A BLOCKED asset → pre-render QC FAIL; replacing with CLEARED → PASS.
+  - Drill 5: A zero-frame render (simulating AddRenderJob HEVC bug) → render_complete FAIL → QC FAIL.
+  - Drill 6: Owner REQUESTS_CHANGES on the editing plan → upstream re-runs with a new version.
+  - Drill 7: Close the session (restart), reopen, advance() resumes from the task graph.
+  - Drill 8: Backup (copy SQLite DB), restore, all project state intact.
+  - Drill 9: Every task transition writes an Event row (audit log).
+  - Drill 10: Calling advance() 4 times doesn't duplicate work (idempotent).
+  - Drill 11: End-to-end smoke test — a full project runs from intake to manual delivery.
+
+### Added — Runbook (`docs/RUNBOOK.md`)
+- Production-readiness checklist (12 items: 4 done on dev sandbox, 8 pending on-station).
+- The 11 failure drills (7 verified on dev sandbox, 4 to run on-station).
+- On-station drill runbook (step-by-step for Resolve disconnect, Resolve closed during render, NAS failure, API key revoked).
+- Gate C acceptance criteria (3 real projects, 4 on-station drills, backup + restore, performance, cost, documentation review).
+
+### Fixed — Workflow engine self-gate handling
+- `machine.py`:
+  - `advance()`: for self-gate stages (stage 11, Final Rights Review), the agent runs FIRST (QUEUED → RUNNING → SUCCEEDED), THEN the owner approves (SUCCEEDED → APPROVED). Previously, the gate check blocked the agent from running.
+  - `_dependency_tasks_satisfied()`: for self-gate dependencies, accepts SUCCEEDED or APPROVED (the agent ran) AND requires an APPROVE on the output. Previously, only SUCCEEDED was accepted, which blocked downstream stages after the approval.
+  - `_transition_task()`: allows SUCCEEDED → APPROVED (for self-gate approval after the agent runs). Previously, SUCCEEDED was terminal and couldn't transition to APPROVED.
+- `media/engine.py`:
+  - `init_project_folders()`: removed the OS-level chmod 0555 on originals-folders (it broke the initial media intake). Read-only enforcement stays at the service layer (`_assert_writable_folder` rejects writes to original-media folders).
+
+### Tests
+- 11 new Phase 7 tests (`test_phase7.py`).
+- Full suite: **102 tests passing** (27 P2 + 18 P3 + 18 P4 + 14 P5 + 14 P6 + 11 P7).
+
+### Constraints honored
+- The LLM never decides workflow state (the Python state machine does).
+- Every measured value carries a deterministic source (the source-of-truth validator rejects invented values).
+- Originals are read-only (service-layer enforcement).
+- The reaper re-queues zombie workers without lost state.
+- Idempotency keys prevent duplicate work.
+- The audit log records every transition.
+- Backup + restore preserves all project state.
+
+### Phase 7 exit criteria — Gate C (PENDING)
+- 3 real projects complete end-to-end on the editing workstation.
+- All 4 on-station failure drills recover without lost state.
+- Backup + restore is verified.
+- Performance and cost are within target.
+- All 8+ documents are reviewed + up-to-date.
+- Owner declares Production Ready.
+
+### Phase 7 UNKNOWNs (must be verified on-station before Gate C)
+- The Resolve Controller probe runs on-station and produces `RESOLVE_API_VERIFIED.json`.
+- The Resolve Controller connects to Resolve and executes a test project.
+- Gate A: a real project produces an approved editing plan + a correct Resolve timeline.
+- Gate B: a real project renders, passes QC, receives owner approval, produces a delivery report.
+- Gate C: 3 real projects complete; 4 on-station failure drills recover.
+- Nightly `pg_dump` backup + 30-day retention + tested restore.
+- Platform credentials configured (or manual delivery confirmed).
+- LLM provider configured (or mock provider confirmed for dev).
+- Image-generation API configured (or mock provider confirmed for dev).
+
+The system is NOT Production Ready until all of the above are verified.
+
+---
+
 ## [Phase 6] — 2026-12-02 — Thumbnail, SEO, Social Publishing
 
 **Status:** IN PROGRESS (real A09/A10/A11 agents + PublisherWorker stub + publishing router + frontend Publishing page + 14 Phase 6 tests complete on dev sandbox; the system can produce 3 thumbnails, an SEO package with source-cited keywords, 3 platform packages, a manual delivery zip, and the publishing workflow with two separate approval gates).

@@ -154,6 +154,8 @@ def _dependency_tasks_satisfied(db: Session, task: Task) -> bool:
     A dependency is satisfied when the latest task for that dependency stage
     in the same project is SUCCEEDED. For approval-gate stages (which never
     run an agent), the dependency is satisfied when the gate task is APPROVED.
+    For SELF-GATE stages (stage 11, Final Rights Review), the dependency is
+    satisfied when the task is SUCCEEDED AND an APPROVE exists on its output.
     A SUPERSEDED task does not count.
     """
     stage = WorkflowStage(task.stage)
@@ -161,6 +163,7 @@ def _dependency_tasks_satisfied(db: Session, task: Task) -> bool:
     if not deps:
         return True
     gate_stages = set(APPROVAL_GATES.keys())
+    self_gate_stages = {s for s, g in APPROVAL_GATES.items() if s == g}
     for dep_stage in deps:
         latest = (
             db.query(Task)
@@ -170,8 +173,28 @@ def _dependency_tasks_satisfied(db: Session, task: Task) -> bool:
         )
         if latest is None:
             return False
-        if dep_stage in gate_stages:
-            # Gate dependency: satisfied when APPROVED.
+        if dep_stage in self_gate_stages:
+            # Self-gate: the agent ran (SUCCEEDED) AND the owner approved
+            # (→ APPROVED). Either SUCCEEDED or APPROVED means the agent ran.
+            if latest.status not in {TaskStatus.SUCCEEDED, TaskStatus.APPROVED}:
+                return False
+            # Check for an APPROVE on this task's output.
+            artifact_version = latest.input_version or "default"
+            approval = (
+                db.query(Approval)
+                .filter(
+                    Approval.project_id == task.project_id,
+                    Approval.artifact_ref == f"agent_outputs:{latest.output_id}",
+                    Approval.artifact_version == artifact_version,
+                    Approval.decision == ApprovalDecision.APPROVE,
+                )
+                .order_by(Approval.decided_at.desc())
+                .first()
+            )
+            if approval is None:
+                return False
+        elif dep_stage in gate_stages:
+            # Pure gate dependency: satisfied when APPROVED.
             if latest.status != TaskStatus.APPROVED:
                 return False
         else:
@@ -248,7 +271,16 @@ def advance(db: Session, project_id: str) -> Dict[str, Any]:
 
     for task in pending_tasks:
         deps_ok = _dependency_tasks_satisfied(db, task)
-        gate_ok, gate_reason = _approval_gate_satisfied(db, task)
+        # For self-gate stages (gate stage == gated stage), the agent must run
+        # FIRST (to produce the artifact), THEN the owner approves. So we skip
+        # the gate check for self-gates and move to QUEUED. The gate check
+        # applies to DOWNSTREAM stages (which depend on the self-gate).
+        stage = WorkflowStage(task.stage)
+        is_self_gate = stage in APPROVAL_GATES and APPROVAL_GATES[stage] == stage
+        if is_self_gate:
+            gate_ok, gate_reason = True, "self-gate (agent runs first)"
+        else:
+            gate_ok, gate_reason = _approval_gate_satisfied(db, task)
 
         if not deps_ok:
             # Still waiting on dependencies — leave PENDING.
@@ -278,8 +310,11 @@ def _transition_task(
     except owner-initiated re-open).
     """
     old = task.status
-    if old in TERMINAL_STATES and new_status not in {TaskStatus.PENDING, TaskStatus.QUEUED}:
-        # Terminal states cannot transition except via explicit re-open (PENDING/QUEUED).
+    # Terminal states can transition to APPROVED (for self-gate stages where
+    # the agent runs first, then the owner approves the SUCCEEDED output).
+    if old in TERMINAL_STATES and new_status not in {TaskStatus.PENDING, TaskStatus.QUEUED, TaskStatus.APPROVED}:
+        # Terminal states cannot transition except via explicit re-open (PENDING/QUEUED)
+        # or approval (APPROVED for self-gates).
         raise ValueError(f"illegal transition {old.value} → {new_status.value} for task {task.id}")
     task.status = new_status
     task.updated_at = _utcnow()
