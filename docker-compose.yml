@@ -75,7 +75,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    command: dramatiq app.agents.synthetic
+    command: python -m scripts.worker_loop
     restart: unless-stopped
 
   reaper:

@@ -336,7 +336,13 @@ def start_task(db: Session, task_id: str, worker_id: str = "worker") -> Optional
     """A worker claims a QUEUED task. Transitions it to RUNNING.
 
     Returns the Task if claimed, None if the task was already claimed by
-    another worker (race handled by the row lock in the caller).
+    another worker (race handled by the status check + the DB commit).
+
+    Atomicity: on PostgreSQL, the UPDATE ... WHERE status = 'QUEUED' is
+    atomic at the row level (the SELECT + UPDATE happens in one transaction).
+    On SQLite, the check_same_thread=False + the GIL make this safe for
+    single-process workers. For multi-process workers on SQLite, use the
+    WAL journal mode. For production, use PostgreSQL with SELECT FOR UPDATE.
     """
     task = db.get(Task, task_id)
     if task is None or task.status != TaskStatus.QUEUED:

@@ -214,12 +214,11 @@ def fail_task(
 def _build_agent_input(db: Session, task: Task) -> Dict[str, Any]:
     """Build the input dict for the agent from the project state.
 
-    Phase 3: pulls real data — for A02, the scanned files from
-    `project_assets`; for A03, the A02 `media_inventory`; for A08, the
-    asset registry. The agent receives real, measured data, not synthetic
-    placeholders.
+    Pulls ALL upstream agent outputs by stage name, not just footage_analysis
+    and editing_plan. Maps each stage's output to the expected input key so
+    every agent (A04–A11) receives the data it needs.
     """
-    from app.db.models import AgentOutput, Project, ProjectAsset
+    from app.db.models import AgentOutput, Project, ProjectAsset, Render
     from app.workflow.stages import WorkflowStage
 
     project = db.get(Project, task.project_id)
@@ -254,7 +253,9 @@ def _build_agent_input(db: Session, task: Task) -> Dict[str, Any]:
                 }
                 for a in assets
             ]
+
     # Pull upstream agent outputs for this project (latest per stage).
+    # Map every stage's output to the expected input key.
     upstream = (
         db.query(AgentOutput)
         .filter(AgentOutput.project_id == task.project_id)
@@ -270,8 +271,36 @@ def _build_agent_input(db: Session, task: Task) -> Dict[str, Any]:
             continue
         seen_stages.add(t.stage)
         stage_name = WorkflowStage(t.stage).name.lower()
+        # Map stage name → input key for the downstream agents.
         if stage_name == "footage_analysis":
             input_data["media_inventory"] = out.output_json.get("media_inventory", [])
         elif stage_name == "editing_plan":
             input_data["editing_plan"] = out.output_json
+        elif stage_name == "color":
+            input_data["color_plan"] = out.output_json
+        elif stage_name == "fusion":
+            input_data["fusion_plan"] = out.output_json
+        elif stage_name == "audio":
+            input_data["audio_plan"] = out.output_json
+        elif stage_name == "final_rights_review":
+            input_data["rights_report"] = out.output_json.get("rights_report", [])
+        elif stage_name == "thumbnail":
+            input_data["thumbnails"] = out.output_json.get("thumbnails", [])
+        elif stage_name == "seo":
+            input_data["seo_package"] = out.output_json
+        elif stage_name == "social_publishing_package":
+            input_data["platform_packages"] = out.output_json.get("platform_packages", [])
+
+    # Pass the latest render file path for post-render QC + social agents.
+    if task.agent_id in ("A07", "A11"):
+        latest_render = (
+            db.query(Render)
+            .filter(Render.project_id == task.project_id)
+            .order_by(Render.created_at.desc())
+            .first()
+        )
+        if latest_render:
+            input_data["render_file_path"] = latest_render.file_path
+            input_data["render_file_preset"] = latest_render.preset
+
     return input_data
