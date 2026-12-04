@@ -59,6 +59,12 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    # Task 09: Rate limiting middleware.
+    from app.auth.security import RateLimitMiddleware
+    app.add_middleware(RateLimitMiddleware)
+    # Task 09: Log redaction.
+    from app.auth.security import setup_log_redaction
+    setup_log_redaction()
     app.include_router(health_router)
     app.include_router(auth_router)
     app.include_router(dashboard_router)

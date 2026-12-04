@@ -77,4 +77,44 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     """Return a cached settings singleton. Tests call `get_settings.cache_clear()`
     after monkeypatching env vars."""
-    return Settings()
+    settings = Settings()
+    # Task 09: Fail production startup if placeholder credentials are detected.
+    if settings.APP_ENV == "production":
+        _validate_production_secrets(settings)
+    return settings
+
+
+# Task 09: Placeholder values that must NOT be used in production.
+_PLACEHOLDER_VALUES = {
+    "change-me-to-a-long-random-string",
+    "changeme",
+    "test-secret-not-for-production",
+    "test-service-token",
+    "dev-secret-32-bytes-long-enough!!",
+    "dev-token",
+}
+
+
+def _validate_production_secrets(settings: Settings) -> None:
+    """Fail production startup if placeholder or weak credentials are detected."""
+    errors: List[str] = []
+    if settings.JWT_SECRET in _PLACEHOLDER_VALUES:
+        errors.append("JWT_SECRET is a placeholder — set a strong 32+ byte random string")
+    if len(settings.JWT_SECRET) < 32:
+        errors.append(f"JWT_SECRET is too short ({len(settings.JWT_SECRET)} bytes) — use 32+ bytes")
+    if settings.CONTROLLER_SERVICE_TOKEN in _PLACEHOLDER_VALUES:
+        errors.append("CONTROLLER_SERVICE_TOKEN is a placeholder — set a strong random token")
+    if len(settings.CONTROLLER_SERVICE_TOKEN) < 32:
+        errors.append(f"CONTROLLER_SERVICE_TOKEN is too short ({len(settings.CONTROLLER_SERVICE_TOKEN)} chars) — use 32+ chars")
+    if settings.DATABASE_URL.startswith("sqlite"):
+        errors.append("DATABASE_URL is SQLite — use PostgreSQL in production")
+    if errors:
+        import sys
+        print("\n" + "=" * 60, file=sys.stderr)
+        print("PRODUCTION STARTUP FAILED — SECURITY VALIDATION ERRORS:", file=sys.stderr)
+        print("=" * 60, file=sys.stderr)
+        for e in errors:
+            print(f"  ✗ {e}", file=sys.stderr)
+        print("\nFix these in your .env or environment variables.", file=sys.stderr)
+        print("=" * 60, file=sys.stderr)
+        raise SystemExit(1)
