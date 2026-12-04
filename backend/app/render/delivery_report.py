@@ -203,6 +203,55 @@ def generate_delivery_report(
             ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
         ]))
         story.append(t)
+    story.append(Spacer(1, 0.2 * inch))
+
+    # ─── Export settings (Task 06) ────────────────────────────────────────
+    story.append(Paragraph("Export Settings", h2))
+    export_data = [["Preset", "Filename", "Version", "Resolution", "Codec", "FPS"]]
+    for r in renders:
+        export_data.append([
+            r.preset, r.filename, f"v{r.version:02d}",
+            f"{r.width or 0}x{r.height or 0}", r.codec or "—",
+            f"{r.fps or 0:.1f}",
+        ])
+    t = Table(export_data, colWidths=[1.0 * inch, 1.8 * inch, 0.6 * inch, 1.0 * inch, 0.8 * inch, 0.5 * inch])
+    t.setStyle(TableStyle([
+        ("GRID", (0, 0), (-1, -1), 0.25, colors.grey),
+        ("FONTSIZE", (0, 0), (-1, -1), 7),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
+    ]))
+    story.append(t)
+    story.append(Spacer(1, 0.2 * inch))
+
+    # ─── File manifest (Task 06) ──────────────────────────────────────────
+    story.append(Paragraph("File Manifest", h2))
+    manifest_data = [["File", "SHA-256", "Size", "Exists"]]
+    import hashlib as _hashlib
+    for r in renders:
+        exists = "Yes" if r.file_path and os.path.isfile(r.file_path) else "No"
+        sha = r.sha256 or "—"
+        size = f"{(r.size or 0) / 1024 / 1024:.1f} MB" if r.size else "—"
+        manifest_data.append([r.filename, sha[:20] + "…", size, exists])
+    t = Table(manifest_data, colWidths=[1.8 * inch, 1.8 * inch, 1.0 * inch, 0.6 * inch])
+    t.setStyle(TableStyle([
+        ("GRID", (0, 0), (-1, -1), 0.25, colors.grey),
+        ("FONTSIZE", (0, 0), (-1, -1), 7),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
+    ]))
+    story.append(t)
+    story.append(Spacer(1, 0.2 * inch))
+
+    # ─── Delivery summary (Task 06) ───────────────────────────────────────
+    story.append(Paragraph("Delivery Summary", h2))
+    summary_lines = [
+        f"Total renders: {len(renders)}",
+        f"Renders passing QC: {sum(1 for r in renders if r.qc_status and (r.qc_status.value if hasattr(r.qc_status, 'value') else r.qc_status) in ('PASS', 'PASS_WITH_WARNINGS'))}",
+        f"Approvals recorded: {len(approvals)}",
+        f"Rights issues: {sum(1 for r in rights_report if r.get('rights_state') in ('PENDING', 'BLOCKED'))}",
+        f"Report generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
+    ]
+    for line in summary_lines:
+        story.append(Paragraph(line, body))
     story.append(Spacer(1, 0.3 * inch))
 
     # ─── Footer ───────────────────────────────────────────────────────────

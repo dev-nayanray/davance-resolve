@@ -73,6 +73,60 @@ def get_preset(name: str) -> RenderPreset:
     return PRESETS[name]
 
 
+# ─── Custom presets (Task 06) ────────────────────────────────────────────
+
+
+# Frame-rate presets: name → fps.
+FRAME_RATE_PRESETS: Dict[str, float] = {
+    "23.976": 23.976,
+    "24": 24.0,
+    "25": 25.0,
+    "29.97": 29.97,
+    "30": 30.0,
+    "50": 50.0,
+    "60": 60.0,
+}
+
+# Codec + bitrate settings.
+CODEC_PRESETS: Dict[str, Dict[str, Any]] = {
+    "h264_high": {"video_codec": "h264", "video_bitrate": "10M", "audio_codec": "aac", "audio_bitrate": "192k"},
+    "h264_medium": {"video_codec": "h264", "video_bitrate": "5M", "audio_codec": "aac", "audio_bitrate": "128k"},
+    "h265_high": {"video_codec": "h265", "video_bitrate": "6M", "audio_codec": "aac", "audio_bitrate": "192k"},
+    "prores_422_hq": {"video_codec": "prores", "video_bitrate": None, "audio_codec": "pcm_s16le", "audio_bitrate": "1536k"},
+    "prores_422": {"video_codec": "prores", "video_bitrate": None, "audio_codec": "pcm_s16le", "audio_bitrate": "1536k"},
+}
+
+
+def create_custom_preset(
+    name: str,
+    width: int,
+    height: int,
+    fps: float = 30.0,
+    codec_preset: str = "h264_high",
+    container: str = "mp4",
+    vertical: bool = False,
+) -> RenderPreset:
+    """Create a custom render preset (Task 06).
+
+    Args:
+      name: the preset name.
+      width, height: the output resolution.
+      fps: the frame rate (must be in FRAME_RATE_PRESETS or a float).
+      codec_preset: the codec/bitrate preset from CODEC_PRESETS.
+      container: the output container (mp4 or mov).
+      vertical: True for 9:16 content.
+    """
+    codec = CODEC_PRESETS.get(codec_preset, CODEC_PRESETS["h264_high"])
+    return RenderPreset(
+        name=name,
+        label=f"Custom {width}x{height} {fps}fps",
+        width=width, height=height, fps=fps,
+        video_codec=codec["video_codec"], audio_codec=codec["audio_codec"],
+        video_bitrate=codec["video_bitrate"], audio_bitrate=codec["audio_bitrate"],
+        container=container, vertical=vertical,
+    )
+
+
 def make_filename(project_slug: str, version: int, preset_name: str) -> str:
     """Build the versioned filename: {slug}_v{NN}_{preset}.{container}.
 

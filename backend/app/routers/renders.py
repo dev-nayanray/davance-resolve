@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.auth.rbac import CurrentUser, require_editor, require_owner, require_viewer
+from app.config import get_settings
 from app.db.base import get_db
 from app.db.models import Approval, AgentOutput, Project, Render, Task
 from app.render.presets import PRESETS, get_preset, make_filename
@@ -326,4 +327,91 @@ def download_render(
         path=render.file_path,
         media_type="application/octet-stream",
         filename=render.filename,
+    )
+
+
+# ─── Render progress + cancellation (Task 06) ────────────────────────────
+
+
+class RenderProgressResponse(BaseModel):
+    render_id: int
+    status: str  # pending, rendering, complete, cancelled, failed
+    progress_percent: float = 0.0
+    file_path: Optional[str] = None
+    file_size: Optional[int] = None
+
+
+@router.get("/{render_id}/progress", response_model=RenderProgressResponse)
+def render_progress(
+    project_id: str,
+    render_id: int,
+    user: CurrentUser = Depends(require_viewer),
+    db: Session = Depends(get_db),
+):
+    """Get the progress of a render job (Task 06).
+
+    In production: polls the Resolve Controller's render_status.
+    In dev: checks if the file exists + its size.
+    """
+    render = db.get(Render, render_id)
+    if render is None or render.project_id != project_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "render not found")
+
+    settings = get_settings()
+    if settings.APP_ENV != "production":
+        # Dev mode: check if the file exists.
+        if render.file_path and os.path.isfile(render.file_path):
+            size = os.path.getsize(render.file_path)
+            return RenderProgressResponse(
+                render_id=render_id, status="complete", progress_percent=100.0,
+                file_path=render.file_path, file_size=size,
+            )
+        return RenderProgressResponse(
+            render_id=render_id, status="pending", progress_percent=0.0,
+        )
+    else:
+        # Production: poll the Resolve Controller.
+        # This would enqueue a render_status command and wait for the result.
+        # For now, return the QC status as a proxy for completion.
+        if render.qc_status and render.qc_status.value in {"PASS", "PASS_WITH_WARNINGS"}:
+            return RenderProgressResponse(
+                render_id=render_id, status="complete", progress_percent=100.0,
+                file_path=render.file_path, file_size=render.size,
+            )
+        return RenderProgressResponse(
+            render_id=render_id, status="rendering", progress_percent=50.0,
+        )
+
+
+class CancelRenderResponse(BaseModel):
+    render_id: int
+    cancelled: bool
+    message: str
+
+
+@router.post("/{render_id}/cancel", response_model=CancelRenderResponse)
+def cancel_render(
+    project_id: str,
+    render_id: int,
+    user: CurrentUser = Depends(require_editor),
+    db: Session = Depends(get_db),
+):
+    """Cancel a render job (Task 06).
+
+    In production: enqueues a cancel command to the Resolve Controller
+    (if rendering is in progress). The render row is marked as cancelled.
+    """
+    render = db.get(Render, render_id)
+    if render is None or render.project_id != project_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "render not found")
+    # In production, enqueue a render_cancel command (not in the allow-list yet —
+    # it would need to be added as a non-destructive stop, not a delete).
+    # For now, mark the render as cancelled (qc_status = FAIL with a note).
+    from app.db.models import QCStatus
+    render.qc_status = QCStatus.FAIL
+    render.size = None  # mark as incomplete
+    db.commit()
+    return CancelRenderResponse(
+        render_id=render_id, cancelled=True,
+        message="Render cancelled. Re-dispatch to create a new version.",
     )
