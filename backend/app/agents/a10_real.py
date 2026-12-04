@@ -181,6 +181,28 @@ class A10Real(BaseAgent):
             f"(all volumes Estimated), {len(chapters)} chapter(s) with verified timecodes."
         )
 
+        # Task 07: Search-intent suggestions based on the project type.
+        search_intents: List[Dict[str, Any]] = []
+        intent_map = {
+            "youtube_essay": [
+                {"intent": "informational", "query": f"how to {project_name.lower()}"},
+                {"intent": "educational", "query": f"{project_name.lower()} tutorial"},
+            ],
+            "documentary": [
+                {"intent": "informational", "query": f"documentary {project_name.lower()}"},
+                {"intent": "entertainment", "query": f"{project_name.lower()} story"},
+            ],
+            "tutorial": [
+                {"intent": "educational", "query": f"{project_name.lower()} step by step"},
+                {"intent": "how-to", "query": f"learn {project_name.lower()}"},
+            ],
+            "short": [
+                {"intent": "entertainment", "query": f"{project_name.lower()} quick tip"},
+                {"intent": "discovery", "query": f"{project_name.lower()} shorts"},
+            ],
+        }
+        search_intents = intent_map.get(project_type, intent_map["youtube_essay"])
+
         return {
             "agent_id": "A10",
             "schema_version": "0.1.0",
@@ -198,5 +220,8 @@ class A10Real(BaseAgent):
                 "language": "en",
                 "category": "Education" if project_type in {"youtube_essay", "tutorial"} else "Film & Animation",
                 "license": "standard",
+                # Task 07: keyword source documentation
+                "keyword_source": "Estimated — no live keyword API configured; verify with a real keyword tool",
+                "search_intent_suggestions": search_intents,
             },
         }

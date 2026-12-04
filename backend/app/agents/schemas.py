@@ -250,6 +250,8 @@ class PlatformPackage(BaseModel):
     thumbnail_ref: Optional[str] = None
     video_file_ref: str
     ai_content_disclosure: Optional[str] = None  # Gap G: AI-content disclosure flag
+    publishing_instructions: Optional[str] = None  # Task 07: platform-specific instructions
+    aspect_ratio: Optional[str] = None  # Task 07: platform-specific aspect ratio
 
 
 class A11Output(_BaseAgentOutput):
