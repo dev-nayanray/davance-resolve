@@ -145,6 +145,7 @@ class A06Output(_BaseAgentOutput):
     audio_qc: Dict[str, Any]
     loudness_lufs: Optional[SourcedValue] = None
     true_peak_dbtp: Optional[SourcedValue] = None
+    audio_level_report: Optional[List[Dict[str, Any]]] = None  # Task 05
 
 
 # ─── A07 QC & Delivery ────────────────────────────────────────────────────
@@ -178,6 +179,8 @@ class AssetRights(BaseModel):
     attribution_required: bool = False
     risk_note: Optional[str] = None
     ai_generated: bool = False  # Gap G: AI-content disclosure flag
+    expires_at: Optional[str] = None  # Task 05: license expiry
+    license_expired: bool = False  # Task 05: license expiry tracking
 
 
 class A08Output(_BaseAgentOutput):

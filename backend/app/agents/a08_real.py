@@ -146,6 +146,24 @@ class A08Real(BaseAgent):
             # Gap G: AI-content disclosure — assets in 06_AI_Assets are AI-generated.
             ai_generated = "06_AI_Assets" in asset_ref or a.get("ai_generated", False)
 
+            # Task 05: License expiry tracking.
+            # If the asset has an expires_at date, check if it's expired.
+            expires_at = a.get("expires_at")
+            license_expired = False
+            if expires_at:
+                try:
+                    from datetime import datetime, timezone
+                    expiry_date = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+                    if expiry_date < datetime.now(timezone.utc):
+                        license_expired = True
+                        # An expired license → BLOCKED (cannot be used).
+                        if state in ("CLEARED", "CLEARED_WITH_ATTRIBUTION"):
+                            state = "BLOCKED"
+                            risk_note = f"license expired on {expires_at}"
+                            has_blocked = True
+                except (ValueError, TypeError):
+                    pass  # can't parse the date; treat as unknown
+
             report.append(
                 {
                     "asset_ref": asset_ref,
@@ -155,6 +173,9 @@ class A08Real(BaseAgent):
                     "attribution_required": attribution_required,
                     "risk_note": risk_note,
                     "ai_generated": ai_generated,
+                    # Task 05: license expiry tracking
+                    "expires_at": expires_at,
+                    "license_expired": license_expired,
                 }
             )
 

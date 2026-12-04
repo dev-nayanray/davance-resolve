@@ -158,6 +158,22 @@ class A04Real(BaseAgent):
                     {"shot_ref": p["shot_ref"], "action": "normalize_exposure", "target_mean_luma": 128}
                     for p in per_shot
                 ],
+                # Task 05: CDL (Color Decision List) per shot for verified LUT/CDL application.
+                # CDL values: slope (gain), offset (lift), power (gamma), saturation.
+                "cdl": [
+                    {
+                        "shot_ref": p["shot_ref"],
+                        "slope": 1.0 + (128 - (p["analysis"]["mean_luminance"]["value"] or 128)) / 128.0,
+                        "offset": 0.0,
+                        "power": 1.0,
+                        "saturation": 1.0,
+                    }
+                    for p in per_shot
+                ],
+                # Task 05: Grade version management — track the grade version
+                # so the owner can compare versions and approve the final one.
+                "grade_version": "v1",
+                "grade_locked": False,  # Never lock without owner approval
             },
             "lut_suggestions": [
                 {"name": name, "type": color_engine.KNOWN_LUTS[name]["type"], "purpose": color_engine.KNOWN_LUTS[name]["purpose"]}

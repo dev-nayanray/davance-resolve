@@ -307,6 +307,7 @@ class UpdateAssetRightsRequest(BaseModel):
     evidence_pointer: Optional[str] = None
     commercial_use: bool = True
     attribution: Optional[str] = None
+    expires_at: Optional[str] = None  # Task 05: license expiry tracking
 
 
 @router.patch("/{project_id}/assets/{asset_id}", response_model=AssetResponse)
@@ -333,6 +334,9 @@ def update_asset_rights(
     if req.license_type is not None:
         meta["license_type"] = req.license_type
     meta["commercial_use"] = req.commercial_use
+    # Task 05: license expiry tracking
+    if req.expires_at is not None:
+        meta["expires_at"] = req.expires_at
     asset.metadata_json = meta
     db.commit()
     db.refresh(asset)

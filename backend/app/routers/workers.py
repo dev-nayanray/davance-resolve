@@ -250,6 +250,7 @@ def _build_agent_input(db: Session, task: Task) -> Dict[str, Any]:
                     "license_type": (a.metadata_json or {}).get("license_type"),
                     "evidence_pointer": a.evidence_pointer,
                     "commercial_use": (a.metadata_json or {}).get("commercial_use", True),
+                    "expires_at": (a.metadata_json or {}).get("expires_at"),  # Task 05
                 }
                 for a in assets
             ]
