@@ -1,24 +1,40 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { clearTokens, getRole, getToken } from "../lib/api";
+import { clearTokens, getRole } from "../lib/api";
 
-const NAV_LINKS = [
-  { href: "/", label: "Projects" },
-  { href: "/approvals", label: "Approvals", ownerOnly: true },
-  { href: "/errors", label: "Errors" },
-  { href: "/agents", label: "Agents" },
+const NAV_SECTIONS = [
+  {
+    label: "Main",
+    links: [
+      { href: "/dashboard", label: "Dashboard" },
+      { href: "/", label: "Projects" },
+      { href: "/projects/new", label: "New Project" },
+      { href: "/approvals", label: "Approvals", ownerOnly: true },
+    ],
+  },
+  {
+    label: "System",
+    links: [
+      { href: "/agents", label: "Agents" },
+      { href: "/errors", label: "Errors" },
+      { href: "/settings", label: "Settings" },
+    ],
+  },
 ];
 
 export function Nav() {
   const [loggedIn, setLoggedIn] = useState(false);
   const [role, setRole] = useState<string | null>(null);
+  const pathname = usePathname();
 
   useEffect(() => {
-    setLoggedIn(!!getToken());
+    const token = typeof window !== "undefined" ? localStorage.getItem("access_token") : null;
+    setLoggedIn(!!token);
     setRole(getRole());
-  }, []);
+  }, [pathname]);
 
   function logout() {
     clearTokens();
@@ -28,39 +44,80 @@ export function Nav() {
   }
 
   return (
-    <nav
-      style={{
-        borderBottom: "1px solid var(--border)",
-        padding: "0.75rem 1.5rem",
-        display: "flex",
-        alignItems: "center",
-        gap: "1.5rem",
-      }}
-    >
-      <Link
-        href="/"
-        style={{ fontWeight: 700, fontSize: "1rem", color: "var(--foreground)" }}
-      >
-        Davance <span style={{ color: "var(--accent)" }}>Resolve</span>
-      </Link>
-      {loggedIn &&
-        NAV_LINKS.filter((l) => !l.ownerOnly || role === "owner").map((l) => (
-          <Link key={l.href} href={l.href} style={{ fontSize: "0.875rem", color: "var(--muted)" }}>
-            {l.label}
+    <nav className="sticky top-0 z-50 bg-slate-900/95 backdrop-blur border-b border-slate-700/50">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="flex items-center h-14">
+          {/* Logo */}
+          <Link href="/" className="flex items-center gap-2 mr-8">
+            <span className="text-lg font-bold text-slate-100">Davance</span>
+            <span className="text-lg font-bold text-blue-500">Resolve</span>
           </Link>
-        ))}
-      <div style={{ marginLeft: "auto", display: "flex", gap: "0.75rem", alignItems: "center" }}>
-        {loggedIn && role && (
-          <span style={{ fontSize: "0.75rem", color: "var(--muted)" }}>role: {role}</span>
-        )}
-        {loggedIn ? (
-          <button className="btn" onClick={logout} style={{ padding: "0.25rem 0.75rem", fontSize: "0.8rem" }}>
-            Logout
-          </button>
-        ) : (
-          <Link href="/login" className="btn btn-primary" style={{ padding: "0.25rem 0.75rem", fontSize: "0.8rem" }}>
-            Login
-          </Link>
+
+          {/* Nav links */}
+          {loggedIn && (
+            <div className="hidden md:flex items-center gap-1">
+              {NAV_SECTIONS.map((section) =>
+                section.links
+                  .filter((l) => !l.ownerOnly || role === "owner")
+                  .map((l) => {
+                    const active = pathname === l.href || (l.href !== "/" && pathname.startsWith(l.href));
+                    return (
+                      <Link
+                        key={l.href}
+                        href={l.href}
+                        className={`px-3 py-1.5 rounded-lg text-sm transition-colors ${
+                          active
+                            ? "bg-blue-600/20 text-blue-300"
+                            : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
+                        }`}
+                      >
+                        {l.label}
+                      </Link>
+                    );
+                  })
+              )}
+            </div>
+          )}
+
+          {/* Right side */}
+          <div className="ml-auto flex items-center gap-3">
+            {loggedIn && role && (
+              <span className="text-xs text-slate-500 hidden sm:inline">
+                {role === "owner" ? "👑 Owner" : role === "editor" ? "✏️ Editor" : "👁️ Viewer"}
+              </span>
+            )}
+            {loggedIn ? (
+              <button
+                onClick={logout}
+                className="text-sm text-slate-400 hover:text-slate-200 transition-colors"
+              >
+                Logout
+              </button>
+            ) : (
+              <Link href="/login" className="text-sm text-blue-400 hover:text-blue-300 transition-colors">
+                Login
+              </Link>
+            )}
+          </div>
+        </div>
+
+        {/* Mobile nav */}
+        {loggedIn && (
+          <div className="md:hidden flex items-center gap-1 pb-2 overflow-x-auto">
+            {NAV_SECTIONS.flatMap((s) => s.links)
+              .filter((l) => !l.ownerOnly || role === "owner")
+              .map((l) => (
+                <Link
+                  key={l.href}
+                  href={l.href}
+                  className={`px-2 py-1 rounded text-xs whitespace-nowrap ${
+                    pathname === l.href ? "bg-blue-600/20 text-blue-300" : "text-slate-400"
+                  }`}
+                >
+                  {l.label}
+                </Link>
+              ))}
+          </div>
         )}
       </div>
     </nav>

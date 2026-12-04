@@ -185,7 +185,7 @@ export const api = {
   updateAssetRights: (
     projectId: string,
     assetId: number,
-    data: { license_type?: string; evidence_pointer?: string; commercial_use?: boolean; attribution?: string },
+    data: { license_type?: string; evidence_pointer?: string; commercial_use?: boolean; attribution?: string; expires_at?: string },
   ) =>
     apiFetch<any>(`/projects/${projectId}/assets/${assetId}`, {
       method: "PATCH",
@@ -204,6 +204,10 @@ export const api = {
     apiFetch<{ report_path: string; render_count: number; approval_count: number }>(`/projects/${projectId}/renders/delivery_report`, { method: "POST" }),
   renderDownloadUrl: (projectId: string, renderId: number) =>
     `/api/projects/${projectId}/renders/${renderId}/download`,
+  renderProgress: (projectId: string, renderId: number) =>
+    apiFetch<any>(`/projects/${projectId}/renders/${renderId}/progress`),
+  cancelRender: (projectId: string, renderId: number) =>
+    apiFetch<any>(`/projects/${projectId}/renders/${renderId}/cancel`, { method: "POST" }),
   // ─── Phase 6: Publishing ────────────────────────────────────────────────
   getPackages: (projectId: string) =>
     apiFetch<any>(`/projects/${projectId}/publishing/packages`),
@@ -216,4 +220,14 @@ export const api = {
     }),
   manualDeliveryDownloadUrl: (projectId: string) =>
     `/api/projects/${projectId}/publishing/manual_delivery/download`,
+  // ─── Task 08: Dashboard stats ──────────────────────────────────────────
+  dashboardStats: () =>
+    apiFetch<{
+      active_projects: number;
+      running_tasks: number;
+      pending_approvals: number;
+      failed_tasks: number;
+      total_projects: number;
+      total_cost_usd: number;
+    }>("/dashboard/stats"),
 };

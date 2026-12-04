@@ -22,7 +22,44 @@ from sqlalchemy.orm import Session
 from app.auth.rbac import CurrentUser, get_current_user, require_owner, require_viewer
 from app.config import get_settings
 from app.db.base import get_db
-from app.db.models import AgentConfig, Error, Event
+from app.db.models import AgentConfig, Error, Event, Project, Task
+from app.workflow.states import ProjectStatus, TaskStatus
+
+# ─── Dashboard stats (Task 08) ────────────────────────────────────────────
+
+dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
+
+
+class DashboardStatsResponse(BaseModel):
+    active_projects: int
+    running_tasks: int
+    pending_approvals: int
+    failed_tasks: int
+    total_projects: int
+    total_cost_usd: float
+
+
+@dashboard_router.get("/stats", response_model=DashboardStatsResponse)
+def dashboard_stats(
+    user: CurrentUser = Depends(require_viewer),
+    db: Session = Depends(get_db),
+):
+    """Get aggregate stats for the dashboard overview."""
+    projects = db.query(Project).all()
+    active = sum(1 for p in projects if p.status not in {ProjectStatus.COMPLETED, ProjectStatus.FAILED, ProjectStatus.NEEDS_REVIEW})
+    waiting = sum(1 for p in projects if p.status == ProjectStatus.READY_FOR_APPROVAL)
+    tasks = db.query(Task).all()
+    running = sum(1 for t in tasks if t.status == TaskStatus.RUNNING)
+    failed = sum(1 for t in tasks if t.status in {TaskStatus.FAILED, TaskStatus.NEEDS_REVIEW})
+    total_cost = sum(t.cost_usd for t in tasks)
+    return DashboardStatsResponse(
+        active_projects=active,
+        running_tasks=running,
+        pending_approvals=waiting,
+        failed_tasks=failed,
+        total_projects=len(projects),
+        total_cost_usd=total_cost,
+    )
 
 # ─── Agent configs ─────────────────────────────────────────────────────────
 
