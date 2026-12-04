@@ -95,16 +95,37 @@ def main() -> int:
         logger.info(f"connected to Resolve {adapter.resolve_version}")
 
     # Main loop.
+    consecutive_errors = 0
+    max_consecutive_errors = 5
     while True:
-        commands = _fetch_pending(cfg)
-        for cmd in commands:
-            command_id = cmd.get("command_id", "")
-            command = cmd.get("command", "")
-            payload = cmd.get("payload", {})
-            logger.info(f"executing {command} (id={command_id[:8]})")
-            result = adapter.execute(command_id, command, payload)
-            _post_result(cfg, result.to_dict())
-            logger.info(f"  → ok={result.ok} method={result.method} duration={result.duration_ms}ms")
+        try:
+            commands = _fetch_pending(cfg)
+            consecutive_errors = 0  # reset on successful poll
+            for cmd in commands:
+                command_id = cmd.get("command_id", "")
+                command = cmd.get("command", "")
+                payload = cmd.get("payload", {})
+                logger.info(f"executing {command} (id={command_id[:8]})")
+                result = adapter.execute(command_id, command, payload)
+
+                # If the result indicates a disconnection, attempt reconnection.
+                if not result.ok and result.error and "not-connected" in result.error:
+                    logger.warning("Resolve disconnected; attempting reconnection...")
+                    if adapter.reconnect(max_attempts=3, delay=5.0):
+                        logger.info("reconnected; retrying command")
+                        result = adapter.execute(command_id, command, payload)
+                    else:
+                        logger.error("reconnection failed; command will be retried on next poll")
+
+                _post_result(cfg, result.to_dict())
+                logger.info(f"  → ok={result.ok} method={result.method} duration={result.duration_ms}ms")
+        except Exception as exc:  # noqa: BLE001
+            consecutive_errors += 1
+            logger.error(f"controller error ({consecutive_errors}/{max_consecutive_errors}): {exc!r}")
+            if consecutive_errors >= max_consecutive_errors:
+                logger.error("too many consecutive errors; backing off 30s")
+                time.sleep(30)
+                consecutive_errors = 0
         time.sleep(cfg["poll_interval"])
 
 

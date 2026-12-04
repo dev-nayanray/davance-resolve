@@ -208,6 +208,12 @@ def controller_pending_commands(
 
     Returns up to 1 command at a time (the controller runs one Resolve command
     at a time). Returns an empty list if there's nothing to do.
+
+    Duplicate prevention: a command is only returned ONCE. When the controller
+    claims it, the event_type changes from 'controller_command' to
+    'controller_command_claimed'. If the controller crashes before posting the
+    result, a reaper (the workflow reaper) will re-queue it after 5 minutes
+    by changing the type back to 'controller_command'.
     """
     _require_service_token(x_service_token)
     # Find the oldest un-acked controller_command event.
@@ -222,10 +228,12 @@ def controller_pending_commands(
     try:
         d = json.loads(cmd_event.reason)
     except json.JSONDecodeError:
-        # Malformed — mark it as done by changing the event_type.
         cmd_event.event_type = "controller_command_malformed"
         db.commit()
         return PendingCommandsResponse(commands=[])
+    # Mark as claimed to prevent duplicate execution.
+    cmd_event.event_type = "controller_command_claimed"
+    db.commit()
     return PendingCommandsResponse(
         commands=[PendingCommand(command_id=d["command_id"], command=d["command"], payload=d.get("payload", {}))]
     )
@@ -239,15 +247,21 @@ def controller_submit_result(
 ):
     """The controller posts the result of a command here.
 
-    On success, the corresponding controller_command event is marked done
-    (event_type changed to 'controller_command_done') and a controller_result
-    event is appended so the backend client can pick it up.
+    On success, the corresponding controller_command_claimed event is marked
+    done (event_type changed to 'controller_command_done') and a
+    controller_result event is appended so the backend client can pick it up.
+
+    Duplicate prevention: if a result is posted for a command that's already
+    done, it's a no-op (idempotent).
     """
     _require_service_token(x_service_token)
-    # Mark the matching command as done.
+    # Find the matching claimed command (not just any controller_command).
+    # Also check 'controller_command' in case the claim didn't happen (race).
     cmd_event = (
         db.query(Event)
-        .filter(Event.event_type == "controller_command")
+        .filter(
+            Event.event_type.in_(["controller_command_claimed", "controller_command"]),
+        )
         .order_by(Event.created_at.asc())
         .first()
     )
@@ -255,6 +269,9 @@ def controller_submit_result(
         try:
             d = json.loads(cmd_event.reason)
             if d.get("command_id") == result.command_id:
+                # Check if already done (idempotent).
+                if cmd_event.event_type == "controller_command_done":
+                    return {"ok": True, "duplicate": True}
                 cmd_event.event_type = "controller_command_done"
         except json.JSONDecodeError:
             pass

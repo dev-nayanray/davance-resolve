@@ -80,7 +80,13 @@ class ResolveAdapter:
         return self._verified.get("resolve_version")
 
     def connect(self) -> bool:
-        """Connect to Resolve. Returns True on success."""
+        """Connect to Resolve. Returns True on success.
+
+        Includes reconnection logic: if Resolve was previously connected and
+        the connection was lost (Resolve closed or crashed), this attempts to
+        reconnect. If reconnection fails, returns False and the caller should
+        retry after a delay.
+        """
         if not self.is_verified:
             logger.error("cannot connect: API not verified (run probe/verify_api.py first)")
             return False
@@ -91,10 +97,57 @@ class ResolveAdapter:
                 logger.error("Resolve is not running or no project is open")
                 return False
             self._pm = self._resolve.GetProjectManager() if hasattr(self._resolve, "GetProjectManager") else None
-            return self._pm is not None
+            if self._pm is None:
+                logger.error("GetProjectManager returned None")
+                return False
+            logger.info(f"connected to Resolve {self.resolve_version}")
+            return True
         except ImportError as exc:
             logger.error(f"cannot import DaVinciResolveScript: {exc}")
             return False
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"connection failed: {exc!r}")
+            return False
+
+    def reconnect(self, max_attempts: int = 3, delay: float = 5.0) -> bool:
+        """Attempt to reconnect to Resolve after a disconnection.
+
+        Tries `max_attempts` times with `delay` seconds between attempts.
+        Returns True if reconnected, False if all attempts failed.
+        """
+        import time as _time
+        for attempt in range(1, max_attempts + 1):
+            logger.info(f"reconnect attempt {attempt}/{max_attempts}...")
+            if self.connect():
+                return True
+            _time.sleep(delay)
+        logger.error(f"reconnection failed after {max_attempts} attempts")
+        return False
+
+    def verify_project_identity(self, expected_project_name: str) -> bool:
+        """Verify the currently loaded project matches the expected name.
+
+        This prevents the controller from modifying the wrong project when
+        the user switches projects in the Resolve UI.
+        """
+        if self._pm is None:
+            return False
+        try:
+            project = self._pm.GetCurrentProject() if hasattr(self._pm, "GetCurrentProject") else None
+            if project is None:
+                return False
+            # GetProjectName is the documented method (verify on-station).
+            actual_name = project.GetName() if hasattr(project, "GetName") else None
+            if actual_name is None:
+                logger.warning("cannot verify project identity: GetName not available")
+                return True  # fail open (can't verify, don't block)
+            if actual_name != expected_project_name:
+                logger.error(f"project identity mismatch: expected {expected_project_name!r}, got {actual_name!r}")
+                return False
+            return True
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"project identity verification failed: {exc!r}")
+            return True  # fail open
 
     def _backup(self, project_name: str, command_id: str) -> Optional[str]:
         """Take a .drp backup before a critical command. Returns the backup path or None."""
@@ -124,19 +177,47 @@ class ResolveAdapter:
         The command must be in the allow-list (the controller checks this
         before calling). If the command is marked `critical`, a .drp backup
         is taken first.
+
+        Project identity: if the payload includes `project_name`, the
+        adapter verifies the currently loaded Resolve project matches
+        before executing. This prevents modifying the wrong project.
+
+        Disconnection recovery: if the Resolve connection is lost (the
+        _resolve or _pm is None), the adapter attempts to reconnect once
+        before executing.
         """
         start = time.monotonic()
-        if not self.is_verified or self._resolve is None:
+        if not self.is_verified:
             return Result(
                 command_id=command_id,
                 ok=False,
-                error="resolve-api-not-verified or not connected",
+                error="resolve-api-not-verified (run probe/verify_api.py first)",
                 method=command,
                 resolve_version=self.resolve_version,
             )
+        # Reconnect if the connection was lost.
+        if self._resolve is None or self._pm is None:
+            if not self.reconnect(max_attempts=1, delay=2.0):
+                return Result(
+                    command_id=command_id,
+                    ok=False,
+                    error="resolve-not-connected (reconnect failed; is Resolve running?)",
+                    method=command,
+                    resolve_version=self.resolve_version,
+                )
         critical = payload.get("critical", False)
-        project_name = payload.get("project_name", "current")
-        if critical:
+        project_name = payload.get("project_name", "")
+        # Project identity verification for critical commands.
+        if critical and project_name:
+            if not self.verify_project_identity(project_name):
+                return Result(
+                    command_id=command_id,
+                    ok=False,
+                    error=f"project identity mismatch: expected {project_name!r}",
+                    method=command,
+                    resolve_version=self.resolve_version,
+                )
+            # Take .drp backup before critical commands.
             self._backup(project_name, command_id)
 
         # Dispatch to the handler for this command.
@@ -169,6 +250,76 @@ class ResolveAdapter:
             resolve_version=self.resolve_version,
             duration_ms=int((time.monotonic() - start) * 1000),
         )
+
+    def verify_timeline(
+        self,
+        expected_clip_count: int,
+        expected_duration_frames: int = None,
+        fps: float = 30.0,
+    ) -> Dict[str, Any]:
+        """Verify the current timeline against the expected clip count + duration.
+
+        After importing an OTIO timeline, this checks:
+          1. The timeline has the expected number of clips.
+          2. The timeline duration is close to the expected duration.
+
+        Returns a dict with the verification result:
+          {ok: bool, clip_count: int, duration_frames: int, errors: [str]}
+
+        NOTE: The actual clip list + in/out verification requires the
+        TimelineItem API methods which must be verified on-station. This
+        method checks the timeline-level metadata (clip count + duration)
+        which is available via GetCurrentTimeline().GetDuration() and the
+        track clip count.
+        """
+        errors: List[str] = []
+        if self._pm is None:
+            return {"ok": False, "errors": ["no ProjectManager"]}
+        project = self._pm.GetCurrentProject() if hasattr(self._pm, "GetCurrentProject") else None
+        if project is None:
+            return {"ok": False, "errors": ["no current project"]}
+        timeline = project.GetCurrentTimeline() if hasattr(project, "GetCurrentTimeline") else None
+        if timeline is None:
+            return {"ok": False, "errors": ["no current timeline"]}
+
+        # Get the timeline's clip count.
+        # GetCurrentVideoTrackCount / GetTrackClips are the documented methods.
+        # We count clips across all video tracks.
+        actual_clip_count = 0
+        video_track_count = 0
+        if hasattr(timeline, "GetTrackCount"):
+            video_track_count = timeline.GetTrackCount("video") if hasattr(timeline, "GetTrackCount") else 0
+        for track_idx in range(1, video_track_count + 1):
+            if hasattr(timeline, "GetItemListInTrack"):
+                items = timeline.GetItemListInTrack("video", track_idx)
+                if items:
+                    actual_clip_count += len(items)
+
+        # Get the timeline duration in frames.
+        actual_duration_frames = 0
+        if hasattr(timeline, "GetDuration"):
+            actual_duration_frames = timeline.GetDuration() or 0
+
+        # Verify clip count.
+        if actual_clip_count != expected_clip_count:
+            errors.append(f"clip count mismatch: expected {expected_clip_count}, got {actual_clip_count}")
+
+        # Verify duration (if provided).
+        if expected_duration_frames is not None:
+            tolerance = max(2, int(expected_duration_frames * 0.01))  # 1% tolerance, min 2 frames
+            if abs(actual_duration_frames - expected_duration_frames) > tolerance:
+                errors.append(
+                    f"duration mismatch: expected {expected_duration_frames} frames, "
+                    f"got {actual_duration_frames} (tolerance: ±{tolerance})"
+                )
+
+        return {
+            "ok": len(errors) == 0,
+            "clip_count": actual_clip_count,
+            "duration_frames": actual_duration_frames,
+            "video_track_count": video_track_count,
+            "errors": errors,
+        }
 
 
 # ─── Command handlers ──────────────────────────────────────────────────────
@@ -383,8 +534,8 @@ def _h_audio_cleanup(adapter: ResolveAdapter, payload: Dict[str, Any]):
     """Gap D: ffmpeg audio clean-up (afftdn + loudnorm) on a COPY.
 
     File-based: the original is NOT modified. The output goes to
-    03_Audio/processed/. This runs on the editing workstation (the controller)
-    so the processed file is local + ready for Resolve import.
+    06_AI_Assets/processed_audio/ (per Task 03: never write processed audio
+    into the original 03_Audio directory).
     """
     import subprocess
     input_path = payload.get("input_path")

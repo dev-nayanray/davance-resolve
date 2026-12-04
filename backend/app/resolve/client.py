@@ -153,12 +153,14 @@ class ResolveControllerClient:
             payload = dict(command.payload)
             if critical:
                 payload["critical"] = True
+            # Store the command with the (possibly modified) payload.
+            stored = {"command_id": command.command_id, "command": command.command, "payload": payload}
             db.add(
                 Event(
                     project_id=project_id,
                     event_type="controller_command",
                     to_state=command.command,
-                    reason=json.dumps(command.to_dict()),
+                    reason=json.dumps(stored),
                     by="backend",
                 )
             )
