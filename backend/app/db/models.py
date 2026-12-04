@@ -136,6 +136,8 @@ class Project(Base):
     frame_rate: Mapped[Optional[float]] = mapped_column(Float, nullable=True)  # 23.976, 24, 25, 29.97, 30, 60...
     resolution: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)  # "1920x1080"
     brief: Mapped[Optional[Dict[str, Any]]] = mapped_column(JsonBIfPostgresElseJson, nullable=True)
+    root_path: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)  # Task 03
+    folder_paths: Mapped[Optional[Dict[str, Any]]] = mapped_column(JsonBIfPostgresElseJson, nullable=True)  # Task 03
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
@@ -167,6 +169,10 @@ class ProjectAsset(Base):
     evidence_pointer: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
     attribution: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     metadata_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JsonBIfPostgresElseJson, nullable=True)
+    is_proxy: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # Task 03
+    is_processed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # Task 03
+    source_asset_id: Mapped[Optional[int]] = mapped_column(ForeignKey("project_assets.id"), nullable=True)  # Task 03: proxy/processed → source
+    replaces_asset_id: Mapped[Optional[int]] = mapped_column(ForeignKey("project_assets.id"), nullable=True)  # Task 03: replacement → old
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     project: Mapped[Project] = relationship(back_populates="assets")

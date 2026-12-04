@@ -1,10 +1,12 @@
 """Projects router — create, list, get, advance."""
 from __future__ import annotations
 
+import os
 import re
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from loguru import logger
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
@@ -206,6 +208,22 @@ def media_intake(
 
     from app.media import engine
     from app.db.models import ProjectAsset
+
+    # Initialize the folder structure if it doesn't exist.
+    engine.init_project_folders(req.project_root)
+
+    # Write the project manifest.
+    engine.write_project_manifest(req.project_root, project_id, project.name, project.type)
+
+    # Store the root_path + folder_paths on the project.
+    project.root_path = req.project_root
+    project.folder_paths = {f: os.path.join(req.project_root, f) for f in engine.PROJECT_FOLDERS}
+
+    # Verify backup availability before processing.
+    from app.media.asset_management import verify_backup
+    backup_check = verify_backup(None, req.project_root)
+    if not backup_check.ok:
+        logger.warning(f"backup verification failed: {backup_check.message}")
 
     folders = ["02_Raw_Footage", "03_Audio", "04_Images", "05_Stock_Media"]
     total_assets = 0

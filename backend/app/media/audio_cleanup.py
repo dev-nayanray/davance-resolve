@@ -45,13 +45,14 @@ def cleanup_audio(
 
     Args:
       input_path: the source audio file (NOT modified).
-      output_path: the output .wav path (in 03_Audio/processed/).
+      output_path: the output .wav path (in 06_AI_Assets/processed_audio/).
       target_lufs: the target integrated loudness (default -16 for YouTube).
       true_peak: the target true peak (default -1.5 dBTP).
       noise_reduction_db: the afftdn noise reduction strength (default -25 dB).
 
     Returns a CleanupResult. The original is NEVER modified; the output goes
-    to a new file.
+    to a new file in 06_AI_Assets/processed_audio/ (per Task 03: never write
+    processed audio into the original 03_Audio directory).
     """
     # Ensure the output directory exists.
     out_dir = os.path.dirname(output_path)

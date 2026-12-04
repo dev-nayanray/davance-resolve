@@ -41,7 +41,13 @@ from loguru import logger
 # Folders that hold ORIGINAL media — never written to.
 ORIGINAL_FOLDERS = {"02_Raw_Footage", "03_Audio", "04_Images", "05_Stock_Media"}
 # Folders the Media Engine may write to (proxies, AI inputs, exports, etc.).
-WRITABLE_FOLDERS = {"06_AI_Assets", "08_Proxy_Media", "09_Exports", "10_Thumbnails", "13_Reports", "14_Archive"}
+WRITABLE_FOLDERS = {
+    "00_Project_Manifest", "01_Project_Brief",
+    "06_AI_Assets", "06_AI_Assets/processed_audio",
+    "07_Resolve_Project", "08_Proxy_Media", "09_Exports",
+    "10_Thumbnails", "11_SEO_Package", "12_License_Evidence",
+    "13_Reports", "14_Archive",
+}
 # Max size of any single file handed to an AI provider (default 100 MB).
 MAX_AI_INPUT_BYTES = 100 * 1024 * 1024
 
@@ -338,12 +344,82 @@ class ScannedFile:
     extension: str
 
 
+def _validate_path_safety(file_path: str, project_root: str) -> None:
+    """Reject symlinks and paths escaping the project root.
+
+    Prevents path traversal attacks and unauthorized filesystem access.
+    """
+    # Resolve to absolute paths.
+    abs_root = os.path.realpath(project_root)
+    abs_file = os.path.realpath(file_path)
+
+    # Reject if the file path escapes the project root.
+    if not abs_file.startswith(abs_root + os.sep) and abs_file != abs_root:
+        raise MediaEngineError(f"path traversal rejected: {file_path} escapes project root {project_root}")
+
+    # Reject symlinks in the file path (defense in depth).
+    if os.path.islink(file_path):
+        raise MediaEngineError(f"symlink rejected: {file_path} is a symlink")
+
+
+# MIME type validation: map of extension → expected MIME prefix.
+EXTENSION_TO_MIME = {
+    ".mp4": "video/", ".mov": "video/", ".mkv": "video/", ".mxf": "video/",
+    ".avi": "video/", ".webm": "video/", ".m4v": "video/",
+    ".wav": "audio/", ".aiff": "audio/", ".flac": "audio/", ".mp3": "audio/",
+    ".aac": "audio/", ".m4a": "audio/", ".ogg": "audio/",
+    ".jpg": "image/", ".jpeg": "image/", ".png": "image/",
+    ".webp": "image/", ".tif": "image/", ".tiff": "image/", ".bmp": "image/",
+}
+
+
+def _validate_file_integrity(file_path: str, extension: str) -> str:
+    """Validate the file's extension, MIME type, and basic integrity.
+
+    Returns the detected MIME type if valid; raises MediaEngineError if invalid.
+    """
+    if extension not in MEDIA_EXTENSIONS:
+        raise MediaEngineError(f"unsupported extension: {extension} for {file_path}")
+
+    # Check the file is readable + non-zero size.
+    if not os.path.isfile(file_path) or os.path.getsize(file_path) == 0:
+        raise MediaEngineError(f"file is empty or not a regular file: {file_path}")
+
+    # Check the MIME type via ffprobe (if available) or file extension.
+    expected_prefix = EXTENSION_TO_MIME.get(extension, "")
+    if expected_prefix:
+        try:
+            probe = _run_ffprobe(file_path)
+            fmt = probe.get("format", {})
+            streams = probe.get("streams", [])
+            # If ffprobe can read it, the file is at least structurally valid.
+            if not streams and not fmt:
+                raise MediaEngineError(f"ffprobe returned no streams or format: {file_path}")
+            # Determine the detected MIME from the format_name.
+            detected_mime = fmt.get("format_name", "")
+            # Don't strictly match MIME vs extension (ffprobe's format_name is
+            # a container name, not a MIME type); just verify the file is readable.
+            return detected_mime or expected_prefix.rstrip("/")
+        except MediaEngineError:
+            raise  # re-raise ffprobe errors
+        except Exception as exc:  # noqa: BLE001
+            raise MediaEngineError(f"file integrity check failed: {file_path}: {exc!r}")
+    return expected_prefix.rstrip("/")
+
+
 def scan_folder(project_root: str, folder: str) -> List[ScannedFile]:
     """Walk `project_root/<folder>` and return a list of ScannedFile entries.
 
+    Security:
+      - Rejects symlinks (path traversal prevention).
+      - Rejects paths escaping the project root.
+      - Validates file extensions and basic integrity via ffprobe.
+
     Reads originals only (O_RDONLY). Does NOT compute metadata here — that's
-    done per-file by `extract_metadata` (so the LLM input can be assembled
-    incrementally and bounded).
+    done per-file by `extract_metadata`.
+
+    Recovery: the manifest's scan_state is updated after each folder scan,
+    so an interrupted scan can resume by checking which folders are 'done'.
     """
     folder_path = os.path.join(project_root, folder)
     if not os.path.isdir(folder_path):
@@ -356,12 +432,22 @@ def scan_folder(project_root: str, folder: str) -> List[ScannedFile]:
             if ext not in MEDIA_EXTENSIONS:
                 continue
             try:
+                # Path safety: reject symlinks + path traversal.
+                _validate_path_safety(fpath, project_root)
+                # File integrity: validate extension + ffprobe readability.
+                _validate_file_integrity(fpath, ext)
                 size = os.path.getsize(fpath)
                 sha = compute_sha256(fpath)
+            except MediaEngineError as exc:
+                logger.warning(f"skipping file {fpath}: {exc!r}")
+                continue
             except OSError as exc:
                 logger.warning(f"skipping unreadable file {fpath}: {exc!r}")
                 continue
             results.append(ScannedFile(folder=folder, file_path=fpath, sha256=sha, size=size, extension=ext))
+
+    # Update the manifest scan state for recovery support.
+    update_manifest_scan_state(project_root, folder, len(results), "done")
     return results
 
 
@@ -369,6 +455,7 @@ def scan_folder(project_root: str, folder: str) -> List[ScannedFile]:
 
 
 PROJECT_FOLDERS = [
+    "00_Project_Manifest",
     "01_Project_Brief",
     "02_Raw_Footage",
     "03_Audio",
@@ -387,17 +474,79 @@ PROJECT_FOLDERS = [
 
 
 def init_project_folders(project_root: str) -> None:
-    """Create the 14 standard project folders under `project_root`.
+    """Create the 15 standard project folders under `project_root`.
+
+    Creates 00_Project_Manifest through 14_Archive, plus the
+    06_AI_Assets/processed_audio subdirectory for generated audio copies.
 
     Note: the originals-folders (02_Raw_Footage, 03_Audio, 04_Images,
     05_Stock_Media) are NOT chmod'd read-only at the OS level — that would
     break the initial media intake (copying clips IN). Read-only enforcement
     is at the SERVICE LAYER: `_assert_writable_folder` rejects any write
-    attempt to these folders from the Media Engine or agents. The OS-level
-    chmod is a nice-to-have for production NAS setups; the owner can apply
-    it manually after intake if desired.
+    attempt to these folders from the Media Engine or agents.
     """
     for folder in PROJECT_FOLDERS:
         path = os.path.join(project_root, folder)
         if not os.path.isdir(path):
             os.makedirs(path, exist_ok=True)
+
+    # Create the processed_audio subdirectory (06_AI_Assets/processed_audio).
+    # Per Task 03: "Never write processed audio into the original 03_Audio
+    # directory. Use 06_AI_Assets/processed_audio for generated copies."
+    processed_audio_path = os.path.join(project_root, "06_AI_Assets", "processed_audio")
+    if not os.path.isdir(processed_audio_path):
+        os.makedirs(processed_audio_path, exist_ok=True)
+
+
+def write_project_manifest(project_root: str, project_id: str, project_name: str, project_type: str, **extra: Any) -> str:
+    """Write the 00_project.json manifest in 00_Project_Manifest/.
+
+    The manifest records the project's identity, folder paths, and scan state
+    so that interrupted scans can resume.
+    """
+    import json
+    manifest_dir = os.path.join(project_root, "00_Project_Manifest")
+    if not os.path.isdir(manifest_dir):
+        os.makedirs(manifest_dir, exist_ok=True)
+    manifest_path = os.path.join(manifest_dir, "00_project.json")
+    manifest = {
+        "project_id": project_id,
+        "project_name": project_name,
+        "project_type": project_type,
+        "folders": PROJECT_FOLDERS + ["06_AI_Assets/processed_audio"],
+        "scan_state": {},
+        "created_at": _utcnow_iso(),
+        **extra,
+    }
+    with open(manifest_path, "w") as f:
+        json.dump(manifest, f, indent=2, default=str)
+    return manifest_path
+
+
+def update_manifest_scan_state(project_root: str, folder: str, file_count: int, status: str) -> None:
+    """Update the scan state for a folder in the project manifest.
+
+    Used for recovery after interrupted scanning: the manifest records which
+    folders have been fully scanned and which are pending.
+    """
+    import json
+    manifest_path = os.path.join(project_root, "00_Project_Manifest", "00_project.json")
+    if not os.path.isfile(manifest_path):
+        return
+    try:
+        with open(manifest_path, "r") as f:
+            manifest = json.load(f)
+        manifest.setdefault("scan_state", {})[folder] = {
+            "file_count": file_count,
+            "status": status,
+            "scanned_at": _utcnow_iso(),
+        }
+        with open(manifest_path, "w") as f:
+            json.dump(manifest, f, indent=2, default=str)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"failed to update manifest scan state: {exc!r}")
+
+
+def _utcnow_iso() -> str:
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).isoformat()
