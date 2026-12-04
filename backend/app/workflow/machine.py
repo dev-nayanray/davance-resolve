@@ -519,6 +519,10 @@ def fail_task(
         else:
             _transition_task(db, task, TaskStatus.FAILED, by=agent_id, reason="retries exhausted")
         task.error = f"{error_type}: {message}"
+    # Refresh the project status so it reflects the FAILED/NEEDS_REVIEW task.
+    project = db.get(Project, task.project_id)
+    if project is not None:
+        _refresh_project_status(db, project)
     db.commit()
     db.refresh(task)
     return task
