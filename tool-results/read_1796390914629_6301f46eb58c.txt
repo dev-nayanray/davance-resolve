@@ -1,0 +1,701 @@
+     1→"""The deterministic workflow state machine.
+     2→
+     3→This module is the ONLY component that transitions task state. The LLM
+     4→never decides workflow state. `advance(project_id)`:
+     5→
+     6→  1. Reads the project's tasks.
+     7→  2. For each PENDING task, checks if its dependencies are SUCCEEDED and
+     8→     its approval gates (if any) are APPROVED for the exact artifact
+     9→     version the task references.
+    10→  3. If ready, transitions the task to QUEUED and enqueues it for a worker.
+    11→  4. Workers call `complete_task()` / `fail_task()` to record results.
+    12→
+    13→SUPERSEDED cascade: when an approved artifact changes (a new version is
+    14→committed), all downstream tasks whose `input_version` referenced the old
+    15→version are marked SUPERSEDED and re-created with the new input version.
+    16→
+    17→Idempotency: every task has an `idempotency_key` derived from
+    18→`(project_id, stage, input_version)`. Re-running with the same key returns
+    19→the existing task; no duplicate work is done.
+    20→"""
+    21→from __future__ import annotations
+    22→
+    23→import uuid
+    24→from datetime import datetime, timezone
+    25→from typing import Any, Dict, List, Optional
+    26→
+    27→from sqlalchemy.orm import Session
+    28→
+    29→from app.db.models import (
+    30→    AgentOutput,
+    31→    Approval,
+    32→    ApprovalDecision,
+    33→    Error,
+    34→    Event,
+    35→    Project,
+    36→    ProjectAsset,
+    37→    Task,
+    38→    User,
+    39→)
+    40→from app.workflow.states import BLOCKING_STATES, TERMINAL_STATES, ProjectStatus, TaskStatus
+    41→from app.workflow.stages import (
+    42→    APPROVAL_GATES,
+    43→    WorkflowStage,
+    44→    stage_dependencies,
+    45→)
+    46→
+    47→
+    48→def _utcnow() -> datetime:
+    49→    return datetime.now(timezone.utc)
+    50→
+    51→
+    52→def _record_event(
+    53→    db: Session,
+    54→    *,
+    55→    project_id: Optional[str],
+    56→    task_id: Optional[str],
+    57→    event_type: str,
+    58→    from_state: Optional[str] = None,
+    59→    to_state: Optional[str] = None,
+    60→    by: str = "system",
+    61→    reason: Optional[str] = None,
+    62→) -> None:
+    63→    """Append an audit event. Events are append-only."""
+    64→    db.add(
+    65→        Event(
+    66→            project_id=project_id,
+    67→            task_id=task_id,
+    68→            event_type=event_type,
+    69→            from_state=from_state,
+    70→            to_state=to_state,
+    71→            by=by,
+    72→            reason=reason,
+    73→        )
+    74→    )
+    75→
+    76→
+    77→def _idempotency_key(project_id: str, stage: WorkflowStage, input_version: str = "") -> str:
+    78→    """Derive a stable idempotency key from (project, stage, input_version).
+    79→
+    80→    The same key always maps to the same task — re-running a stage with the
+    81→    same input returns the existing task and does no duplicate work.
+    82→    """
+    83→    return f"{project_id}:stage{int(stage)}:{input_version or 'default'}"
+    84→
+    85→
+    86→def create_project(
+    87→    db: Session,
+    88→    *,
+    89→    name: str,
+    90→    slug: str,
+    91→    project_type: str,
+    92→    owner_id: Optional[int] = None,
+    93→    brief: Optional[Dict[str, Any]] = None,
+    94→    target_platforms: Optional[Dict[str, Any]] = None,
+    95→    target_duration: Optional[int] = None,
+    96→    aspect_ratio: Optional[str] = None,
+    97→    frame_rate: Optional[float] = None,
+    98→    resolution: Optional[str] = None,
+    99→) -> Project:
+   100→    """Create a new project and its Project Intake task (stage 1).
+   101→
+   102→    The project starts with a single PENDING task at stage 1 (Project Intake).
+   103→    `advance(project_id)` will move it to QUEUED, then a worker runs A01 to
+   104→    produce the project brief.
+   105→    """
+   106→    project_id = str(uuid.uuid4())
+   107→    project = Project(
+   108→        id=project_id,
+   109→        name=name,
+   110→        slug=slug,
+   111→        type=project_type,
+   112→        status=ProjectStatus.CREATED,
+   113→        owner_id=owner_id,
+   114→        brief=brief,
+   115→        target_platforms=target_platforms,
+   116→        target_duration=target_duration,
+   117→        aspect_ratio=aspect_ratio,
+   118→        frame_rate=frame_rate,
+   119→        resolution=resolution,
+   120→    )
+   121→    db.add(project)
+   122→    db.flush()  # populate project.id is the UUID; relationships need the row to exist
+   123→
+   124→    # Create the first task: Project Intake (stage 1).
+   125→    stage = WorkflowStage.PROJECT_INTAKE
+   126→    task = Task(
+   127→        id=str(uuid.uuid4()),
+   128→        project_id=project_id,
+   129→        stage=int(stage),
+   130→        stage_name=stage.name,
+   131→        agent_id="A01",
+   132→        status=TaskStatus.PENDING,
+   133→        idempotency_key=_idempotency_key(project_id, stage),
+   134→        input_version="initial",
+   135→    )
+   136→    db.add(task)
+   137→    db.flush()  # flush the task so the event FK is satisfiable
+   138→    _record_event(
+   139→        db,
+   140→        project_id=project_id,
+   141→        task_id=task.id,
+   142→        event_type="project_created",
+   143→        to_state=ProjectStatus.CREATED.value,
+   144→        by=str(owner_id) if owner_id else "system",
+   145→    )
+   146→    db.commit()
+   147→    db.refresh(project)
+   148→    return project
+   149→
+   150→
+   151→def _dependency_tasks_satisfied(db: Session, task: Task) -> bool:
+   152→    """Return True if all dependency-stage tasks for `task` are satisfied.
+   153→
+   154→    A dependency is satisfied when the latest task for that dependency stage
+   155→    in the same project is SUCCEEDED. For approval-gate stages (which never
+   156→    run an agent), the dependency is satisfied when the gate task is APPROVED.
+   157→    For SELF-GATE stages (stage 11, Final Rights Review), the dependency is
+   158→    satisfied when the task is SUCCEEDED AND an APPROVE exists on its output.
+   159→    A SUPERSEDED task does not count.
+   160→    """
+   161→    stage = WorkflowStage(task.stage)
+   162→    deps = stage_dependencies(stage)
+   163→    if not deps:
+   164→        return True
+   165→    gate_stages = set(APPROVAL_GATES.keys())
+   166→    self_gate_stages = {s for s, g in APPROVAL_GATES.items() if s == g}
+   167→    for dep_stage in deps:
+   168→        latest = (
+   169→            db.query(Task)
+   170→            .filter(Task.project_id == task.project_id, Task.stage == int(dep_stage))
+   171→            .order_by(Task.created_at.desc())
+   172→            .first()
+   173→        )
+   174→        if latest is None:
+   175→            return False
+   176→        if dep_stage in self_gate_stages:
+   177→            # Self-gate: the agent ran (SUCCEEDED) AND the owner approved
+   178→            # (→ APPROVED). Either SUCCEEDED or APPROVED means the agent ran.
+   179→            if latest.status not in {TaskStatus.SUCCEEDED, TaskStatus.APPROVED}:
+   180→                return False
+   181→            # Check for an APPROVE on this task's output.
+   182→            artifact_version = latest.input_version or "default"
+   183→            approval = (
+   184→                db.query(Approval)
+   185→                .filter(
+   186→                    Approval.project_id == task.project_id,
+   187→                    Approval.artifact_ref == f"agent_outputs:{latest.output_id}",
+   188→                    Approval.artifact_version == artifact_version,
+   189→                    Approval.decision == ApprovalDecision.APPROVE,
+   190→                )
+   191→                .order_by(Approval.decided_at.desc())
+   192→                .first()
+   193→            )
+   194→            if approval is None:
+   195→                return False
+   196→        elif dep_stage in gate_stages:
+   197→            # Pure gate dependency: satisfied when APPROVED.
+   198→            if latest.status != TaskStatus.APPROVED:
+   199→                return False
+   200→        else:
+   201→            # Agent dependency: satisfied when SUCCEEDED.
+   202→            if latest.status != TaskStatus.SUCCEEDED:
+   203→                return False
+   204→    return True
+   205→
+   206→
+   207→def _approval_gate_satisfied(db: Session, task: Task) -> tuple[bool, str]:
+   208→    """Return (satisfied, reason).
+   209→
+   210→    A gate stage (06, 11, 15, 18, 19) requires the owner to have APPROVED
+   211→    the exact artifact version produced by the upstream stage. If no
+   212→    approval exists yet, the gate is WAITING_APPROVAL.
+   213→    """
+   214→    stage = WorkflowStage(task.stage)
+   215→    if stage not in APPROVAL_GATES:
+   216→        return True, "no gate"
+   217→    gated_stage = APPROVAL_GATES[stage]
+   218→    # The artifact to approve is the latest SUCCEEDED task's output at `gated_stage`.
+   219→    artifact_task = (
+   220→        db.query(Task)
+   221→        .filter(
+   222→            Task.project_id == task.project_id,
+   223→            Task.stage == int(gated_stage),
+   224→            Task.status == TaskStatus.SUCCEEDED,
+   225→        )
+   226→        .order_by(Task.created_at.desc())
+   227→        .first()
+   228→    )
+   229→    if artifact_task is None or artifact_task.output_id is None:
+   230→        return False, f"no approved artifact for stage {gated_stage.name}"
+   231→    # Look for an APPROVE decision on that artifact version.
+   232→    artifact_version = artifact_task.input_version or "default"
+   233→    approval = (
+   234→        db.query(Approval)
+   235→        .filter(
+   236→            Approval.project_id == task.project_id,
+   237→            Approval.artifact_ref == f"agent_outputs:{artifact_task.output_id}",
+   238→            Approval.artifact_version == artifact_version,
+   239→            Approval.decision == ApprovalDecision.APPROVE,
+   240→        )
+   241→        .order_by(Approval.decided_at.desc())
+   242→        .first()
+   243→    )
+   244→    if approval is None:
+   245→        return False, "awaiting owner approval"
+   246→    return True, "approved"
+   247→
+   248→
+   249→def advance(db: Session, project_id: str) -> Dict[str, Any]:
+   250→    """Advance the project: transition ready PENDING tasks to QUEUED.
+   251→
+   252→    This is the main entry point of the state machine. It is idempotent:
+   253→    calling it multiple times has the same effect as calling it once.
+   254→
+   255→    Returns a summary dict: {advanced: int, blocked: list, waiting: list}.
+   256→    """
+   257→    project = db.get(Project, project_id)
+   258→    if project is None:
+   259→        raise ValueError(f"project {project_id} not found")
+   260→
+   261→    advanced = 0
+   262→    blocked: List[str] = []
+   263→    waiting: List[str] = []
+   264→
+   265→    pending_tasks = (
+   266→        db.query(Task)
+   267→        .filter(Task.project_id == project_id, Task.status == TaskStatus.PENDING)
+   268→        .order_by(Task.stage.asc())
+   269→        .all()
+   270→    )
+   271→
+   272→    for task in pending_tasks:
+   273→        deps_ok = _dependency_tasks_satisfied(db, task)
+   274→        # For self-gate stages (gate stage == gated stage), the agent must run
+   275→        # FIRST (to produce the artifact), THEN the owner approves. So we skip
+   276→        # the gate check for self-gates and move to QUEUED. The gate check
+   277→        # applies to DOWNSTREAM stages (which depend on the self-gate).
+   278→        stage = WorkflowStage(task.stage)
+   279→        is_self_gate = stage in APPROVAL_GATES and APPROVAL_GATES[stage] == stage
+   280→        if is_self_gate:
+   281→            gate_ok, gate_reason = True, "self-gate (agent runs first)"
+   282→        else:
+   283→            gate_ok, gate_reason = _approval_gate_satisfied(db, task)
+   284→
+   285→        if not deps_ok:
+   286→            # Still waiting on dependencies — leave PENDING.
+   287→            continue
+   288→        if not gate_ok:
+   289→            # Transition to WAITING_APPROVAL (if not already) and stop.
+   290→            if task.status != TaskStatus.WAITING_APPROVAL:
+   291→                _transition_task(db, task, TaskStatus.WAITING_APPROVAL, reason=gate_reason)
+   292→            waiting.append(task.id)
+   293→            continue
+   294→        # Dependencies and gates satisfied → enqueue.
+   295→        _transition_task(db, task, TaskStatus.QUEUED, reason="dependencies satisfied")
+   296→        advanced += 1
+   297→
+   298→    # Update project status as a rollup of task states.
+   299→    _refresh_project_status(db, project)
+   300→    db.commit()
+   301→    return {"advanced": advanced, "blocked": blocked, "waiting": waiting}
+   302→
+   303→
+   304→def _transition_task(
+   305→    db: Session, task: Task, new_status: TaskStatus, *, reason: Optional[str] = None, by: str = "system"
+   306→) -> None:
+   307→    """Transition a task to a new status and record an audit event.
+   308→
+   309→    Validates the transition is legal (no transitions out of terminal states
+   310→    except owner-initiated re-open).
+   311→    """
+   312→    old = task.status
+   313→    # Terminal states can transition to APPROVED (for self-gate stages where
+   314→    # the agent runs first, then the owner approves the SUCCEEDED output).
+   315→    if old in TERMINAL_STATES and new_status not in {TaskStatus.PENDING, TaskStatus.QUEUED, TaskStatus.APPROVED}:
+   316→        # Terminal states cannot transition except via explicit re-open (PENDING/QUEUED)
+   317→        # or approval (APPROVED for self-gates).
+   318→        raise ValueError(f"illegal transition {old.value} → {new_status.value} for task {task.id}")
+   319→    task.status = new_status
+   320→    task.updated_at = _utcnow()
+   321→    if new_status == TaskStatus.RUNNING:
+   322→        task.heartbeat_at = _utcnow()
+   323→    _record_event(
+   324→        db,
+   325→        project_id=task.project_id,
+   326→        task_id=task.id,
+   327→        event_type="task_transition",
+   328→        from_state=old.value,
+   329→        to_state=new_status.value,
+   330→        by=by,
+   331→        reason=reason,
+   332→    )
+   333→
+   334→
+   335→def start_task(db: Session, task_id: str, worker_id: str = "worker") -> Optional[Task]:
+   336→    """A worker claims a QUEUED task. Transitions it to RUNNING.
+   337→
+   338→    Returns the Task if claimed, None if the task was already claimed by
+   339→    another worker (race handled by the row lock in the caller).
+   340→    """
+   341→    task = db.get(Task, task_id)
+   342→    if task is None or task.status != TaskStatus.QUEUED:
+   343→        return None
+   344→    _transition_task(db, task, TaskStatus.RUNNING, by=worker_id, reason="worker claimed")
+   345→    db.commit()
+   346→    db.refresh(task)
+   347→    return task
+   348→
+   349→
+   350→def heartbeat(db: Session, task_id: str) -> bool:
+   351→    """Update a RUNNING task's heartbeat timestamp."""
+   352→    task = db.get(Task, task_id)
+   353→    if task is None or task.status != TaskStatus.RUNNING:
+   354→        return False
+   355→    task.heartbeat_at = _utcnow()
+   356→    task.updated_at = _utcnow()
+   357→    db.commit()
+   358→    return True
+   359→
+   360→
+   361→def complete_task(
+   362→    db: Session,
+   363→    task_id: str,
+   364→    *,
+   365→    output_json: Dict[str, Any],
+   366→    agent_id: str,
+   367→    config_version: str,
+   368→    input_version: str = "default",
+   369→    prompt_tokens: int = 0,
+   370→    completion_tokens: int = 0,
+   371→    cost_usd: float = 0.0,
+   372→    validation_status: str = "VALID",
+   373→) -> Task:
+   374→    """Record a task's successful output and transition it to SUCCEEDED.
+   375→
+   376→    Also creates the downstream tasks for the next stage(s) so that
+   377→    `advance()` can pick them up.
+   378→
+   379→    If the stage is an approval gate's upstream (e.g. EDITING_PLAN feeds
+   380→    EDITING_PLAN_APPROVAL), the approval-gate task is created in PENDING
+   381→    state and will move to WAITING_APPROVAL on the next `advance()`.
+   382→    """
+   383→    task = db.get(Task, task_id)
+   384→    if task is None:
+   385→        raise ValueError(f"task {task_id} not found")
+   386→    if task.status != TaskStatus.RUNNING:
+   387→        raise ValueError(f"task {task_id} is not RUNNING (is {task.status.value})")
+   388→
+   389→    # Commit the agent output.
+   390→    output = AgentOutput(
+   391→        project_id=task.project_id,
+   392→        task_id=task.id,
+   393→        agent_id=agent_id,
+   394→        config_version=config_version,
+   395→        input_version=input_version,
+   396→        output_json=output_json,
+   397→        validation_status=validation_status,
+   398→        prompt_tokens=prompt_tokens,
+   399→        completion_tokens=completion_tokens,
+   400→        cost_usd=cost_usd,
+   401→    )
+   402→    db.add(output)
+   403→    db.flush()  # populate output.id
+   404→
+   405→    task.output_id = output.id
+   406→    task.input_version = input_version
+   407→    task.cost_usd += cost_usd
+   408→    _transition_task(db, task, TaskStatus.SUCCEEDED, by=agent_id, reason="output committed")
+   409→
+   410→    # Create the next-stage tasks.
+   411→    _create_downstream_tasks(db, task)
+   412→
+   413→    db.commit()
+   414→    db.refresh(task)
+   415→    return task
+   416→
+   417→
+   418→def _create_downstream_tasks(db: Session, completed: Task) -> None:
+   419→    """Create PENDING tasks for the stages that depend on `completed`'s stage.
+   420→
+   421→    For stages with multiple agents (THUMBNAIL_SEO: A09 + A10), one task per
+   422→    agent is created. For parallel branches (COLOR, FUSION, AUDIO all depend
+   423→    on RESOLVE_TIMELINE), each branch gets its own task — but only after all
+   424→    of them are SUCCEEDED does the next stage (FINAL_RIGHTS_REVIEW) unblock.
+   425→
+   426→    Idempotency: if a task with the same (project, stage, input_version, agent)
+   427→    already exists, it is NOT recreated. This handles the case where multiple
+   428→    upstream stages complete and both try to create the same downstream task.
+   429→    """
+   430→    completed_stage = WorkflowStage(completed.stage)
+   431→    from app.workflow.stages import stage_agents
+   432→
+   433→    for stage in WorkflowStage:
+   434→        if completed_stage in stage_dependencies(stage):
+   435→            base_key = _idempotency_key(completed.project_id, stage, completed.input_version or "default")
+   436→            agents = stage_agents(stage)
+   437→            if not agents:
+   438→                # Approval-gate stage: single task with no agent.
+   439→                existing = db.query(Task).filter(Task.idempotency_key == base_key).first()
+   440→                if existing is not None:
+   441→                    continue
+   442→                db.add(
+   443→                    Task(
+   444→                        id=str(uuid.uuid4()),
+   445→                        project_id=completed.project_id,
+   446→                        stage=int(stage),
+   447→                        stage_name=stage.name,
+   448→                        agent_id=None,
+   449→                        status=TaskStatus.PENDING,
+   450→                        idempotency_key=base_key,
+   451→                        input_version=completed.input_version or "default",
+   452→                    )
+   453→                )
+   454→            else:
+   455→                for agent_id in agents:
+   456→                    full_key = f"{base_key}:{agent_id}"
+   457→                    existing = db.query(Task).filter(Task.idempotency_key == full_key).first()
+   458→                    if existing is not None:
+   459→                        continue
+   460→                    db.add(
+   461→                        Task(
+   462→                            id=str(uuid.uuid4()),
+   463→                            project_id=completed.project_id,
+   464→                            stage=int(stage),
+   465→                            stage_name=stage.name,
+   466→                            agent_id=agent_id,
+   467→                            status=TaskStatus.PENDING,
+   468→                            idempotency_key=full_key,
+   469→                            input_version=completed.input_version or "default",
+   470→                        )
+   471→                    )
+   472→
+   473→
+   474→def fail_task(
+   475→    db: Session,
+   476→    task_id: str,
+   477→    *,
+   478→    error_type: str,
+   479→    message: str,
+   480→    context: Optional[Dict[str, Any]] = None,
+   481→    agent_id: str = "system",
+   482→    max_retries: int = 3,
+   483→) -> Task:
+   484→    """Record a task failure. Retry with backoff or move to FAILED/NEEDS_REVIEW.
+   485→
+   486→    After `max_retries` failed attempts the task moves to FAILED.
+   487→    After 2 failed *correction* rounds (owner-requested CHANGES → re-run →
+   488→    fail again), the task moves to NEEDS_REVIEW.
+   489→    """
+   490→    task = db.get(Task, task_id)
+   491→    if task is None:
+   492→        raise ValueError(f"task {task_id} not found")
+   493→
+   494→    db.add(
+   495→        Error(
+   496→            project_id=task.project_id,
+   497→            task_id=task.id,
+   498→            error_type=error_type,
+   499→            message=message,
+   500→            context=context,
+   501→            retry_count=task.retry_count,
+   502→        )
+   503→    )
+   504→
+   505→    task.retry_count += 1
+   506→    if task.retry_count < max_retries:
+   507→        # Retry: back to QUEUED.
+   508→        _transition_task(db, task, TaskStatus.QUEUED, by=agent_id, reason=f"retry {task.retry_count}/{max_retries}")
+   509→    else:
+   510→        # Exhausted retries → FAILED.
+   511→        if task.correction_count >= 2:
+   512→            _transition_task(db, task, TaskStatus.NEEDS_REVIEW, by=agent_id, reason="2 failed correction rounds")
+   513→        else:
+   514→            _transition_task(db, task, TaskStatus.FAILED, by=agent_id, reason="retries exhausted")
+   515→        task.error = f"{error_type}: {message}"
+   516→    db.commit()
+   517→    db.refresh(task)
+   518→    return task
+   519→
+   520→
+   521→def record_approval(
+   522→    db: Session,
+   523→    *,
+   524→    project_id: str,
+   525→    approval_type: str,
+   526→    artifact_ref: str,
+   527→    artifact_version: str,
+   528→    decision: ApprovalDecision,
+   529→    comments: Optional[str] = None,
+   530→    decided_by: Optional[int] = None,
+   531→) -> Approval:
+   532→    """Record an owner approval decision on an artifact version.
+   533→
+   534→    APPROVE → the gate task transitions to APPROVED and downstream tasks
+   535→    are created/advanced.
+   536→    REQUEST_CHANGES → the upstream agent task is moved to CHANGES_REQUESTED
+   537→    and will be re-run with a new input version when the owner re-approves.
+   538→    REJECT → the upstream task is REJECTED (terminal unless re-opened).
+   539→    """
+   540→    approval = Approval(
+   541→        project_id=project_id,
+   542→        approval_type=approval_type,
+   543→        artifact_ref=artifact_ref,
+   544→        artifact_version=artifact_version,
+   545→        decision=decision,
+   546→        comments=comments,
+   547→        decided_by=decided_by,
+   548→    )
+   549→    db.add(approval)
+   550→    db.flush()
+   551→
+   552→    # Find the gate task for this approval type and transition it.
+   553→    # The gate stage is the stage whose name matches the approval_type suffix.
+   554→    gate_stage_map = {
+   555→        "editing_plan": WorkflowStage.EDITING_PLAN_APPROVAL,
+   556→        "color_grade": WorkflowStage.COLOR_APPROVAL,         # Gap A
+   557→        "audio_mix": WorkflowStage.AUDIO_APPROVAL,           # Gap A
+   558→        "final_rights_review": WorkflowStage.FINAL_RIGHTS_REVIEW,
+   559→        "final_render": WorkflowStage.FINAL_RENDER_APPROVAL,
+   560→        "package": WorkflowStage.PACKAGE_APPROVAL,
+   561→        "publish": WorkflowStage.PUBLISH_APPROVAL,
+   562→    }
+   563→    gate_stage = gate_stage_map.get(approval_type)
+   564→    if gate_stage is not None:
+   565→        gate_task = (
+   566→            db.query(Task)
+   567→            .filter(Task.project_id == project_id, Task.stage == int(gate_stage))
+   568→            .order_by(Task.created_at.desc())
+   569→            .first()
+   570→        )
+   571→        if gate_task is not None:
+   572→            gate_task.approval_id = approval.id
+   573→            if decision == ApprovalDecision.APPROVE:
+   574→                _transition_task(db, gate_task, TaskStatus.APPROVED, by=str(decided_by), reason="owner approved")
+   575→                # The gate is satisfied → create the downstream task(s) that
+   576→                # depend on this gate stage (e.g. EDITING_PLAN_APPROVAL → RESOLVE_TIMELINE).
+   577→                _create_downstream_tasks(db, gate_task)
+   578→            elif decision == ApprovalDecision.REQUEST_CHANGES:
+   579→                _transition_task(db, gate_task, TaskStatus.CHANGES_REQUESTED, by=str(decided_by), reason="owner requested changes")
+   580→                # Re-open the upstream agent task for a new version.
+   581→                _supersede_upstream(db, gate_task, gate_stage)
+   582→            elif decision == ApprovalDecision.REJECT:
+   583→                _transition_task(db, gate_task, TaskStatus.REJECTED, by=str(decided_by), reason="owner rejected")
+   584→
+   585→    _record_event(
+   586→        db,
+   587→        project_id=project_id,
+   588→        task_id=gate_task.id if gate_stage and gate_task else None,
+   589→        event_type="approval",
+   590→        to_state=decision.value,
+   591→        by=str(decided_by) if decided_by else "owner",
+   592→        reason=comments,
+   593→    )
+   594→    db.commit()
+   595→    db.refresh(approval)
+   596→    return approval
+   597→
+   598→
+   599→def _supersede_upstream(db: Session, gate_task: Task, gate_stage: WorkflowStage) -> None:
+   600→    """On REQUEST_CHANGES, mark the upstream artifact's downstream tasks SUPERSEDED.
+   601→
+   602→    The upstream agent task is re-created in PENDING with a new input_version,
+   603→    so it will re-run and produce a new artifact version. Tasks that depended
+   604→    on the old version are marked SUPERSEDED.
+   605→    """
+   606→    gated_stage = APPROVAL_GATES.get(gate_stage)
+   607→    if gated_stage is None:
+   608→        return
+   609→    upstream = (
+   610→        db.query(Task)
+   611→        .filter(
+   612→            Task.project_id == gate_task.project_id,
+   613→            Task.stage == int(gated_stage),
+   614→            Task.status == TaskStatus.SUCCEEDED,
+   615→        )
+   616→        .order_by(Task.created_at.desc())
+   617→        .first()
+   618→    )
+   619→    if upstream is None:
+   620→        return
+   621→    upstream.correction_count += 1
+   622→    # Re-open the upstream agent task to produce a new version.
+   623→    new_version = f"{upstream.input_version or 'default'}.rev{upstream.correction_count}"
+   624→    # Mark the old downstream tasks SUPERSEDED (they referenced the old version).
+   625→    downstreams = (
+   626→        db.query(Task)
+   627→        .filter(
+   628→            Task.project_id == gate_task.project_id,
+   629→            Task.input_version == upstream.input_version,
+   630→            Task.id != upstream.id,
+   631→            Task.id != gate_task.id,  # don't supersede the gate task itself
+   632→            Task.status.in_([TaskStatus.PENDING, TaskStatus.QUEUED, TaskStatus.WAITING_APPROVAL]),
+   633→        )
+   634→        .all()
+   635→    )
+   636→    for ds in downstreams:
+   637→        _transition_task(db, ds, TaskStatus.SUPERSEDED, reason="upstream artifact changed")
+   638→    # Re-create the upstream agent task in PENDING with the new input version.
+   639→    from app.workflow.stages import stage_agents
+   640→
+   641→    agents = stage_agents(gated_stage)
+   642→    for agent_id in agents:
+   643→        key = _idempotency_key(gate_task.project_id, gated_stage, new_version) + f":{agent_id}"
+   644→        existing = db.query(Task).filter(Task.idempotency_key == key).first()
+   645→        if existing is not None:
+   646→            continue
+   647→        db.add(
+   648→            Task(
+   649→                id=str(uuid.uuid4()),
+   650→                project_id=gate_task.project_id,
+   651→                stage=int(gated_stage),
+   652→                stage_name=gated_stage.name,
+   653→                agent_id=agent_id,
+   654→                status=TaskStatus.PENDING,
+   655→                idempotency_key=key,
+   656→                input_version=new_version,
+   657→                correction_count=upstream.correction_count,
+   658→            )
+   659→        )
+   660→
+   661→
+   662→def _refresh_project_status(db: Session, project: Project) -> None:
+   663→    """Compute the project's rollup status from its task states.
+   664→
+   665→    This is a best-effort rollup for the dashboard. The authoritative state
+   666→    is always the individual task rows.
+   667→    """
+   668→    tasks = db.query(Task).filter(Task.project_id == project.id).all()
+   669→    if not tasks:
+   670→        return
+   671→    statuses = {t.status for t in tasks}
+   672→    if TaskStatus.FAILED in statuses or TaskStatus.REJECTED in statuses:
+   673→        project.status = ProjectStatus.FAILED
+   674→    elif TaskStatus.NEEDS_REVIEW in statuses or TaskStatus.BLOCKED in statuses:
+   675→        project.status = ProjectStatus.NEEDS_REVIEW
+   676→    elif all(t.status == TaskStatus.SUCCEEDED for t in tasks):
+   677→        project.status = ProjectStatus.COMPLETED
+   678→    elif any(t.status == TaskStatus.RUNNING for t in tasks):
+   679→        # Use the highest RUNNING stage to reflect progress.
+   680→        running = max((t for t in tasks if t.status == TaskStatus.RUNNING), key=lambda t: t.stage)
+   681→        stage = WorkflowStage(running.stage)
+   682→        # Map stage to a project status if possible.
+   683→        stage_to_proj = {
+   684→            WorkflowStage.MEDIA_SCAN: ProjectStatus.MEDIA_RECEIVED,
+   685→            WorkflowStage.FOOTAGE_ANALYSIS: ProjectStatus.ANALYZING,
+   686→            WorkflowStage.EDITING_PLAN: ProjectStatus.PLANNING,
+   687→            WorkflowStage.RESOLVE_TIMELINE: ProjectStatus.EDITING,
+   688→            WorkflowStage.COLOR: ProjectStatus.COLOR,
+   689→            WorkflowStage.FUSION: ProjectStatus.FUSION,
+   690→            WorkflowStage.AUDIO: ProjectStatus.AUDIO,
+   691→            WorkflowStage.FINAL_RIGHTS_REVIEW: ProjectStatus.RIGHTS_REVIEW,
+   692→            WorkflowStage.PRE_RENDER_QC: ProjectStatus.QC,
+   693→            WorkflowStage.POST_RENDER_QC: ProjectStatus.QC,
+   694→            WorkflowStage.RENDER: ProjectStatus.EXPORTING,
+   695→            WorkflowStage.PUBLISHING_OR_MANUAL: ProjectStatus.PUBLISHED,
+   696→        }
+   697→        project.status = stage_to_proj.get(stage, project.status)
+   698→    elif any(t.status == TaskStatus.WAITING_APPROVAL for t in tasks):
+   699→        project.status = ProjectStatus.READY_FOR_APPROVAL
+   700→    # else: leave as-is (CREATED or whatever it was).
+   701→
