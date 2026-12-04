@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Install Python deps.
 COPY pyproject.toml ./
-RUN pip install --no-cache-dir -e ".[test]"
+RUN pip install --no-cache-dir -e .
 
 # Copy the app.
 COPY . .

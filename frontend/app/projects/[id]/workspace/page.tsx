@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { api, type Project } from "../../../../lib/api";
@@ -24,7 +24,7 @@ export default function ProjectWorkspacePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  async function load() {
+  const load = useCallback(async () => {
     try {
       const [p, a] = await Promise.all([
         api.getProject(projectId),
@@ -37,13 +37,16 @@ export default function ProjectWorkspacePage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [projectId]);
 
   useEffect(() => {
-    load();
-    const interval = setInterval(load, 5000);
-    return () => clearInterval(interval);
-  }, [projectId]);
+    const timeout = setTimeout(() => void load(), 0);
+    const interval = setInterval(() => void load(), 5000);
+    return () => {
+      clearTimeout(timeout);
+      clearInterval(interval);
+    };
+  }, [load]);
 
   if (loading) return <Spinner label="Loading project…" />;
   if (error) return <ErrorState message={error} />;

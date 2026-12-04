@@ -74,7 +74,7 @@ def test_viewer_cannot_approve(client, db, viewer_token):
 
 
 def test_owner_can_approve(client, db, owner_token):
-    """An owner can POST to /approvals (returns 404 for unknown project, but NOT 403)."""
+    """An owner can approve a real exact artifact version."""
     token, _ = owner_token
     # Create a real project first.
     resp = client.post(
@@ -84,13 +84,52 @@ def test_owner_can_approve(client, db, owner_token):
     )
     assert resp.status_code == 201, resp.text
     project_id = resp.json()["id"]
-    # Approving with a made-up artifact_ref returns 201 (we don't validate the ref in the router).
+    from app.db.models import AgentOutput, Task
+    from app.workflow.stages import WorkflowStage
+    from app.workflow.states import TaskStatus
+
+    editing_task = Task(
+        id="auth-editing-task",
+        project_id=project_id,
+        stage=int(WorkflowStage.EDITING_PLAN),
+        stage_name=WorkflowStage.EDITING_PLAN.name,
+        agent_id="A03",
+        status=TaskStatus.SUCCEEDED,
+        idempotency_key=f"{project_id}:auth-editing:v1",
+        input_version="v1",
+    )
+    gate_task = Task(
+        id="auth-editing-gate",
+        project_id=project_id,
+        stage=int(WorkflowStage.EDITING_PLAN_APPROVAL),
+        stage_name=WorkflowStage.EDITING_PLAN_APPROVAL.name,
+        agent_id=None,
+        status=TaskStatus.WAITING_APPROVAL,
+        idempotency_key=f"{project_id}:auth-gate:v1",
+        input_version="v1",
+    )
+    db.add_all([editing_task, gate_task])
+    db.flush()
+    output = AgentOutput(
+        project_id=project_id,
+        task_id=editing_task.id,
+        agent_id="A03",
+        config_version="0.1.0",
+        input_version="v1",
+        artifact_version="v1",
+        output_json={"agent_id": "A03", "summary": "plan", "shots": [{"shot_id": "1"}]},
+        validation_status="VALID",
+    )
+    db.add(output)
+    db.flush()
+    editing_task.output_id = output.id
+    db.commit()
     resp = client.post(
         "/approvals",
         json={
             "project_id": project_id,
             "approval_type": "editing_plan",
-            "artifact_ref": "agent_outputs:1",
+            "artifact_ref": f"agent_outputs:{output.id}",
             "artifact_version": "v1",
             "decision": "APPROVE",
         },

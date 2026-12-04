@@ -1,52 +1,40 @@
 # Resolve Controller — Editing Workstation Service
 
-This package runs on the editing workstation (the machine with DaVinci Resolve
-Studio 20 installed). It is NOT part of the Docker Compose stack — it runs as a
-local Python service and polls the backend over HTTPS using a service token.
+This package runs on the editing workstation with DaVinci Resolve Studio 20.
+It is not part of Docker Compose. It polls the backend over HTTPS with a
+service token and does not expose an inbound port.
 
-## Architecture
+## Reliability model
 
-```
-+--------------------------+         HTTPS (poll)         +-----------------------------+
-|  Editing workstation     |  ---------------------------  |  Backend (FastAPI)          |
-|  - DaVinci Resolve 20    |  <-- service token header --  |  - Workflow engine         |
-|  - DaVinciResolveScript  |  --> GET  /controller/         |  - ResolveControllerClient  |
-|  - resolve_controller    |         pending_commands       |  - Postgres + Redis         |
-|    (this package)        |  <-- POST /controller/result   |                            |
-+--------------------------+                               +-----------------------------+
-```
+- Commands are stored in the backend `controller_commands` outbox with an
+  idempotency key, atomic claim token, lease, attempt count, and exact result
+  correlation. `events` remains an append-only audit log.
+- The controller executes one command at a time and re-posts the exact result
+  if acknowledgement fails; duplicate result submission is idempotent.
+- Mutating commands are never blindly retried after a disconnect. Their
+  outcome may be ambiguous and requires reconciliation.
+- Mutating Resolve commands fail closed unless exact project identity can be
+  verified. Timeline/render commands also verify timeline identity.
+- Critical commands require a verified non-empty `.drp` backup before
+  execution and a successful project save afterwards.
+- There is no delete or publish command.
 
-The controller does NOT expose an inbound port. It polls the backend for
-commands and posts results back. The backend enqueues commands via
-`ResolveControllerClient.enqueue()` (stored as `events` rows with
-`event_type='controller_command'`).
+## 1. Install Python dependencies
 
-## Hard rules (enforced by the controller)
-
-- One Resolve command at a time.
-- Allow-listed commands only (no delete, no publish).
-- Before each **critical** command, verify project identity AND create a
-  `.drp` backup in `14_Archive/`.
-- After each command, save the project AND report the result.
-- The API is silent on failure (returns `False`/`None`); every call is
-  defensively checked and recorded as `ok=False` on failure.
-
-## Phase 3 setup steps (run on the editing workstation)
-
-### 1. Install Python + dependencies
+Use Python 3.10–3.12 unless the installed Resolve scripting documentation
+states otherwise.
 
 ```bash
-# Python 3.10–3.12 (3.13 may fail with fusionscript; check Resolve's README).
 python3 -m venv .venv
-source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install requests loguru
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
 ```
 
-### 2. Configure Resolve's scripting environment
+## 2. Configure Resolve scripting
 
-Resolve does not put itself on `PYTHONPATH` by default. Set these env vars
-(macOS paths shown; adjust for your OS — see RESOLVE_INTEGRATION.md for
-Windows and Linux paths):
+Resolve does not put itself on `PYTHONPATH` by default. Set
+`RESOLVE_SCRIPT_API`, `RESOLVE_SCRIPT_LIB`, and `PYTHONPATH` for the
+workstation operating system. macOS example:
 
 ```bash
 export RESOLVE_SCRIPT_API="/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting"
@@ -54,66 +42,76 @@ export RESOLVE_SCRIPT_LIB="/Applications/DaVinci Resolve/DaVinci Resolve.app/Con
 export PYTHONPATH="$PYTHONPATH:$RESOLVE_SCRIPT_API/Modules/"
 ```
 
-Resolve must be running with a project open before the controller can connect.
-External scripting requires Resolve Studio (the owner has Studio).
+External scripting requires Resolve Studio. Resolve must be running.
 
-### 3. Run the probe (one-time)
+## 3. Run workstation acceptance
 
-The probe verifies which Resolve API methods are available on your installed
-version and writes `RESOLVE_API_VERIFIED.json`. The controller stays in stub
-mode (returns `ok=False, error='resolve-api-not-verified'`) until this file
-exists.
+Acceptance requires a disposable test clip and an OTIO timeline referencing
+it. The probe creates a uniquely named disposable project, imports media,
+imports the OTIO timeline, adds/read-backs a marker, saves, exports a `.drp`,
+runs a disposable render job, verifies output, tests render cancellation,
+and attempts to restore the previously open project. It does not delete the
+disposable project.
 
 ```bash
-python -m probe.verify_api
+python -m probe.verify_api \
+  --test-clip /path/to/short-clip.mp4 \
+  --test-otio /path/to/timeline.otio \
+  --archive-folder /path/to/project/14_Archive \
+  --render-dir /path/to/project/09_Exports
 ```
 
-This:
-- Connects to Resolve.
-- Prints the version.
-- Lists the methods on `Resolve`, `ProjectManager`, `Project`, `MediaPool`,
-  `Timeline`, `Gallery`.
-- Creates a test project, imports a test clip (you'll need to provide one or
-  the probe will skip that step), creates a 1-clip timeline, adds a marker,
-  exports a `.drp` backup to `14_Archive/`, closes the test project (you delete
-  it manually — the controller has NO delete command).
-- Writes `RESOLVE_API_VERIFIED.json` with the verified method names + return
-  contracts.
+Outputs:
 
-### 4. Run the controller
+- `RESOLVE_ACCEPTANCE_REPORT.json` — structured report, always written.
+- `RESOLVE_ACCEPTANCE_REPORT.md` — human-readable summary.
+- `RESOLVE_API_VERIFIED.json` — written **only** when every required check
+  passes, including Resolve Studio 20 identification.
+
+`--skip-test-project` is diagnostics only and cannot pass acceptance.
+Until a real Resolve Studio 20 workstation passes this probe, Resolve
+integration is **NOT VERIFIED**, regardless of mock/fake tests.
+
+If the default render settings are rejected by the installed Resolve build,
+supply a JSON file with workstation-verified settings:
+
+```bash
+python -m probe.verify_api \
+  --test-clip /path/to/short-clip.mp4 \
+  --test-otio /path/to/timeline.otio \
+  --render-settings-json /path/to/render-settings.json
+```
+
+## 4. Configure and run the controller
+
+Copy `.env.example` to `.env`, edit it, then run:
 
 ```bash
 python -m controller.main
 ```
 
-The controller:
-- Polls the backend's `/controller/pending_commands` endpoint with the
-  service token.
-- Picks up one command at a time.
-- Verifies the command is in the allow-list (rejects anything else).
-- If the command is marked `critical`, takes a `.drp` backup first.
-- Executes the command via the verified Resolve API methods.
-- Posts the result back to `/controller/result`.
-- Sleeps 2 seconds between polls.
+The controller loads `.env` as a fallback; shell environment variables take
+precedence. Important settings:
 
-## Configuration
-
-Copy `.env.example` to `.env` and edit:
-
-```
+```text
 BACKEND_URL=https://your-backend.example.com
-CONTROLLER_SERVICE_TOKEN=<must match the backend's CONTROLLER_SERVICE_TOKEN>
+CONTROLLER_SERVICE_TOKEN=<same token as backend>
+CONTROLLER_ID=editing-workstation-1
 POLL_INTERVAL_SECONDS=2
-PROJECT_ROOT=/path/to/your/projects
+HEARTBEAT_INTERVAL_SECONDS=30
+PROJECT_ROOT=/path/to/projects
+RESOLVE_API_VERIFIED_PATH=./RESOLVE_API_VERIFIED.json
+ARCHIVE_FOLDER=/path/to/projects/14_Archive
 ```
 
-## What the controller does NOT do
+Use HTTPS outside local development. Never commit `.env` or the service
+token.
 
-- Delete anything (no delete command in the allow-list).
-- Publish anything (publishing is a separate Phase 6 PublisherWorker).
-- Decide workflow state (the backend's Python state machine does that).
+## What the controller does not do
+
+- Delete projects, media, timelines, or files.
+- Publish to platforms.
+- Decide workflow state.
 - Run more than one Resolve command at a time.
-- Apply creative automation (full audio mix, transitions, tracking) that the
-  API does not deterministically support. For each such operation, the
-  controller offers a "stage the change in a test project + prompt the owner to
-  apply manually" path.
+- Claim Resolve integration is verified without a passing workstation
+  acceptance report.

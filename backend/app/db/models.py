@@ -1,8 +1,8 @@
-"""SQLAlchemy 2 models for the 11 core tables.
+"""SQLAlchemy 2 models for the core tables.
 
 Tables:
     users, projects, project_assets, tasks, agent_configs, agent_outputs,
-    approvals, renders, publications, errors, events
+    approvals, renders, publications, errors, events, controller_commands
 
 Hard rules enforced here:
   - `tasks.idempotency_key` is UNIQUE (duplicate prevention).
@@ -21,6 +21,7 @@ from typing import Any, Dict, Optional
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     Enum as SAEnum,
     Float,
@@ -95,6 +96,29 @@ class ValidationStatus(str, Enum):
     VALID = "VALID"
     INVALID = "INVALID"
     SKIPPED = "SKIPPED"
+
+
+class RenderStatus(str, Enum):
+    PENDING = "PENDING"
+    QUEUED = "QUEUED"
+    ADDING_JOB = "ADDING_JOB"
+    QUEUED_IN_RESOLVE = "QUEUED_IN_RESOLVE"
+    RENDERING = "RENDERING"
+    VERIFYING = "VERIFYING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    CANCEL_REQUESTED = "CANCEL_REQUESTED"
+    CANCELLED = "CANCELLED"
+    TIMED_OUT = "TIMED_OUT"
+    NEEDS_REVIEW = "NEEDS_REVIEW"
+
+
+class ControllerCommandStatus(str, Enum):
+    PENDING = "PENDING"
+    CLAIMED = "CLAIMED"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    EXPIRED = "EXPIRED"
 
 
 # ─── 1. users ───────────────────────────────────────────────────────────────
@@ -203,6 +227,15 @@ class Task(Base):
     approval_id: Mapped[Optional[int]] = mapped_column(ForeignKey("approvals.id"), nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     correction_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # Task 10 execution ownership. A claim token identifies one attempt; a
+    # worker whose claim was recovered cannot heartbeat/complete/fail the
+    # replacement attempt.
+    claimed_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
+    claim_token: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    claimed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    available_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    recovery_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -218,6 +251,10 @@ class Task(Base):
     __table_args__ = (
         Index("ix_tasks_project_stage", "project_id", "stage"),
         Index("ix_tasks_status_heartbeat", "status", "heartbeat_at"),
+        Index("ix_tasks_status_available", "status", "available_at"),
+        CheckConstraint("retry_count >= 0", name="ck_tasks_retry_count_nonnegative"),
+        CheckConstraint("attempt_count >= 0", name="ck_tasks_attempt_count_nonnegative"),
+        CheckConstraint("recovery_count >= 0", name="ck_tasks_recovery_count_nonnegative"),
     )
 
 
@@ -260,6 +297,10 @@ class AgentOutput(Base):
     agent_id: Mapped[str] = mapped_column(String(8), nullable=False, index=True)
     config_version: Mapped[str] = mapped_column(String(32), nullable=False)
     input_version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # Immutable artifact version used by approvals and the shared input
+    # builder. For existing workflow outputs this is the task input version
+    # that produced the artifact.
+    artifact_version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     output_json: Mapped[Dict[str, Any]] = mapped_column(JsonBIfPostgresElseJson, nullable=False)
     validation_status: Mapped[ValidationStatus] = mapped_column(
         SAEnum(ValidationStatus), nullable=False, default=ValidationStatus.VALID
@@ -287,6 +328,17 @@ class Approval(Base):
     decided_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
     decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id",
+            "approval_type",
+            "artifact_ref",
+            "artifact_version",
+            "decision",
+            name="uq_approval_decision_artifact",
+        ),
+    )
+
 
 # ─── 8. renders ────────────────────────────────────────────────────────────
 
@@ -309,7 +361,41 @@ class Render(Base):
     fps: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     qc_status: Mapped[Optional[QCStatus]] = mapped_column(SAEnum(QCStatus), nullable=True)
+    # Task 10 production render lifecycle. COMPLETED is reserved for a
+    # verified output file with measured metadata and a non-empty checksum.
+    status: Mapped[RenderStatus] = mapped_column(
+        SAEnum(RenderStatus), nullable=False, default=RenderStatus.PENDING, index=True
+    )
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(191), nullable=True, unique=True, index=True)
+    resolve_job_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, index=True)
+    progress_percent: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    approved_artifact_refs: Mapped[Optional[Dict[str, Any]]] = mapped_column(
+        JsonBIfPostgresElseJson, nullable=True
+    )
+    command_ids: Mapped[Optional[Dict[str, Any]]] = mapped_column(JsonBIfPostgresElseJson, nullable=True)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancel_requested_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("project_id", "preset", "version", name="uq_render_project_preset_version"),
+        CheckConstraint("version > 0", name="ck_renders_version_positive"),
+        CheckConstraint("progress_percent >= 0 AND progress_percent <= 100", name="ck_renders_progress_range"),
+        CheckConstraint(
+            "status != 'COMPLETED' OR (sha256 IS NOT NULL AND length(sha256) = 64 "
+            "AND size IS NOT NULL AND size > 0 AND duration_seconds IS NOT NULL "
+            "AND duration_seconds > 0 AND width IS NOT NULL AND width > 0 "
+            "AND height IS NOT NULL AND height > 0 AND fps IS NOT NULL AND fps > 0 "
+            "AND codec IS NOT NULL AND length(codec) > 0)",
+            name="ck_renders_completed_metadata",
+        ),
+    )
 
 
 # ─── 9. publications ───────────────────────────────────────────────────────
@@ -363,3 +449,58 @@ class Event(Base):
     by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)  # user email or "worker" or "system"
     reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+# ─── 12. controller_commands (reliable Resolve command outbox) ───────────
+
+
+class ControllerCommand(Base):
+    """One allow-listed Resolve Controller command and its acknowledgement.
+
+    This replaces the former practice of mutating append-only ``events``
+    rows to represent queue state. Events remain an audit log; this table
+    owns claiming, leases, idempotency, and exact result correlation.
+    """
+
+    __tablename__ = "controller_commands"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)  # command UUID
+    project_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    task_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    render_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("renders.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    command: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    payload: Mapped[Dict[str, Any]] = mapped_column(JsonBIfPostgresElseJson, nullable=False, default=dict)
+    status: Mapped[ControllerCommandStatus] = mapped_column(
+        SAEnum(ControllerCommandStatus),
+        nullable=False,
+        default=ControllerCommandStatus.PENDING,
+        index=True,
+    )
+    idempotency_key: Mapped[Optional[str]] = mapped_column(
+        String(191), nullable=True, unique=True, index=True
+    )
+    claimed_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    claim_token: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    claimed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    lease_expires_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    result: Mapped[Optional[Dict[str, Any]]] = mapped_column(JsonBIfPostgresElseJson, nullable=True)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+    )
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_controller_commands_status_created", "status", "created_at"),
+        CheckConstraint("attempt_count >= 0", name="ck_controller_commands_attempt_nonnegative"),
+    )

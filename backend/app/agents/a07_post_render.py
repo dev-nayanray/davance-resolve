@@ -58,6 +58,7 @@ class A07PostRenderReal(BaseAgent):
                 "qc_status": "FAIL",
                 "technical_errors": ["no render file path"],
                 "delivery_readiness": "NOT_READY",
+                "render_metadata": input_data.get("render_metadata"),
             }
 
         result = post_render_qc(
@@ -81,4 +82,5 @@ class A07PostRenderReal(BaseAgent):
             "qc_status": result["qc_status"],
             "technical_errors": result["technical_errors"],
             "delivery_readiness": result["delivery_readiness"],
+            "render_metadata": result.get("render_metadata") or input_data.get("render_metadata"),
         }

@@ -190,15 +190,16 @@ def upgrade() -> None:
     op.create_index("ix_tasks_project_stage", "tasks", ["project_id", "stage"])
     op.create_index("ix_tasks_status_heartbeat", "tasks", ["status", "heartbeat_at"])
 
-    # 7. Add the circular FK: agent_outputs.task_id → tasks.id
-    op.create_foreign_key(
-        "fk_agent_outputs_task_id",
-        "agent_outputs",
-        "tasks",
-        ["task_id"],
-        ["id"],
-        ondelete="SET NULL",
-    )
+    # 7. Add the circular FK: agent_outputs.task_id → tasks.id. Batch mode
+    # is required for SQLite, which cannot alter constraints in place.
+    with op.batch_alter_table("agent_outputs") as batch:
+        batch.create_foreign_key(
+            "fk_agent_outputs_task_id",
+            "tasks",
+            ["task_id"],
+            ["id"],
+            ondelete="SET NULL",
+        )
 
     # 8. renders (FK to projects, tasks)
     op.create_table(
@@ -314,3 +315,17 @@ def downgrade() -> None:
     op.drop_table("project_assets")
     op.drop_table("projects")
     op.drop_table("users")
+    bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        for enum_name in (
+            "publishstatus",
+            "qcstatus",
+            "taskstatus",
+            "validationstatus",
+            "approvaldecision",
+            "approvaltype",
+            "rightsstate",
+            "projectstatus",
+            "userrole",
+        ):
+            sa.Enum(name=enum_name).drop(bind, checkfirst=True)

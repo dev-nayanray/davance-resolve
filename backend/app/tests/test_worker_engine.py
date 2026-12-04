@@ -343,7 +343,7 @@ def test_automatic_downstream_creation(fresh_db):
 # ─── Test 10: Full pipeline auto-execution ──────────────────────────────
 
 
-def test_full_pipeline_auto_execution(fresh_db):
+def test_full_pipeline_auto_execution(fresh_db, tmp_path):
     """Create a project → worker processes ALL eligible stages automatically.
 
     The worker should process stages 1→2→3→4→5, then stop at stage 6 (gate).
@@ -353,8 +353,35 @@ def test_full_pipeline_auto_execution(fresh_db):
 
     owner = _make_owner(fresh_db)
     project = machine.create_project(
-        fresh_db, name="Auto Pipeline", slug="auto-pipeline", project_type="youtube_essay", owner_id=owner.id
+        fresh_db, name="Auto Pipeline", slug="auto-pipeline", project_type="youtube_essay", owner_id=owner.id,
+        target_duration=5, aspect_ratio="16:9", frame_rate=30.0, resolution="640x360",
     )
+    # Real media intake state: project folders, one owner-owned clip, and
+    # license evidence. The shared input builder correctly refuses to run
+    # media/rights stages without these production inputs.
+    import shutil
+    from app.media import engine as media_engine
+    root = tmp_path / "auto-pipeline"
+    media_engine.init_project_folders(str(root))
+    clip_path = root / "02_Raw_Footage" / "clip_a.mp4"
+    shutil.copy(CLIP_A, clip_path)
+    evidence = root / "12_License_Evidence" / "owner-owned.txt"
+    evidence.write_text("Owner-owned footage")
+    project.root_path = str(root)
+    project.folder_paths = {folder: str(root / folder) for folder in media_engine.PROJECT_FOLDERS}
+    scanned = media_engine.scan_folder(str(root), "02_Raw_Footage")[0]
+    fresh_db.add(ProjectAsset(
+        project_id=project.id,
+        folder="02_Raw_Footage",
+        file_path=str(clip_path),
+        sha256=scanned.sha256,
+        size=scanned.size,
+        mime="video/mp4",
+        rights_state="PENDING",
+        evidence_pointer=str(evidence),
+        metadata_json={"license_type": "owner-owned", "commercial_use": True},
+    ))
+    fresh_db.commit()
     machine.advance(fresh_db, project.id)
 
     # Run the worker repeatedly until no more tasks are processable.
@@ -383,53 +410,94 @@ def test_full_pipeline_auto_execution(fresh_db):
 # ─── Test 11: _build_agent_input passes ALL upstream data ────────────────
 
 
-def test_build_agent_input_passes_all_upstream(fresh_db):
-    """_build_agent_input passes rights_report, color_plan, audio_plan, etc."""
-    from scripts.worker_loop import _build_agent_input
+def test_build_agent_input_passes_all_upstream(fresh_db, tmp_path):
+    """The shared builder passes rights-intake data to A06 at stage 11."""
+    from app.agents.input_builder import build_agent_input
     from app.db.models import AgentOutput as AO
+    from app.media import engine as media_engine
 
     owner = _make_owner(fresh_db)
     project = machine.create_project(
-        fresh_db, name="Input Test", slug="input-test", project_type="youtube_essay", owner_id=owner.id
+        fresh_db, name="Input Test", slug="input-test", project_type="youtube_essay", owner_id=owner.id,
+        target_duration=5, aspect_ratio="16:9", frame_rate=30.0, resolution="640x360",
     )
-
-    # Create a fake A08 (rights) output so we can verify it's passed downstream.
-    machine.advance(fresh_db, project.id)
-    s1 = fresh_db.query(Task).filter(Task.project_id == project.id, Task.stage == 1).first()
-    machine.start_task(fresh_db, s1.id)
-    machine.complete_task(
-        fresh_db, s1.id,
-        output_json={"agent_id": "A01", "schema_version": "0.1.0", "summary": "done", "warnings": [],
-                     "project_brief": {}, "status_summary": "ok", "approval_request": None, "final_report": None},
-        agent_id="A01", config_version="0.1.0", input_version="v1",
-    )
-
-    # Create a fake RIGHTS output: first create a task for it, then the output.
-    rights_task = Task(
-        id="test-rights-task",
-        project_id=project.id,
-        stage=int(WorkflowStage.FINAL_RIGHTS_REVIEW),
-        stage_name="FINAL_RIGHTS_REVIEW",
-        agent_id="A08",
-        status=TaskStatus.SUCCEEDED,
-        idempotency_key="test:rights:v1",
-        input_version="v1",
-    )
-    fresh_db.add(rights_task)
-    fresh_db.flush()  # populate rights_task.id
-
-    db_output = AO(
-        project_id=project.id,
-        task_id=rights_task.id,
-        agent_id="A08",
-        config_version="0.1.0",
-        input_version="v1",
-        output_json={"agent_id": "A08", "rights_report": [{"asset_ref": "test.mp3", "rights_state": "CLEARED"}], "summary": "rights done"},
-    )
-    fresh_db.add(db_output)
+    root = tmp_path / "input-test"
+    media_engine.init_project_folders(str(root))
+    project.root_path = str(root)
+    project.folder_paths = {folder: str(root / folder) for folder in media_engine.PROJECT_FOLDERS}
     fresh_db.commit()
 
-    # Create a task for A06 (Audio) and verify it receives rights_report.
+    def add_stage(stage, agent_id, output_json, status=TaskStatus.SUCCEEDED):
+        task = Task(
+            id=f"input-{stage}-{agent_id}",
+            project_id=project.id,
+            stage=int(stage),
+            stage_name=stage.name,
+            agent_id=agent_id,
+            status=status,
+            idempotency_key=f"input-test:{int(stage)}:v1",
+            input_version="v1",
+        )
+        fresh_db.add(task)
+        fresh_db.flush()
+        output = None
+        if output_json is not None:
+            output = AO(
+                project_id=project.id,
+                task_id=task.id,
+                agent_id=agent_id,
+                config_version="0.1.0",
+                input_version="v1",
+                artifact_version="v1",
+                output_json=output_json,
+                validation_status="VALID",
+            )
+            fresh_db.add(output)
+            fresh_db.flush()
+            task.output_id = output.id
+        fresh_db.commit()
+        return task, output
+
+    media = [{
+        "file_path": str(root / "02_Raw_Footage" / "clip.mp4"),
+        "sha256": "a" * 64,
+        "duration_seconds": {"value": 5.0, "source": "ffprobe"},
+        "width": {"value": 640, "source": "ffprobe"},
+        "height": {"value": 360, "source": "ffprobe"},
+        "frame_rate": {"value": 30.0, "source": "ffprobe"},
+        "audio_tracks": {"value": 1, "source": "ffprobe"},
+        "mime": {"value": "video/mp4", "source": "ffprobe"},
+        "duplicate_of": None,
+    }]
+    add_stage(WorkflowStage.PROJECT_INTAKE, "A01", {"agent_id": "A01", "summary": "intake", "status_summary": "ok"})
+    add_stage(WorkflowStage.MEDIA_SCAN, "A02", {"agent_id": "A02", "summary": "scan", "media_inventory": media, "footage_summary": "ok"})
+    add_stage(WorkflowStage.RIGHTS_INTAKE, "A08", {
+        "agent_id": "A08", "summary": "rights",
+        "rights_report": [{"asset_ref": media[0]["file_path"], "rights_state": "CLEARED"}],
+        "attribution_list": [], "copyright_risk_status": "LOW",
+    })
+    add_stage(WorkflowStage.FOOTAGE_ANALYSIS, "A02", {"agent_id": "A02", "summary": "analysis", "media_inventory": media, "footage_summary": "ok"})
+    _, editing_output = add_stage(WorkflowStage.EDITING_PLAN, "A03", {
+        "agent_id": "A03", "summary": "plan", "editing_blueprint": {"target_duration": 5},
+        "shots": [{"shot_id": "shot_1", "source_file_id": "a" * 64, "in_point_seconds": 0, "out_point_seconds": 5, "role": "A-roll"}],
+        "timeline_structure": {}, "scene_timing": {},
+    })
+    add_stage(WorkflowStage.EDITING_PLAN_APPROVAL, None, None, status=TaskStatus.APPROVED)
+    add_stage(WorkflowStage.RESOLVE_TIMELINE, "A01", {"agent_id": "A01", "summary": "timeline", "status_summary": "ok", "final_report": {"timeline_name": "input-test_timeline"}})
+    _, color_output = add_stage(WorkflowStage.COLOR, "A04", {
+        "agent_id": "A04", "summary": "color", "color_correction_plan": {"exposure": 0},
+        "lut_suggestions": [], "shot_matching_report": {}, "highlight_shadow_analysis": {},
+    })
+    add_stage(WorkflowStage.COLOR_APPROVAL, None, None, status=TaskStatus.APPROVED)
+    for approval_type, output in [("editing_plan", editing_output), ("color_grade", color_output)]:
+        fresh_db.add(Approval(
+            project_id=project.id,
+            approval_type=approval_type,
+            artifact_ref=f"agent_outputs:{output.id}",
+            artifact_version="v1",
+            decision=ApprovalDecision.APPROVE,
+            decided_by=owner.id,
+        ))
     audio_task = Task(
         id="test-audio-task",
         project_id=project.id,
@@ -443,11 +511,12 @@ def test_build_agent_input_passes_all_upstream(fresh_db):
     fresh_db.add(audio_task)
     fresh_db.commit()
 
-    input_data = _build_agent_input(fresh_db, audio_task)
-    # A06 should receive rights_report from the A08 upstream.
-    assert "rights_report" in input_data
-    assert len(input_data["rights_report"]) == 1
-    assert input_data["rights_report"][0]["rights_state"] == "CLEARED"
+    input_data = build_agent_input(fresh_db, audio_task)
+    assert input_data["rights_intake_report"][0]["rights_state"] == "CLEARED"
+    assert input_data["rights_report"] == input_data["rights_intake_report"]
+    assert input_data["color_plan"]["agent_id"] == "A04"
+    assert input_data["editing_plan"]["agent_id"] == "A03"
+    assert input_data["project_root"] == str(root)
 
 
 # ─── Test 12: Idempotency ────────────────────────────────────────────────

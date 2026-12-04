@@ -1,104 +1,127 @@
-# DEPLOYMENT GUIDE
+# Deployment Guide — Task 10
 
 **Date:** 2026-12-04
+**Status:** Configuration is documented; target-host runtime is NOT VERIFIED.
 
-## Prerequisites
+## 1. Configure secrets
 
-1. A server with Docker + Docker Compose installed.
-2. An editing workstation with DaVinci Resolve Studio 20 (separate machine).
-3. A domain name + SSL certificate (for HTTPS via a reverse proxy).
+Copy `.env.example` to `.env` and set strong values for:
 
-## Step 1: Generate secrets
+- `POSTGRES_PASSWORD`
+- `JWT_SECRET` (at least 32 bytes)
+- `CONTROLLER_SERVICE_TOKEN` (at least 32 characters)
+- `LLM_API_KEY` if a real provider is enabled
+- `CORS_ORIGINS` for the dashboard origin
 
-```bash
-# Generate strong secrets (32+ bytes each):
-python -c "import secrets; print('JWT_SECRET=' + secrets.token_hex(32))"
-python -c "import secrets; print('CONTROLLER_SERVICE_TOKEN=' + secrets.token_urlsafe(48))"
-python -c "import secrets; print('POSTGRES_PASSWORD=' + secrets.token_urlsafe(32))"
-```
+Never commit `.env`. Production startup rejects placeholder JWT/controller
+secrets and SQLite `DATABASE_URL`.
 
-## Step 2: Create .env
-
-```bash
-cp .env.example .env
-# Edit .env with the generated secrets:
-# - POSTGRES_PASSWORD
-# - JWT_SECRET
-# - CONTROLLER_SERVICE_TOKEN
-# - LLM_PROVIDER + LLM_API_KEY (when ready)
-# - CORS_ORIGINS (your domain)
-```
-
-## Step 3: Start the stack
+## 2. Start Compose stack
 
 ```bash
-docker compose up -d
-# Verify:
-docker compose ps  # all services should be "healthy"
-docker compose logs backend  # check for startup errors
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+docker compose logs backend worker reaper frontend
 ```
 
-## Step 4: Seed the database
+Services:
+
+- PostgreSQL 16 and Redis 7 are internal-only.
+- Backend runs Alembic migrations before Uvicorn.
+- Worker and reaper use freshness-based JSON health markers.
+- Frontend proxies `/api/*` to `BACKEND_URL=http://backend:8000`.
+- Resolve Controller and PublisherWorker run separately and are not enabled
+  by default in Compose.
+
+CI validates Compose configuration only; verify actual startup/health on the
+target host.
+
+## 3. Bootstrap owner and agent configs
+
+Set a strong owner password in the environment; it is never printed:
 
 ```bash
-docker compose exec backend python -m scripts.seed
-# Creates the dev owner (owner@example.com / changeme) + 11 agent configs.
-# CHANGE THE OWNER PASSWORD after first login.
+docker compose exec \
+  -e OWNER_EMAIL=owner@example.com \
+  -e OWNER_PASSWORD='replace-with-a-strong-password' \
+  backend python -m scripts.seed
 ```
 
-## Step 5: Configure HTTPS (reverse proxy)
+Without `OWNER_EMAIL` and `OWNER_PASSWORD`, the seed script only updates
+agent configs.
 
-Install Caddy or Traefik as a reverse proxy in front of the backend:
+## 4. HTTPS reverse proxy
+
+Terminate HTTPS at Caddy/Traefik/nginx and proxy dashboard and backend
+separately. Restrict direct backend/frontend ports at the host firewall where
+possible, set `CORS_ORIGINS` to the dashboard HTTPS origin, and verify
+controller polling over HTTPS from the workstation.
+
+Example Caddy shape:
 
 ```caddyfile
-# Caddyfile example
-your-domain.com {
+api.example.com {
     reverse_proxy localhost:8000
 }
-app.your-domain.com {
+app.example.com {
     reverse_proxy localhost:3000
 }
 ```
 
-## Step 6: Set up the Resolve Controller (editing workstation)
+This example has not been verified on the production host.
+
+## 5. Resolve Controller workstation
+
+Follow `resolve_controller/README.md`. In summary:
 
 ```bash
-# On the editing workstation:
-git clone https://github.com/dev-nayanray/davance-resolve.git
-cd davance-resolve/resolve_controller
+cd resolve_controller
 pip install -r requirements.txt
 cp .env.example .env
-# Edit .env: BACKEND_URL=https://your-domain.com, CONTROLLER_SERVICE_TOKEN=<same as backend>
-
-# Set Resolve scripting env vars (see docs/RESOLVE_INTEGRATION.md).
-
-# Run the probe:
-python -m probe.verify_api --test-clip /path/to/clip.mp4
-
-# Start the controller:
+python -m probe.verify_api \
+  --test-clip /path/to/short-clip.mp4 \
+  --test-otio /path/to/timeline.otio \
+  --archive-folder /path/to/project/14_Archive
 python -m controller.main
 ```
 
-## Step 7: Backups
+Do not start production rendering until the probe passes on Resolve Studio
+20 and writes `RESOLVE_API_VERIFIED.json`.
 
-### Database backup (nightly cron)
+## 6. Shared storage
+
+Backend and worker share the Compose `project_data` volume at
+`/data/projects`. Create project roots under that path (or replace the volume
+with a bind-mounted NAS path). Dashboard downloads, backend, worker, and the
+Resolve workstation must agree on project root paths and permissions for
+media, exports, thumbnails, SEO packages, reports, and archives. Original-media folders must remain protected
+from writes by processing code. Verify this with a real project before Gate A.
+
+## 7. Backup and restore
+
+PostgreSQL backup example:
+
 ```bash
-# Add to crontab:
-0 2 * * * docker compose exec -T postgres pg_dump -U davance davance | gzip > /backups/davance_$(date +\%Y\%m\%d).sql.gz
+docker compose exec -T postgres pg_dump -U davance -d davance -Fc > davance.dump
 ```
 
-### Restore
-```bash
-gunzip < /backups/davance_20261204.sql.gz | docker compose exec -T postgres psql -U davance davance
-```
+Restore into a disposable database first and verify Alembic version, row
+counts, JSONB values, and constraints before any production restore. CI tests
+dump/restore mechanics against PostgreSQL 16; scheduled production backups
+and monitoring still require target-host verification.
 
-### Project backups (.drp)
-The Resolve Controller automatically creates .drp backups before critical operations in `14_Archive/`.
+Resolve `.drp` backups are created before critical controller commands and
+verified non-empty by the adapter, but workstation behavior remains
+NOT VERIFIED until acceptance passes.
 
-## Step 8: Monitoring
+## 8. Monitoring
 
-- Backend health: `GET https://your-domain.com/health`
-- Backend readiness: `GET https://your-domain.com/health/ready`
-- Dashboard: `https://app.your-domain.com`
-- Agent settings: `https://app.your-domain.com/settings`
-- Error monitoring: `https://app.your-domain.com/errors`
+- Backend: `GET /health` and readiness endpoint if configured.
+- Worker/reaper: Docker health status from freshness markers.
+- Dashboard errors page and backend logs.
+- PostgreSQL/Redis health checks in Compose.
+- Controller heartbeat/command queue depth through backend controller
+  endpoints.
+
+Operational alerting is not implemented by Task 10.

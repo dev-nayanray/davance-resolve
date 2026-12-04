@@ -31,13 +31,15 @@ def upgrade() -> None:
     # Project assets: proxy/processed tracking + replacement
     op.add_column("project_assets", sa.Column("is_proxy", sa.Boolean, nullable=False, server_default=sa.false()))
     op.add_column("project_assets", sa.Column("is_processed", sa.Boolean, nullable=False, server_default=sa.false()))
-    op.add_column("project_assets", sa.Column("source_asset_id", sa.Integer, sa.ForeignKey("project_assets.id"), nullable=True))
-    op.add_column("project_assets", sa.Column("replaces_asset_id", sa.Integer, sa.ForeignKey("project_assets.id"), nullable=True))
+    with op.batch_alter_table("project_assets") as batch:
+        batch.add_column(sa.Column("source_asset_id", sa.Integer, sa.ForeignKey("project_assets.id", name="fk_project_assets_source_asset_id"), nullable=True))
+        batch.add_column(sa.Column("replaces_asset_id", sa.Integer, sa.ForeignKey("project_assets.id", name="fk_project_assets_replaces_asset_id"), nullable=True))
 
 
 def downgrade() -> None:
-    op.drop_column("project_assets", "replaces_asset_id")
-    op.drop_column("project_assets", "source_asset_id")
+    with op.batch_alter_table("project_assets") as batch:
+        batch.drop_column("replaces_asset_id")
+        batch.drop_column("source_asset_id")
     op.drop_column("project_assets", "is_processed")
     op.drop_column("project_assets", "is_proxy")
     op.drop_column("projects", "folder_paths")

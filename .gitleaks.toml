@@ -1,0 +1,18 @@
+title = "DAVANCE gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Obvious local/test placeholders only; real credentials remain blocked"
+regexes = [
+  '''test-secret-not-for-production''',
+  '''test-service-token''',
+  '''davance-ci-password''',
+  '''ci-jwt-secret-at-least-32-characters''',
+  '''ci-controller-token-at-least-32-characters''',
+  '''change-me-to-a-long-random-string''',
+]
+paths = [
+  '''(^|/)package-lock\.json$''',
+]

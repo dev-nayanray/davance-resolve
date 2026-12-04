@@ -34,7 +34,7 @@ from app.config import get_settings
 get_settings.cache_clear()
 
 from app.db.base import Base, SessionLocal, engine, init_db
-from app.db.models import Event, Project, User, UserRole
+from app.db.models import ControllerCommand, ControllerCommandStatus, Event, Project, User, UserRole
 from app.workflow import machine
 from app.workflow.states import TaskStatus
 from app.resolve.client import ResolveControllerClient, new_command, ALLOWED_COMMANDS
@@ -66,6 +66,21 @@ def _make_owner(db):
     db.commit()
     db.refresh(owner)
     return owner
+
+
+def _write_verified_report(path):
+    from controller.adapter import REQUIRED_CAPABILITIES, REQUIRED_CHECKS
+    report = {
+        "schema_version": 1,
+        "status": "PASS",
+        "generated_at": "2026-12-04T00:00:00+00:00",
+        "resolve": {"version": "20.0", "major_version": 20, "edition": "DaVinci Resolve Studio", "studio": True},
+        "capabilities": {name: sorted(methods) for name, methods in REQUIRED_CAPABILITIES.items()},
+        "objects": {},
+        "checks": [{"name": name, "status": "PASS", "detail": "test"} for name in sorted(REQUIRED_CHECKS)],
+    }
+    Path(path).write_text(json.dumps(report))
+    return report
 
 
 # ─── 1. Command queue lifecycle ──────────────────────────────────────────
@@ -101,15 +116,16 @@ def test_command_queue_lifecycle(fresh_db):
     assert resp.commands[0].command == "ping"
     assert resp.commands[0].command_id == cmd.command_id
 
-    # The event should now be 'claimed' (not 'controller_command').
-    cmd_events = fresh_db.query(Event).filter(Event.event_type == "controller_command").all()
-    assert len(cmd_events) == 0  # claimed, no longer 'controller_command'
+    claim_token = resp.commands[0].claim_token
+    assert claim_token
+    row = fresh_db.get(ControllerCommand, cmd.command_id)
+    assert row.status == ControllerCommandStatus.CLAIMED
     claimed_events = fresh_db.query(Event).filter(Event.event_type == "controller_command_claimed").all()
     assert len(claimed_events) == 1
 
     # Post the result.
     result_req = ControllerResultRequest(
-        command_id=cmd.command_id, ok=True, value={"pong": True},
+        command_id=cmd.command_id, claim_token=claim_token, ok=True, value={"pong": True},
         method="ping", resolve_version="20.0", duration_ms=10,
     )
     resp = controller_submit_result(
@@ -118,14 +134,11 @@ def test_command_queue_lifecycle(fresh_db):
         db=fresh_db,
     )
     assert resp["ok"] is True
-
-    # The event should now be 'done'.
-    done_events = fresh_db.query(Event).filter(Event.event_type == "controller_command_done").all()
-    assert len(done_events) == 1
-
-    # The result event should exist.
-    result_events = fresh_db.query(Event).filter(Event.event_type == "controller_result").all()
-    assert len(result_events) == 1
+    fresh_db.expire_all()
+    row = fresh_db.get(ControllerCommand, cmd.command_id)
+    assert row.status == ControllerCommandStatus.COMPLETED
+    completed_events = fresh_db.query(Event).filter(Event.event_type == "controller_command_completed").all()
+    assert len(completed_events) == 1
 
 
 # ─── 2. Duplicate command prevention ─────────────────────────────────────
@@ -182,22 +195,23 @@ def test_duplicate_result_idempotent(fresh_db):
     from app.routers.misc import controller_pending_commands, controller_submit_result, ControllerResultRequest
 
     # Poll (claim).
-    controller_pending_commands(x_service_token="test-service-token", db=fresh_db)
+    claimed = controller_pending_commands(x_service_token="test-service-token", db=fresh_db)
+    claim_token = claimed.commands[0].claim_token
 
     # Post result first time.
     result_req = ControllerResultRequest(
-        command_id=cmd.command_id, ok=True, value={"pong": True},
+        command_id=cmd.command_id, claim_token=claim_token, ok=True, value={"pong": True},
         method="ping", resolve_version="20.0", duration_ms=10,
     )
     resp1 = controller_submit_result(result=result_req, x_service_token="test-service-token", db=fresh_db)
     assert resp1["ok"] is True
 
     # Post result second time (should not create a duplicate event).
-    result_events_before = fresh_db.query(Event).filter(Event.event_type == "controller_result").count()
+    result_events_before = fresh_db.query(Event).filter(Event.event_type == "controller_command_completed").count()
     resp2 = controller_submit_result(result=result_req, x_service_token="test-service-token", db=fresh_db)
-    result_events_after = fresh_db.query(Event).filter(Event.event_type == "controller_result").count()
-    # The second call should not create a new result event (it's already done).
-    assert result_events_after == result_events_before + 1  # one more result event (not idempotent on result events, but the command is done)
+    result_events_after = fresh_db.query(Event).filter(Event.event_type == "controller_command_completed").count()
+    assert resp2["duplicate"] is True
+    assert result_events_after == result_events_before
 
 
 # ─── 4. No delete command ────────────────────────────────────────────────
@@ -245,8 +259,7 @@ def test_adapter_rejects_unknown_command():
         from controller.adapter import ResolveAdapter
         # Create a fake verified JSON so the adapter doesn't stub.
         verified_path = os.path.join(tmp, "RESOLVE_API_VERIFIED.json")
-        with open(verified_path, "w") as f:
-            json.dump({"resolve_version": "20.0", "objects": {}}, f)
+        _write_verified_report(verified_path)
         adapter = ResolveAdapter(verified_json_path=verified_path, archive_folder=tmp)
         # Mock connect so it doesn't try to import DaVinciResolveScript.
         adapter._resolve = MagicMock()
@@ -264,8 +277,7 @@ def test_timeline_verification_clip_count_mismatch():
     with tempfile.TemporaryDirectory() as tmp:
         from controller.adapter import ResolveAdapter
         verified_path = os.path.join(tmp, "RESOLVE_API_VERIFIED.json")
-        with open(verified_path, "w") as f:
-            json.dump({"resolve_version": "20.0", "objects": {}}, f)
+        _write_verified_report(verified_path)
         adapter = ResolveAdapter(verified_json_path=verified_path, archive_folder=tmp)
 
         # Mock a timeline with 3 clips.
@@ -298,8 +310,7 @@ def test_timeline_verification_duration_mismatch():
     with tempfile.TemporaryDirectory() as tmp:
         from controller.adapter import ResolveAdapter
         verified_path = os.path.join(tmp, "RESOLVE_API_VERIFIED.json")
-        with open(verified_path, "w") as f:
-            json.dump({"resolve_version": "20.0", "objects": {}}, f)
+        _write_verified_report(verified_path)
         adapter = ResolveAdapter(verified_json_path=verified_path, archive_folder=tmp)
 
         mock_timeline = MagicMock()
@@ -332,8 +343,7 @@ def test_project_identity_verification_match():
     with tempfile.TemporaryDirectory() as tmp:
         from controller.adapter import ResolveAdapter
         verified_path = os.path.join(tmp, "RESOLVE_API_VERIFIED.json")
-        with open(verified_path, "w") as f:
-            json.dump({"resolve_version": "20.0", "objects": {}}, f)
+        _write_verified_report(verified_path)
         adapter = ResolveAdapter(verified_json_path=verified_path, archive_folder=tmp)
 
         mock_project = MagicMock()
@@ -351,8 +361,7 @@ def test_project_identity_verification_mismatch():
     with tempfile.TemporaryDirectory() as tmp:
         from controller.adapter import ResolveAdapter
         verified_path = os.path.join(tmp, "RESOLVE_API_VERIFIED.json")
-        with open(verified_path, "w") as f:
-            json.dump({"resolve_version": "20.0", "objects": {}}, f)
+        _write_verified_report(verified_path)
         adapter = ResolveAdapter(verified_json_path=verified_path, archive_folder=tmp)
 
         mock_project = MagicMock()
@@ -400,14 +409,16 @@ def test_resolve_client_enqueue_creates_event(fresh_db):
     cmd = new_command("ping")
     cmd_id = client.enqueue(cmd, project_id=project.id, critical=False)
 
+    row = fresh_db.get(ControllerCommand, cmd_id)
+    assert row is not None
+    assert row.command == "ping"
+    assert row.status == ControllerCommandStatus.PENDING
     events = fresh_db.query(Event).filter(
         Event.project_id == project.id,
-        Event.event_type == "controller_command",
+        Event.event_type == "controller_command_enqueued",
     ).all()
     assert len(events) == 1
-    data = json.loads(events[0].reason)
-    assert data["command"] == "ping"
-    assert data["command_id"] == cmd_id
+    assert events[0].reason == cmd_id
 
 
 # ─── 11. Critical commands include backup flag ──────────────────────────
@@ -428,9 +439,9 @@ def test_critical_command_sets_backup_flag(fresh_db):
     cmd = new_command("render_add_job", settings={}, project_name="Test")
     client.enqueue(cmd, project_id=project.id, critical=True)
 
-    events = fresh_db.query(Event).filter(Event.event_type == "controller_command").all()
-    data = json.loads(events[0].reason)
-    assert data["payload"].get("critical") is True
+    row = fresh_db.get(ControllerCommand, cmd.command_id)
+    assert row is not None
+    assert row.payload.get("critical") is True
 
 
 # ─── 12. Adapter reconnection ────────────────────────────────────────────
@@ -447,3 +458,264 @@ def test_adapter_reconnect_returns_false_when_not_verified():
         # Without verified JSON, connect() returns False.
         result = adapter.reconnect(max_attempts=2, delay=0.1)
         assert result is False
+
+
+# ─── 13. Adapter fail-closed identity/backup/save ────────────────────────
+
+
+def _adapter_with_project(tmp, project_name="ExpectedProject", timeline_name="ExpectedTimeline"):
+    from controller.adapter import ResolveAdapter
+    verified_path = os.path.join(tmp, "RESOLVE_API_VERIFIED.json")
+    _write_verified_report(verified_path)
+    adapter = ResolveAdapter(verified_json_path=verified_path, archive_folder=tmp)
+    timeline = MagicMock()
+    timeline.GetName.return_value = timeline_name
+    project = MagicMock()
+    project.GetName.return_value = project_name
+    project.GetCurrentTimeline.return_value = timeline
+    pm = MagicMock()
+    pm.GetCurrentProject.return_value = project
+    pm.SaveProject.return_value = True
+    adapter._resolve = MagicMock()
+    adapter._pm = pm
+    return adapter, project, pm
+
+
+def test_adapter_rejects_invalid_verified_report():
+    with tempfile.TemporaryDirectory() as tmp:
+        from controller.adapter import ResolveAdapter
+        verified_path = os.path.join(tmp, "RESOLVE_API_VERIFIED.json")
+        Path(verified_path).write_text(json.dumps({"resolve_version": "20.0", "objects": {}}))
+        adapter = ResolveAdapter(verified_json_path=verified_path, archive_folder=tmp)
+        assert not adapter.is_verified
+        result = adapter.execute("test-id", "ping", {})
+        assert not result.ok
+        assert "not-verified" in result.error
+
+
+def test_adapter_mutating_command_fails_closed_without_identity():
+    with tempfile.TemporaryDirectory() as tmp:
+        adapter, project, pm = _adapter_with_project(tmp)
+        project.GetName.return_value = None
+        result = adapter.execute(
+            "cmd-1", "save_project", {"expected_project_name": "ExpectedProject"}
+        )
+        assert not result.ok
+        assert "identity mismatch" in result.error
+        pm.SaveProject.assert_not_called()
+
+
+def test_adapter_critical_backup_failure_aborts_command():
+    with tempfile.TemporaryDirectory() as tmp:
+        adapter, project, pm = _adapter_with_project(tmp)
+        project.ExportProject.return_value = False
+        result = adapter.execute(
+            "cmd-2",
+            "render_add_job",
+            {
+                "expected_project_name": "ExpectedProject",
+                "expected_timeline_name": "ExpectedTimeline",
+                "critical": True,
+                "settings": {"TargetDir": tmp, "CustomName": "render"},
+                "output_path": os.path.join(tmp, "render.mp4"),
+            },
+        )
+        assert not result.ok
+        assert "backup failed" in result.error
+        project.AddRenderJob.assert_not_called()
+
+
+def test_adapter_save_failure_fails_mutating_command():
+    with tempfile.TemporaryDirectory() as tmp:
+        adapter, project, pm = _adapter_with_project(tmp)
+        pm.SaveProject.return_value = False
+        result = adapter.execute(
+            "cmd-3", "save_project", {"expected_project_name": "ExpectedProject"}
+        )
+        assert not result.ok
+        assert "SaveProject failed" in result.error
+
+
+def test_adapter_render_cancel_handler():
+    with tempfile.TemporaryDirectory() as tmp:
+        adapter, project, pm = _adapter_with_project(tmp)
+        project.StopRendering.return_value = True
+        project.GetRenderJobStatus.return_value = {"JobStatus": "Cancelled"}
+        result = adapter.execute(
+            "cmd-4",
+            "render_cancel",
+            {
+                "expected_project_name": "ExpectedProject",
+                "expected_timeline_name": "ExpectedTimeline",
+                "job_id": "job-1",
+            },
+        )
+        assert result.ok
+        assert result.value["cancelled"] is True
+
+
+# ─── 14. Workstation acceptance probe ────────────────────────────────────
+
+
+def test_probe_failure_does_not_write_verified_report(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from probe.verify_api import run_probe
+
+    monkeypatch.setitem(sys.modules, "DaVinciResolveScript", None)
+    output = tmp_path / "RESOLVE_API_VERIFIED.json"
+    report_path = tmp_path / "report.json"
+    args = SimpleNamespace(
+        test_clip=None,
+        test_otio=None,
+        skip_test_project=False,
+        output=str(output),
+        report=str(report_path),
+        summary=str(tmp_path / "report.md"),
+        archive_folder=str(tmp_path / "14_Archive"),
+        render_dir=str(tmp_path),
+        render_settings_json=None,
+        render_timeout=1.0,
+    )
+    report, code = run_probe(args)
+    assert code == 2
+    assert report["status"] == "FAIL"
+    assert report_path.is_file()
+    assert not output.exists()
+
+
+def test_probe_pass_with_fake_resolve_studio_20(tmp_path, monkeypatch):
+    from types import ModuleType, SimpleNamespace
+    from probe.verify_api import run_probe
+
+    class FakeTimeline:
+        def __init__(self, name="Timeline"):
+            self.name = name
+            self.markers = {}
+
+        def GetName(self):
+            return self.name
+
+        def AddMarker(self, frame, color, name, note, duration):
+            self.markers[frame] = {"name": name, "color": color, "note": note, "duration": duration}
+            return True
+
+        def GetMarkers(self):
+            return self.markers
+
+    class FakeMediaPool:
+        def AddClipsToMediaPool(self, files):
+            return [object() for _ in files]
+
+        def CreateTimelineFromClips(self, name, clips):
+            return FakeTimeline(name)
+
+        def GetRootFolder(self):
+            return object()
+
+    class FakeProject:
+        def __init__(self, name, render_dir):
+            self.name = name
+            self.render_dir = Path(render_dir)
+            self.timeline = FakeTimeline()
+            self.media_pool = FakeMediaPool()
+            self.job_counter = 0
+            self.cancelled = False
+
+        def GetName(self):
+            return self.name
+
+        def GetMediaPool(self):
+            return self.media_pool
+
+        def GetCurrentTimeline(self):
+            return self.timeline
+
+        def ImportOTIO(self, path, timeline_name):
+            self.timeline = FakeTimeline(timeline_name)
+            return self.timeline
+
+        def ExportProject(self, path, withMedia=False):
+            Path(path).write_bytes(b"drp")
+            return True
+
+        def AddRenderJob(self, settings):
+            self.job_counter += 1
+            target = Path(settings["TargetDir"])
+            target.mkdir(parents=True, exist_ok=True)
+            (target / f"{settings['CustomName']}.mp4").write_bytes(b"render")
+            return f"job-{self.job_counter}"
+
+        def StartRendering(self, job_id=None):
+            return True
+
+        def StopRendering(self):
+            self.cancelled = True
+            return True
+
+        def GetRenderJobStatus(self, job_id):
+            if job_id == "job-2" and self.cancelled:
+                return {"JobStatus": "Cancelled"}
+            return {"JobStatus": "Completed", "CompletionPercentage": 100}
+
+    class FakeProjectManager:
+        def __init__(self, render_dir):
+            self.render_dir = render_dir
+            self.project = FakeProject("PreviousProject", render_dir)
+
+        def GetCurrentProject(self):
+            return self.project
+
+        def CreateProject(self, name):
+            self.project = FakeProject(name, self.render_dir)
+            return self.project
+
+        def OpenProject(self, name):
+            self.project = FakeProject(name, self.render_dir)
+            return True
+
+        def SaveProject(self):
+            return True
+
+    class FakeResolve:
+        def __init__(self, render_dir):
+            self.pm = FakeProjectManager(render_dir)
+
+        def GetVersionString(self):
+            return "20.0.0"
+
+        def GetVersion(self):
+            return [20, 0, 0]
+
+        def GetProductName(self):
+            return "DaVinci Resolve Studio"
+
+        def GetProjectManager(self):
+            return self.pm
+
+    fake_module = ModuleType("DaVinciResolveScript")
+    fake_resolve = FakeResolve(tmp_path)
+    fake_module.scriptapp = lambda name: fake_resolve
+    monkeypatch.setitem(sys.modules, "DaVinciResolveScript", fake_module)
+
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"clip")
+    otio = tmp_path / "timeline.otio"
+    otio.write_text("{}")
+    output = tmp_path / "RESOLVE_API_VERIFIED.json"
+    args = SimpleNamespace(
+        test_clip=str(clip),
+        test_otio=str(otio),
+        skip_test_project=False,
+        output=str(output),
+        report=str(tmp_path / "report.json"),
+        summary=str(tmp_path / "report.md"),
+        archive_folder=str(tmp_path / "14_Archive"),
+        render_dir=str(tmp_path),
+        render_settings_json=None,
+        render_timeout=2.0,
+    )
+    report, code = run_probe(args)
+    assert code == 0, report["validation_errors"]
+    assert report["status"] == "PASS"
+    assert output.is_file()
+    assert report["previous_project_restored"] is True

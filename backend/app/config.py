@@ -9,7 +9,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import List
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -55,13 +55,72 @@ class Settings(BaseSettings):
     APP_ENV: str = "development"
     APP_LOG_LEVEL: str = "INFO"
 
-    # ── Workflow ────────────────────────────────────────────────────────
+    # ── Workflow / worker reliability ───────────────────────────────────
     # A RUNNING task whose heartbeat is older than this (seconds) is
-    # treated as a zombie by the reaper and re-queued.
-    WORKER_HEARTBEAT_TIMEOUT_SECONDS: int = 90
+    # treated as a zombie by the reaper and recovered.
+    WORKER_HEARTBEAT_TIMEOUT_SECONDS: float = 90.0
+    # Periodic task heartbeat while an agent or render is executing. This
+    # must remain comfortably below the zombie timeout.
+    WORKER_HEARTBEAT_INTERVAL_SECONDS: float = 10.0
+    WORKER_POLL_INTERVAL_SECONDS: float = 2.0
+    # JSON health markers contain worker identity, state, current task and
+    # a timestamp. Health checks validate freshness, not mere existence.
+    WORKER_HEALTH_FILE: str = "/tmp/worker_alive"
+    WORKER_HEALTH_STALE_SECONDS: float = 45.0
+    WORKER_SHUTDOWN_GRACE_SECONDS: float = 30.0
+    REAPER_INTERVAL_SECONDS: float = 30.0
+    REAPER_HEALTH_FILE: str = "/tmp/reaper_alive"
+    REAPER_HEALTH_STALE_SECONDS: float = 90.0
     # Max retries before a task moves to FAILED (then to NEEDS_REVIEW
     # after 2 failed correction rounds).
     MAX_RETRIES: int = 3
+    TASK_RETRY_BACKOFF_BASE_SECONDS: float = 5.0
+    TASK_RETRY_BACKOFF_MAX_SECONDS: float = 300.0
+    # Maximum number of times a crashed/expired task claim may be recovered
+    # before it requires owner review.
+    TASK_MAX_RECOVERIES: int = 3
+
+    # ── Resolve controller / render lifecycle ───────────────────────────
+    CONTROLLER_COMMAND_LEASE_SECONDS: float = 300.0
+    # auto: Resolve in production, mock elsewhere. mock/resolve force the
+    # path explicitly and keep test rendering separate from production.
+    RENDER_MODE: str = "auto"
+    RENDER_COMMAND_ACK_TIMEOUT_SECONDS: float = 300.0
+    RENDER_TIMEOUT_SECONDS: float = 4 * 60 * 60.0
+    RENDER_STATUS_POLL_INTERVAL_SECONDS: float = 5.0
+    RENDER_CANCEL_TIMEOUT_SECONDS: float = 300.0
+
+    @model_validator(mode="after")
+    def _validate_reliability_settings(self) -> "Settings":
+        if self.WORKER_HEARTBEAT_INTERVAL_SECONDS <= 0:
+            raise ValueError("WORKER_HEARTBEAT_INTERVAL_SECONDS must be positive")
+        if self.WORKER_HEARTBEAT_TIMEOUT_SECONDS <= self.WORKER_HEARTBEAT_INTERVAL_SECONDS * 2:
+            raise ValueError(
+                "WORKER_HEARTBEAT_TIMEOUT_SECONDS must be more than twice "
+                "WORKER_HEARTBEAT_INTERVAL_SECONDS"
+            )
+        if self.WORKER_POLL_INTERVAL_SECONDS <= 0:
+            raise ValueError("WORKER_POLL_INTERVAL_SECONDS must be positive")
+        if self.WORKER_HEALTH_STALE_SECONDS <= self.WORKER_HEARTBEAT_INTERVAL_SECONDS:
+            raise ValueError("WORKER_HEALTH_STALE_SECONDS must exceed the heartbeat interval")
+        if self.REAPER_INTERVAL_SECONDS <= 0 or self.REAPER_HEALTH_STALE_SECONDS <= self.REAPER_INTERVAL_SECONDS:
+            raise ValueError("Reaper health staleness must exceed the reaper interval")
+        if self.MAX_RETRIES < 1 or self.TASK_MAX_RECOVERIES < 1:
+            raise ValueError("MAX_RETRIES and TASK_MAX_RECOVERIES must be at least 1")
+        if self.TASK_RETRY_BACKOFF_BASE_SECONDS < 0 or self.TASK_RETRY_BACKOFF_MAX_SECONDS < 0:
+            raise ValueError("Task retry backoff values cannot be negative")
+        if self.RENDER_MODE.lower() not in {"auto", "mock", "resolve"}:
+            raise ValueError("RENDER_MODE must be auto, mock, or resolve")
+        self.RENDER_MODE = self.RENDER_MODE.lower()
+        if min(
+            self.CONTROLLER_COMMAND_LEASE_SECONDS,
+            self.RENDER_COMMAND_ACK_TIMEOUT_SECONDS,
+            self.RENDER_TIMEOUT_SECONDS,
+            self.RENDER_STATUS_POLL_INTERVAL_SECONDS,
+            self.RENDER_CANCEL_TIMEOUT_SECONDS,
+        ) <= 0:
+            raise ValueError("Controller/render timeout and poll values must be positive")
+        return self
 
     @field_validator("CORS_ORIGINS")
     @classmethod

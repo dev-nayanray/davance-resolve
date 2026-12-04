@@ -166,6 +166,7 @@ class A07Output(_BaseAgentOutput):
     qc_status: str = Field(description="PASS|PASS_WITH_WARNINGS|FAIL|NEEDS_OWNER_REVIEW")
     technical_errors: List[str] = Field(default_factory=list)
     delivery_readiness: str
+    render_metadata: Optional[Dict[str, Any]] = None
 
 
 # ─── A08 Copyright & Rights ────────────────────────────────────────────────

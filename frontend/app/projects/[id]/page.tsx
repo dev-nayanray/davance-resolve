@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { api, type Project, type Task } from "../../../lib/api";
@@ -40,7 +40,7 @@ export default function ProjectTimelinePage() {
   const [error, setError] = useState<string | null>(null);
   const [advancing, setAdvancing] = useState(false);
 
-  async function load() {
+  const load = useCallback(async () => {
     try {
       const p = await api.getProject(projectId);
       setProject(p);
@@ -49,14 +49,17 @@ export default function ProjectTimelinePage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [projectId]);
 
   useEffect(() => {
-    load();
+    const timeout = setTimeout(() => void load(), 0);
     // Auto-refresh every 5s to show live progress.
-    const interval = setInterval(load, 5000);
-    return () => clearInterval(interval);
-  }, [projectId]);
+    const interval = setInterval(() => void load(), 5000);
+    return () => {
+      clearTimeout(timeout);
+      clearInterval(interval);
+    };
+  }, [load]);
 
   async function advance() {
     setAdvancing(true);

@@ -20,9 +20,9 @@ from sqlalchemy.orm import Session
 from app.auth.rbac import CurrentUser, require_editor, require_owner, require_viewer
 from app.config import get_settings
 from app.db.base import get_db
-from app.db.models import Approval, AgentOutput, Project, Render, Task
+from app.db.models import Approval, AgentOutput, Project, Render, RenderStatus, Task
 from app.render.presets import PRESETS, get_preset, make_filename
-from app.render.dispatcher import dispatch_render
+from app.render.dispatcher import RenderDispatchError, RenderLifecycleError, cancel_render_lifecycle, dispatch_render, render_mode
 from app.render.post_render_qc import post_render_qc
 from app.render.delivery_report import generate_delivery_report
 
@@ -43,15 +43,25 @@ class RenderResponse(BaseModel):
     codec: Optional[str] = None
     version: int
     qc_status: Optional[str] = None
+    status: str = "PENDING"
+    progress_percent: float = 0.0
+    error: Optional[str] = None
+    resolve_job_id: Optional[str] = None
+    idempotency_key: Optional[str] = None
+    started_at: Optional[str] = None
+    completed_at: Optional[str] = None
     created_at: str
 
 
 class DispatchRenderRequest(BaseModel):
     preset: str = Field(default="youtube_16x9", description="youtube_16x9 | shorts_9x16 | master")
-    source_clip_path: Optional[str] = None  # for the mock renderer
-    exports_root: str = "/tmp/davance_exports"  # for the mock renderer
-    produce_corrupt: bool = False  # test only
-    produce_zero_frames: bool = False  # test only
+    # Mock-only overrides. Production Resolve dispatch rejects arbitrary
+    # source/export paths and test-corruption flags in the dispatcher.
+    source_clip_path: Optional[str] = None
+    exports_root: Optional[str] = None
+    produce_corrupt: bool = False
+    produce_zero_frames: bool = False
+    idempotency_key: Optional[str] = None
 
 
 class DispatchRenderResponse(BaseModel):
@@ -60,6 +70,9 @@ class DispatchRenderResponse(BaseModel):
     file_path: str
     version: int
     preset: str
+    status: str
+    progress_percent: float = 0.0
+    error: Optional[str] = None
 
 
 class RunPostRenderQCRequest(BaseModel):
@@ -130,7 +143,14 @@ def dispatch(
             exports_root=req.exports_root,
             produce_corrupt=req.produce_corrupt,
             produce_zero_frames=req.produce_zero_frames,
+            idempotency_key=req.idempotency_key,
         )
+    except RenderDispatchError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+    except RenderLifecycleError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, f"render failed: {exc!r}")
     return DispatchRenderResponse(
@@ -139,6 +159,9 @@ def dispatch(
         file_path=render.file_path,
         version=render.version,
         preset=render.preset,
+        status=render.status.value,
+        progress_percent=render.progress_percent,
+        error=render.error,
     )
 
 
@@ -158,6 +181,11 @@ def run_post_render_qc(
     render = db.get(Render, req.render_id)
     if render is None or render.project_id != project_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "render not found")
+    if render.status != RenderStatus.COMPLETED:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"render is {render.status.value}; post-render QC requires a verified COMPLETED render",
+        )
     if not os.path.isfile(render.file_path):
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"render file not found: {render.file_path}")
 
@@ -174,21 +202,9 @@ def run_post_render_qc(
         render.qc_status = QCStatus(result["qc_status"])
     except ValueError:
         render.qc_status = None
-    meta = result.get("render_metadata", {})
-    if meta.get("sha256"):
-        render.sha256 = meta["sha256"]
-    if meta.get("size"):
-        render.size = meta["size"]
-    if meta.get("duration_seconds"):
-        render.duration_seconds = meta["duration_seconds"]
-    if meta.get("width"):
-        render.width = meta["width"]
-    if meta.get("height"):
-        render.height = meta["height"]
-    if meta.get("fps"):
-        render.fps = meta["fps"]
-    if meta.get("codec"):
-        render.codec = meta["codec"]
+    # Verified render metadata is immutable here. QC records only its
+    # status; it must not replace measured completion metadata with
+    # partial/truthy values from a later probe.
     db.commit()
     db.refresh(render)
 
@@ -216,6 +232,13 @@ def _render_to_response(r: Render) -> RenderResponse:
         codec=r.codec,
         version=r.version,
         qc_status=r.qc_status.value if r.qc_status else None,
+        status=r.status.value if r.status else RenderStatus.PENDING.value,
+        progress_percent=r.progress_percent or 0.0,
+        error=r.error,
+        resolve_job_id=r.resolve_job_id,
+        idempotency_key=r.idempotency_key,
+        started_at=r.started_at.isoformat() if r.started_at else None,
+        completed_at=r.completed_at.isoformat() if r.completed_at else None,
         created_at=r.created_at.isoformat(),
     )
 
@@ -290,6 +313,17 @@ def generate_delivery(
     # Approval history.
     approvals = db.query(Approval).filter(Approval.project_id == project_id).order_by(Approval.decided_at).all()
 
+    if output_path is None and project.root_path:
+        output_path = os.path.join(
+            project.root_path, "13_Reports", f"delivery_{project.slug}.pdf"
+        )
+    if output_path is not None and project.root_path:
+        reports_root = os.path.realpath(os.path.join(project.root_path, "13_Reports"))
+        if os.path.commonpath([reports_root, os.path.realpath(output_path)]) != reports_root:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "delivery report output_path must be inside the project 13_Reports folder",
+            )
     try:
         report_path = generate_delivery_report(
             project=project,
@@ -321,6 +355,11 @@ def download_render(
     render = db.get(Render, render_id)
     if render is None or render.project_id != project_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "render not found")
+    if render.status != RenderStatus.COMPLETED:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"render is {render.status.value}; only verified COMPLETED renders can be downloaded",
+        )
     if not os.path.isfile(render.file_path):
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"render file not found: {render.file_path}")
     return FileResponse(
@@ -348,44 +387,37 @@ def render_progress(
     user: CurrentUser = Depends(require_viewer),
     db: Session = Depends(get_db),
 ):
-    """Get the progress of a render job (Task 06).
-
-    In production: polls the Resolve Controller's render_status.
-    In dev: checks if the file exists + its size.
-    """
+    """Return persisted render lifecycle progress."""
     render = db.get(Render, render_id)
     if render is None or render.project_id != project_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "render not found")
-
-    settings = get_settings()
-    if settings.APP_ENV != "production":
-        # Dev mode: check if the file exists.
-        if render.file_path and os.path.isfile(render.file_path):
-            size = os.path.getsize(render.file_path)
-            return RenderProgressResponse(
-                render_id=render_id, status="complete", progress_percent=100.0,
-                file_path=render.file_path, file_size=size,
-            )
-        return RenderProgressResponse(
-            render_id=render_id, status="pending", progress_percent=0.0,
-        )
-    else:
-        # Production: poll the Resolve Controller.
-        # This would enqueue a render_status command and wait for the result.
-        # For now, return the QC status as a proxy for completion.
-        if render.qc_status and render.qc_status.value in {"PASS", "PASS_WITH_WARNINGS"}:
-            return RenderProgressResponse(
-                render_id=render_id, status="complete", progress_percent=100.0,
-                file_path=render.file_path, file_size=render.size,
-            )
-        return RenderProgressResponse(
-            render_id=render_id, status="rendering", progress_percent=50.0,
-        )
+    status_map = {
+        RenderStatus.PENDING: "pending",
+        RenderStatus.QUEUED: "pending",
+        RenderStatus.ADDING_JOB: "rendering",
+        RenderStatus.QUEUED_IN_RESOLVE: "rendering",
+        RenderStatus.RENDERING: "rendering",
+        RenderStatus.VERIFYING: "rendering",
+        RenderStatus.COMPLETED: "complete",
+        RenderStatus.FAILED: "failed",
+        RenderStatus.CANCEL_REQUESTED: "cancelling",
+        RenderStatus.CANCELLED: "cancelled",
+        RenderStatus.TIMED_OUT: "failed",
+        RenderStatus.NEEDS_REVIEW: "failed",
+    }
+    return RenderProgressResponse(
+        render_id=render_id,
+        status=status_map.get(render.status, render.status.value.lower()),
+        progress_percent=100.0 if render.status == RenderStatus.COMPLETED else (render.progress_percent or 0.0),
+        file_path=render.file_path,
+        file_size=render.size,
+    )
 
 
 class CancelRenderResponse(BaseModel):
     render_id: int
     cancelled: bool
+    status: str = "CANCELLED"
     message: str
 
 
@@ -396,22 +428,21 @@ def cancel_render(
     user: CurrentUser = Depends(require_editor),
     db: Session = Depends(get_db),
 ):
-    """Cancel a render job (Task 06).
-
-    In production: enqueues a cancel command to the Resolve Controller
-    (if rendering is in progress). The render row is marked as cancelled.
-    """
+    """Request and, where possible, confirm render cancellation."""
     render = db.get(Render, render_id)
     if render is None or render.project_id != project_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "render not found")
-    # In production, enqueue a render_cancel command (not in the allow-list yet —
-    # it would need to be added as a non-destructive stop, not a delete).
-    # For now, mark the render as cancelled (qc_status = FAIL with a note).
-    from app.db.models import QCStatus
-    render.qc_status = QCStatus.FAIL
-    render.size = None  # mark as incomplete
-    db.commit()
+    if render.status == RenderStatus.COMPLETED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "completed render cannot be cancelled")
+    updated = cancel_render_lifecycle(db, render)
+    cancelled = updated.status == RenderStatus.CANCELLED
     return CancelRenderResponse(
-        render_id=render_id, cancelled=True,
-        message="Render cancelled. Re-dispatch to create a new version.",
+        render_id=render_id,
+        cancelled=cancelled,
+        status=updated.status.value,
+        message=(
+            "Render cancelled. Re-dispatch to create a new version."
+            if cancelled
+            else f"Render cancellation is {updated.status.value}; acknowledgement/reconciliation is still required."
+        ),
     )

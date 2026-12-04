@@ -1,11 +1,16 @@
-"""Resolve Controller main — polls the backend and executes Resolve commands.
+"""Resolve Controller main — polls backend and executes one command at a time.
 
-Run with:  python -m controller.main
+Run from resolve_controller/:  python -m controller.main
+Configuration is read from environment variables, with .env as a fallback.
 """
+
 from __future__ import annotations
 
 import os
+import signal
+import socket
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -13,45 +18,89 @@ from typing import Any, Dict, List, Optional
 import requests
 from loguru import logger
 
+READ_ONLY_COMMANDS = {"ping", "render_status", "validate_template"}
+ALLOWED_COMMANDS = {
+    "ping", "open_project", "create_project", "save_project", "export_drp",
+    "import_media", "create_bin", "import_otio", "create_timeline_from_clips",
+    "add_marker", "apply_lut", "render_add_job", "render_start",
+    "render_status", "render_cancel", "close_project", "audio_cleanup",
+    "render_proxy", "validate_template", "insert_title", "apply_cdl",
+}
+
+
+def _load_dotenv() -> None:
+    """Load simple KEY=VALUE pairs from .env without overriding the shell."""
+    candidates = [Path.cwd() / ".env", Path(__file__).resolve().parent.parent / ".env"]
+    for path in candidates:
+        if not path.is_file():
+            continue
+        for raw_line in path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            os.environ.setdefault(key, value)
+        break
+
 
 def _config() -> Dict[str, Any]:
-    """Load configuration from env vars."""
+    _load_dotenv()
+    project_root = os.environ.get("PROJECT_ROOT", "")
     return {
         "backend_url": os.environ.get("BACKEND_URL", "http://localhost:8000").rstrip("/"),
         "service_token": os.environ.get("CONTROLLER_SERVICE_TOKEN", ""),
-        "poll_interval": int(os.environ.get("POLL_INTERVAL_SECONDS", "2")),
-        "project_root": os.environ.get("PROJECT_ROOT", ""),
+        "controller_id": os.environ.get(
+            "CONTROLLER_ID", f"resolve-controller-{socket.gethostname()}-{os.getpid()}"
+        ),
+        "poll_interval": float(os.environ.get("POLL_INTERVAL_SECONDS", "2")),
+        "heartbeat_interval": float(os.environ.get("HEARTBEAT_INTERVAL_SECONDS", "30")),
+        "project_root": project_root,
         "verified_path": os.environ.get("RESOLVE_API_VERIFIED_PATH", "RESOLVE_API_VERIFIED.json"),
-        "archive_folder": os.environ.get("ARCHIVE_FOLDER", os.path.join(os.environ.get("PROJECT_ROOT", "."), "14_Archive")),
+        "archive_folder": os.environ.get(
+            "ARCHIVE_FOLDER", os.path.join(project_root or ".", "14_Archive")
+        ),
     }
 
 
-def _headers(token: str) -> Dict[str, str]:
-    return {"X-Service-Token": token, "Content-Type": "application/json"}
+def _headers(cfg: Dict[str, Any]) -> Dict[str, str]:
+    return {
+        "X-Service-Token": cfg["service_token"],
+        "X-Controller-ID": cfg["controller_id"],
+        "Content-Type": "application/json",
+    }
 
 
 def _fetch_pending(cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """GET /controller/pending_commands. Returns the list of pending commands."""
+    resp = requests.get(
+        f"{cfg['backend_url']}/controller/pending_commands",
+        headers=_headers(cfg),
+        timeout=10,
+    )
+    resp.raise_for_status()
+    return resp.json().get("commands", [])
+
+
+def _heartbeat(cfg: Dict[str, Any]) -> bool:
     try:
         resp = requests.get(
-            f"{cfg['backend_url']}/controller/pending_commands",
-            headers=_headers(cfg["service_token"]),
+            f"{cfg['backend_url']}/controller/heartbeat",
+            headers=_headers(cfg),
             timeout=10,
         )
         resp.raise_for_status()
-        data = resp.json()
-        return data.get("commands", [])
+        return True
     except Exception as exc:  # noqa: BLE001
-        logger.warning(f"fetch pending failed: {exc!r}")
-        return []
+        logger.warning(f"controller heartbeat failed: {exc!r}")
+        return False
 
 
-def _post_result(cfg: Dict[str, Any], result_dict: Dict[str, Any]) -> bool:
-    """POST /controller/result. Returns True on success."""
+def _post_result_once(cfg: Dict[str, Any], result_dict: Dict[str, Any]) -> bool:
     try:
         resp = requests.post(
             f"{cfg['backend_url']}/controller/result",
-            headers=_headers(cfg["service_token"]),
+            headers=_headers(cfg),
             json=result_dict,
             timeout=10,
         )
@@ -62,75 +111,131 @@ def _post_result(cfg: Dict[str, Any], result_dict: Dict[str, Any]) -> bool:
         return False
 
 
+def _post_result_with_retry(
+    cfg: Dict[str, Any],
+    result_dict: Dict[str, Any],
+    stop_event: threading.Event,
+    *,
+    attempts: int = 5,
+) -> bool:
+    """Retry the exact result; backend duplicate submission is idempotent."""
+    delay = 1.0
+    for attempt in range(1, attempts + 1):
+        if _post_result_once(cfg, result_dict):
+            return True
+        if attempt < attempts:
+            stop_event.wait(delay)
+            delay = min(delay * 2, 30.0)
+    return False
+
+
 def main() -> int:
     cfg = _config()
     if not cfg["service_token"]:
         logger.error("CONTROLLER_SERVICE_TOKEN not set; copy .env.example to .env and edit it")
         return 1
+    if cfg["backend_url"].startswith("http://") and "localhost" not in cfg["backend_url"] and "127.0.0.1" not in cfg["backend_url"]:
+        logger.warning("BACKEND_URL is not HTTPS; use HTTPS outside local development")
 
-    logger.info(f"Resolve Controller starting (backend={cfg['backend_url']})")
+    stop = threading.Event()
+
+    def _handle_signal(signum, _frame):  # noqa: ANN001
+        logger.info(f"controller received signal {signum}; finishing current command then stopping")
+        stop.set()
+
+    signal.signal(signal.SIGTERM, _handle_signal)
+    signal.signal(signal.SIGINT, _handle_signal)
+
+    logger.info(f"Resolve Controller {cfg['controller_id']} starting (backend={cfg['backend_url']})")
     logger.info(f"verified path: {cfg['verified_path']}")
     logger.info(f"archive folder: {cfg['archive_folder']}")
 
-    # Build the adapter. If RESOLVE_API_VERIFIED.json is missing, the adapter
-    # stays in stub mode and every command returns ok=False with
-    # 'resolve-api-not-verified' — the backend records the failure and the
-    # owner is notified to run the probe.
     from controller.adapter import ResolveAdapter
+
     adapter = ResolveAdapter(
         verified_json_path=cfg["verified_path"],
         archive_folder=cfg["archive_folder"],
     )
     if not adapter.is_verified:
         logger.error(
-            "Resolve API NOT verified. Run the probe first:\n"
-            "    python -m probe.verify_api\n"
-            "Then restart the controller. The controller will stay in stub mode "
-            "until RESOLVE_API_VERIFIED.json exists."
+            "Resolve API NOT verified. Run the workstation acceptance probe first:\n"
+            "    python -m probe.verify_api --test-clip /path/to/clip.mp4 --test-otio /path/to/timeline.otio\n"
+            "The controller remains fail-closed until a passing report exists."
         )
+    elif not adapter.connect():
+        logger.error("cannot connect to Resolve Studio 20 — is Resolve running?")
+        return 1
     else:
-        if not adapter.connect():
-            logger.error("cannot connect to Resolve — is Resolve running with a project open?")
-            return 1
         logger.info(f"connected to Resolve {adapter.resolve_version}")
 
-    # Main loop.
+    pending_result: Optional[Dict[str, Any]] = None
     consecutive_errors = 0
-    max_consecutive_errors = 5
-    while True:
+    last_heartbeat = 0.0
+    while not stop.is_set():
         try:
+            if time.monotonic() - last_heartbeat >= cfg["heartbeat_interval"]:
+                _heartbeat(cfg)
+                last_heartbeat = time.monotonic()
+
+            # Never execute another command while a previous result is
+            # unacknowledged. Re-posting the exact result is idempotent.
+            if pending_result is not None:
+                if _post_result_with_retry(cfg, pending_result, stop):
+                    pending_result = None
+                else:
+                    stop.wait(cfg["poll_interval"])
+                    continue
+
             commands = _fetch_pending(cfg)
-            consecutive_errors = 0  # reset on successful poll
-            for cmd in commands:
+            consecutive_errors = 0
+            for cmd in commands[:1]:  # backend claims at most one; enforce locally too
                 command_id = cmd.get("command_id", "")
                 command = cmd.get("command", "")
-                payload = cmd.get("payload", {})
+                payload = cmd.get("payload", {}) or {}
+                claim_token = cmd.get("claim_token", "")
                 logger.info(f"executing {command} (id={command_id[:8]})")
-                result = adapter.execute(command_id, command, payload)
-
-                # If the result indicates a disconnection, attempt reconnection.
-                if not result.ok and result.error and "not-connected" in result.error:
-                    logger.warning("Resolve disconnected; attempting reconnection...")
-                    if adapter.reconnect(max_attempts=3, delay=5.0):
-                        logger.info("reconnected; retrying command")
-                        result = adapter.execute(command_id, command, payload)
-                    else:
-                        logger.error("reconnection failed; command will be retried on next poll")
-
-                _post_result(cfg, result.to_dict())
-                logger.info(f"  → ok={result.ok} method={result.method} duration={result.duration_ms}ms")
+                if command not in ALLOWED_COMMANDS:
+                    result_dict = {
+                        "command_id": command_id,
+                        "ok": False,
+                        "value": None,
+                        "error": f"command {command!r} not in allow-list",
+                        "method": command,
+                        "resolve_version": adapter.resolve_version,
+                        "duration_ms": 0,
+                    }
+                else:
+                    result = adapter.execute(command_id, command, payload)
+                    # Only read-only commands may be retried after reconnect.
+                    # A mutating command with a lost connection may already
+                    # have executed; report failure for reconciliation.
+                    if (
+                        not result.ok
+                        and result.error
+                        and "not-connected" in result.error
+                        and command in READ_ONLY_COMMANDS
+                    ):
+                        logger.warning("Resolve disconnected; reconnecting for read-only retry")
+                        if adapter.reconnect(max_attempts=3, delay=2.0):
+                            result = adapter.execute(command_id, command, payload)
+                    result_dict = result.to_dict()
+                result_dict["claim_token"] = claim_token
+                result_dict["controller_id"] = cfg["controller_id"]
+                if _post_result_with_retry(cfg, result_dict, stop):
+                    logger.info(f"  → ok={result_dict['ok']} method={result_dict.get('method')}")
+                else:
+                    pending_result = result_dict
+                    logger.error("result acknowledgement failed; will re-post exact result before new work")
         except Exception as exc:  # noqa: BLE001
             consecutive_errors += 1
-            logger.error(f"controller error ({consecutive_errors}/{max_consecutive_errors}): {exc!r}")
-            if consecutive_errors >= max_consecutive_errors:
-                logger.error("too many consecutive errors; backing off 30s")
-                time.sleep(30)
-                consecutive_errors = 0
-        time.sleep(cfg["poll_interval"])
+            logger.error(f"controller error ({consecutive_errors}): {exc!r}")
+            stop.wait(min(30.0, cfg["poll_interval"] * (2 ** min(consecutive_errors, 4))))
+            continue
+        stop.wait(cfg["poll_interval"])
+    logger.info("Resolve Controller stopped")
+    return 0
 
 
 if __name__ == "__main__":
-    # Add the parent dir to sys.path so `from controller.adapter import ...` works
-    # when run as `python -m controller.main` from the resolve_controller/ dir.
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     sys.exit(main())

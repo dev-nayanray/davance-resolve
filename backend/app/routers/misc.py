@@ -188,46 +188,8 @@ controller_router = APIRouter(prefix="/controller", tags=["controller"])
 class ControllerHeartbeatResponse(BaseModel):
     ok: bool
     resolve_api_verified: bool
-
-
-@controller_router.get("/heartbeat", response_model=ControllerHeartbeatResponse)
-def controller_heartbeat(
-    x_service_token: Optional[str] = Header(None, alias="X-Service-Token"),
-):
-    """The Resolve Controller polls this to confirm the backend is reachable
-    and to learn whether the on-station Resolve API has been verified.
-
-    The controller presents the service token. The backend does NOT expose
-    an inbound port to the workstation; the workstation polls.
-    """
-    settings = get_settings()
-    if not x_service_token or x_service_token != settings.CONTROLLER_SERVICE_TOKEN:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid service token")
-    # Phase 2: the verified status is False until Phase 3's probe runs.
-    return ControllerHeartbeatResponse(ok=True, resolve_api_verified=False)
-
-
-# ─── Controller pending-commands + result submission ──────────────────────
-
-
-class PendingCommand(BaseModel):
-    command_id: str
-    command: str
-    payload: Dict[str, Any]
-
-
-class PendingCommandsResponse(BaseModel):
-    commands: List[PendingCommand]
-
-
-class ControllerResultRequest(BaseModel):
-    command_id: str
-    ok: bool
-    value: Optional[Any] = None
-    error: Optional[str] = None
-    method: Optional[str] = None
-    resolve_version: Optional[str] = None
-    duration_ms: int = 0
+    pending_commands: int = 0
+    claimed_commands: int = 0
 
 
 def _require_service_token(x_service_token: Optional[str]) -> None:
@@ -236,102 +198,112 @@ def _require_service_token(x_service_token: Optional[str]) -> None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid service token")
 
 
-@controller_router.get("/pending_commands", response_model=PendingCommandsResponse)
-def controller_pending_commands(
-    x_service_token: Optional[str] = Header(None, alias="X-Service-Token"),
+@controller_router.get("/heartbeat", response_model=ControllerHeartbeatResponse)
+def controller_heartbeat(
+    x_service_token: Optional[str] = Header(default=None),
     db: Session = Depends(get_db),
 ):
-    """The controller polls this to get the next pending command(s).
+    """Backend reachability and command-queue depth for the controller.
 
-    Returns up to 1 command at a time (the controller runs one Resolve command
-    at a time). Returns an empty list if there's nothing to do.
-
-    Duplicate prevention: a command is only returned ONCE. When the controller
-    claims it, the event_type changes from 'controller_command' to
-    'controller_command_claimed'. If the controller crashes before posting the
-    result, a reaper (the workflow reaper) will re-queue it after 5 minutes
-    by changing the type back to 'controller_command'.
+    ``resolve_api_verified`` remains False from the backend's perspective
+    until a structured workstation acceptance report is recorded; the
+    controller itself fails closed without its local verified report.
     """
     _require_service_token(x_service_token)
-    # Find the oldest un-acked controller_command event.
-    cmd_event = (
-        db.query(Event)
-        .filter(Event.event_type == "controller_command")
-        .order_by(Event.created_at.asc())
-        .first()
+    from app.db.models import ControllerCommand, ControllerCommandStatus
+
+    pending = (
+        db.query(ControllerCommand)
+        .filter(ControllerCommand.status == ControllerCommandStatus.PENDING)
+        .count()
     )
-    if cmd_event is None:
-        return PendingCommandsResponse(commands=[])
-    try:
-        d = json.loads(cmd_event.reason)
-    except json.JSONDecodeError:
-        cmd_event.event_type = "controller_command_malformed"
-        db.commit()
-        return PendingCommandsResponse(commands=[])
-    # Mark as claimed to prevent duplicate execution.
-    cmd_event.event_type = "controller_command_claimed"
-    db.commit()
-    return PendingCommandsResponse(
-        commands=[PendingCommand(command_id=d["command_id"], command=d["command"], payload=d.get("payload", {}))]
+    claimed = (
+        db.query(ControllerCommand)
+        .filter(ControllerCommand.status == ControllerCommandStatus.CLAIMED)
+        .count()
     )
+    return ControllerHeartbeatResponse(
+        ok=True,
+        resolve_api_verified=False,
+        pending_commands=pending,
+        claimed_commands=claimed,
+    )
+
+
+class PendingCommand(BaseModel):
+    command_id: str
+    command: str
+    payload: Dict[str, Any]
+    claim_token: str
+    attempt_count: int
+    lease_expires_at: Optional[str] = None
+
+
+class PendingCommandsResponse(BaseModel):
+    commands: List[PendingCommand]
+
+
+class ControllerResultRequest(BaseModel):
+    command_id: str
+    claim_token: Optional[str] = None
+    controller_id: str = "resolve-controller"
+    ok: bool
+    value: Optional[Any] = None
+    error: Optional[str] = None
+    method: Optional[str] = None
+    resolve_version: Optional[str] = None
+    duration_ms: int = 0
+
+
+@controller_router.get("/pending_commands", response_model=PendingCommandsResponse)
+def controller_pending_commands(
+    x_service_token: Optional[str] = Header(default=None),
+    x_controller_id: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    """Atomically claim at most one pending Resolve command.
+
+    The response carries a claim token and lease. If the controller
+    crashes, the reaper returns the command to PENDING after lease expiry.
+    """
+    _require_service_token(x_service_token)
+    from app.resolve.client import claim_next_command
+
+    controller_id = x_controller_id if isinstance(x_controller_id, str) and x_controller_id else "resolve-controller"
+    claimed = claim_next_command(db, controller_id=controller_id)
+    if claimed is None:
+        return PendingCommandsResponse(commands=[])
+    return PendingCommandsResponse(commands=[PendingCommand(**claimed)])
 
 
 @controller_router.post("/result", status_code=status.HTTP_201_CREATED)
 def controller_submit_result(
     result: ControllerResultRequest,
-    x_service_token: Optional[str] = Header(None, alias="X-Service-Token"),
+    x_service_token: Optional[str] = Header(default=None),
     db: Session = Depends(get_db),
 ):
-    """The controller posts the result of a command here.
-
-    On success, the corresponding controller_command_claimed event is marked
-    done (event_type changed to 'controller_command_done') and a
-    controller_result event is appended so the backend client can pick it up.
-
-    Duplicate prevention: if a result is posted for a command that's already
-    done, it's a no-op (idempotent).
-    """
+    """Record an exact, claim-token-bound controller result idempotently."""
     _require_service_token(x_service_token)
-    # Find the matching claimed command (not just any controller_command).
-    # Also check 'controller_command' in case the claim didn't happen (race).
-    cmd_event = (
-        db.query(Event)
-        .filter(
-            Event.event_type.in_(["controller_command_claimed", "controller_command"]),
-        )
-        .order_by(Event.created_at.asc())
-        .first()
-    )
-    if cmd_event is not None:
-        try:
-            d = json.loads(cmd_event.reason)
-            if d.get("command_id") == result.command_id:
-                # Check if already done (idempotent).
-                if cmd_event.event_type == "controller_command_done":
-                    return {"ok": True, "duplicate": True}
-                cmd_event.event_type = "controller_command_done"
-        except json.JSONDecodeError:
-            pass
-    # Append the result event.
-    db.add(
-        Event(
-            project_id=cmd_event.project_id if cmd_event else None,
-            event_type="controller_result",
-            to_state="ok" if result.ok else "error",
-            reason=json.dumps(
-                {
-                    "command_id": result.command_id,
-                    "ok": result.ok,
-                    "value": result.value,
-                    "error": result.error,
-                    "method": result.method,
-                    "resolve_version": result.resolve_version,
-                    "duration_ms": result.duration_ms,
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                }
+    from app.resolve.client import ResolveCommandError, ResolveResult, submit_command_result
+
+    try:
+        return submit_command_result(
+            db,
+            ResolveResult(
+                command_id=result.command_id,
+                ok=result.ok,
+                value=result.value,
+                error=result.error,
+                method=result.method,
+                resolve_version=result.resolve_version,
+                duration_ms=result.duration_ms,
             ),
-            by="controller",
+            claim_token=result.claim_token,
+            controller_id=result.controller_id,
         )
-    )
-    db.commit()
-    return {"ok": True}
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    except ResolveCommandError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc

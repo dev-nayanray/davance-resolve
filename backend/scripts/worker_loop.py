@@ -1,259 +1,446 @@
-"""Worker execution engine — the real polling loop that processes queued tasks.
+"""Reliable in-process worker execution engine.
 
-This replaces the disconnected `dramatiq app.agents.synthetic` command.
-The worker:
-  1. Polls the backend for QUEUED tasks (via HTTP, same as the REST worker API).
-  2. Claims a task atomically (the backend's `start_task` uses a status check
-     that prevents two workers from claiming the same task).
-  3. Runs the correct agent with real project inputs (via `_build_agent_input`).
-  4. Validates the output against the Pydantic schema + the source-of-truth validator.
-  5. Commits the output via `complete_task` (which creates downstream tasks + advances the workflow).
-  6. On failure: calls `fail_task` (retry with backoff → FAILED → NEEDS_REVIEW).
-  7. Sends heartbeats every 30s while running.
-
-The worker can also run IN-PROCESS (without HTTP) for tests + dev mode —
-it calls the workflow engine directly instead of via HTTP. This is the
-`run_worker_once` function used by the test suite.
-
-Run as a Docker Compose service:
-    python -m scripts.worker_loop
-
-Run in-process (for tests/dev):
-    from scripts.worker_loop import run_worker_once
-    run_worker_once(db)
+The worker claims tasks atomically with a per-attempt token, builds inputs
+through the shared builder, executes by workflow stage, sends periodic
+heartbeats from independent database sessions, publishes a freshness-based
+health marker, and handles SIGTERM/SIGINT without claiming new work.
 """
+
 from __future__ import annotations
 
 import os
+import queue
+import signal
+import socket
 import sys
+import threading
 import time
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from dataclasses import dataclass
+from typing import Callable, Optional
 
 from loguru import logger
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
-from app.agents.synthetic import get_agent
 from app.config import get_settings
 from app.db.base import SessionLocal
-from app.db.models import AgentOutput, Project, Render, Task
+from app.db.models import Task
 from app.workflow import machine
+from app.workflow.execution import ExecutionResult, execute_task
+from app.workflow.health import remove_health_marker, write_health_marker
 from app.workflow.states import TaskStatus
-from app.workflow.stages import WorkflowStage, STAGE_AGENTS
 
-
-# All agent IDs that can process tasks (excluding gate stages with no agent).
 WORKER_AGENT_IDS = [
     "A01", "A02", "A03", "A04", "A05", "A06", "A07", "A08", "A09", "A10", "A11",
 ]
 
 
-def _build_agent_input(db: Session, task: Task) -> Dict[str, Any]:
-    """Build the input dict for the agent from the project state.
+@dataclass(frozen=True)
+class _ClaimSnapshot:
+    task_id: str
+    project_id: str
+    stage: int
+    agent_id: Optional[str]
+    input_version: Optional[str]
+    claim_token: Optional[str]
 
-    This is the SAME function as in routers/workers.py — kept here so the
-    in-process worker doesn't need HTTP. If you change one, change the other.
-    """
-    from app.db.models import AgentOutput as AO, ProjectAsset, Render as RenderModel
 
-    project = db.get(Project, task.project_id)
-    input_data: Dict[str, Any] = {"project_id": task.project_id, "stage": task.stage}
-    if project is not None:
-        input_data["brief"] = {
-            "name": project.name,
-            "type": project.type,
-            "target_duration": project.target_duration,
-            "aspect_ratio": project.aspect_ratio,
-            "frame_rate": project.frame_rate,
-            "resolution": project.resolution,
-            **(project.brief or {}),
-        }
-        if task.agent_id == "A02":
-            assets = db.query(ProjectAsset).filter(ProjectAsset.project_id == task.project_id).all()
-            input_data["files"] = [
-                {"file_path": a.file_path, "sha256": a.sha256 or ""}
-                for a in assets
-                if a.folder in {"02_Raw_Footage", "03_Audio", "04_Images", "05_Stock_Media"}
-            ]
-        if task.agent_id == "A08":
-            assets = db.query(ProjectAsset).filter(ProjectAsset.project_id == task.project_id).all()
-            input_data["assets"] = [
-                {
-                    "asset_ref": a.file_path,
-                    "license_type": (a.metadata_json or {}).get("license_type"),
-                    "evidence_pointer": a.evidence_pointer,
-                    "commercial_use": (a.metadata_json or {}).get("commercial_use", True),
-                    "expires_at": (a.metadata_json or {}).get("expires_at"),  # Task 05
-                }
-                for a in assets
-            ]
+def _snapshot(task: Task) -> _ClaimSnapshot:
+    return _ClaimSnapshot(
+        task_id=task.id,
+        project_id=task.project_id,
+        stage=task.stage,
+        agent_id=task.agent_id,
+        input_version=task.input_version,
+        claim_token=task.claim_token,
+    )
 
-    upstream = (
-        db.query(AO)
-        .filter(AO.project_id == task.project_id)
-        .order_by(AO.created_at.desc())
+
+def _factory_for(db: Session) -> Callable[[], Session]:
+    if db.bind is not None:
+        return sessionmaker(bind=db.bind, autoflush=False, autocommit=False)
+    return SessionLocal
+
+
+def _write_health(
+    health_file: Optional[str],
+    *,
+    worker_id: str,
+    state: str,
+    task_id: Optional[str] = None,
+) -> None:
+    if not health_file:
+        return
+    try:
+        write_health_marker(
+            health_file,
+            service="worker",
+            worker_id=worker_id,
+            state=state,
+            current_task_id=task_id,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"worker health marker update failed: {exc!r}")
+
+
+def _heartbeat_once(
+    session_factory: Callable[[], Session],
+    snapshot: _ClaimSnapshot,
+    worker_id: str,
+) -> bool:
+    """Heartbeat with a fresh, independent session."""
+    db = session_factory()
+    try:
+        return machine.heartbeat(
+            db,
+            snapshot.task_id,
+            claim_token=snapshot.claim_token,
+            worker_id=worker_id,
+        )
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        logger.warning(f"heartbeat for task {snapshot.task_id} failed: {exc!r}")
+        return False
+    finally:
+        db.close()
+
+
+class _HeartbeatThread(threading.Thread):
+    def __init__(
+        self,
+        *,
+        session_factory: Callable[[], Session],
+        snapshot: _ClaimSnapshot,
+        worker_id: str,
+        interval: float,
+        health_file: Optional[str],
+    ):
+        super().__init__(daemon=True, name=f"heartbeat-{snapshot.task_id[:8]}")
+        self.session_factory = session_factory
+        self.snapshot = snapshot
+        self.worker_id = worker_id
+        self.interval = interval
+        self.health_file = health_file
+        self.stop_event = threading.Event()
+        self.ownership_lost = threading.Event()
+
+    def run(self) -> None:
+        while not self.stop_event.wait(self.interval):
+            _write_health(
+                self.health_file,
+                worker_id=self.worker_id,
+                state="executing",
+                task_id=self.snapshot.task_id,
+            )
+            if not _heartbeat_once(self.session_factory, self.snapshot, self.worker_id):
+                self.ownership_lost.set()
+                logger.warning(f"worker lost ownership of task {self.snapshot.task_id}")
+                return
+
+    def stop(self) -> None:
+        self.stop_event.set()
+
+
+def _reconcile_pending_projects(db: Session, *, limit: int = 50) -> None:
+    """Advance projects with pending work so downstream tasks cannot stall."""
+    project_ids = [
+        row[0]
+        for row in db.query(Task.project_id)
+        .filter(Task.status == TaskStatus.PENDING)
+        .distinct()
+        .limit(limit)
         .all()
-    )
-    seen_stages = set()
-    for out in upstream:
-        if out.task_id is None:
-            continue
-        t = db.get(Task, out.task_id)
-        if t is None or t.stage in seen_stages:
-            continue
-        seen_stages.add(t.stage)
-        stage_name = WorkflowStage(t.stage).name.lower()
-        if stage_name == "footage_analysis":
-            input_data["media_inventory"] = out.output_json.get("media_inventory", [])
-        elif stage_name == "editing_plan":
-            input_data["editing_plan"] = out.output_json
-        elif stage_name == "color":
-            input_data["color_plan"] = out.output_json
-        elif stage_name == "fusion":
-            input_data["fusion_plan"] = out.output_json
-        elif stage_name == "audio":
-            input_data["audio_plan"] = out.output_json
-        elif stage_name == "final_rights_review":
-            input_data["rights_report"] = out.output_json.get("rights_report", [])
-        elif stage_name == "thumbnail":
-            input_data["thumbnails"] = out.output_json.get("thumbnails", [])
-        elif stage_name == "seo":
-            input_data["seo_package"] = out.output_json
-        elif stage_name == "social_publishing_package":
-            input_data["platform_packages"] = out.output_json.get("platform_packages", [])
-
-    if task.agent_id in ("A07", "A11"):
-        latest_render = (
-            db.query(RenderModel)
-            .filter(RenderModel.project_id == task.project_id)
-            .order_by(RenderModel.created_at.desc())
-            .first()
-        )
-        if latest_render:
-            input_data["render_file_path"] = latest_render.file_path
-            input_data["render_file_preset"] = latest_render.preset
-
-    return input_data
+    ]
+    db.rollback()
+    for project_id in project_ids:
+        try:
+            machine.advance(db, project_id)
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            logger.warning(f"advance reconciliation for {project_id} failed: {exc!r}")
 
 
-def _claim_next_task(db: Session, worker_id: str) -> Optional[Task]:
-    """Atomically claim the oldest QUEUED task for any agent.
+def _finish_execution(
+    db: Session,
+    snapshot: _ClaimSnapshot,
+    result: ExecutionResult,
+    *,
+    worker_id: str,
+) -> None:
+    try:
+        if result.ok:
+            completed = machine.complete_task(
+                db,
+                snapshot.task_id,
+                output_json=result.output_json,
+                agent_id=snapshot.agent_id or "A01",
+                config_version="0.1.0",
+                input_version=snapshot.input_version or "v1",
+                prompt_tokens=result.prompt_tokens,
+                completion_tokens=result.completion_tokens,
+                cost_usd=result.cost_usd,
+                validation_status=result.validation_status,
+                claim_token=snapshot.claim_token,
+            )
+            logger.info(
+                f"worker {worker_id} task {snapshot.task_id[:8]} -> {completed.status.value}"
+            )
+        else:
+            failed = machine.fail_task(
+                db,
+                snapshot.task_id,
+                error_type=result.error_type,
+                message=result.error or "agent failed",
+                context={"agent_id": snapshot.agent_id, "stage": snapshot.stage},
+                agent_id=snapshot.agent_id or "system",
+                claim_token=snapshot.claim_token,
+                retryable=result.retryable,
+            )
+            logger.warning(
+                f"worker {worker_id} task {snapshot.task_id[:8]} -> {failed.status.value}: {result.error}"
+            )
+    except machine.OwnershipLostError:
+        db.rollback()
+        logger.warning(f"worker {worker_id} no longer owns task {snapshot.task_id}; result discarded")
+        return
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        logger.exception(f"finishing task {snapshot.task_id} failed: {exc!r}")
+        # Try to record a retryable infrastructure failure only if this
+        # worker still owns the claim. If completion actually committed,
+        # fail_task will reject the non-RUNNING task.
+        try:
+            machine.fail_task(
+                db,
+                snapshot.task_id,
+                error_type="completion_error",
+                message=repr(exc),
+                context={"agent_id": snapshot.agent_id, "stage": snapshot.stage},
+                agent_id=snapshot.agent_id or "system",
+                claim_token=snapshot.claim_token,
+                retryable=True,
+            )
+        except Exception:
+            db.rollback()
+        return
 
-    Uses a SELECT ... FOR UPDATE-style pattern: the status check in
-    `start_task` prevents two workers from claiming the same task.
-    On SQLite, there's no row-level lock; the status check is the guard.
-    On PostgreSQL, the UPDATE ... WHERE status = QUEUED is atomic.
-    """
-    # Find the oldest QUEUED task for any agent that has an agent_id.
-    task = (
-        db.query(Task)
-        .filter(
-            Task.status == TaskStatus.QUEUED,
-            Task.agent_id.isnot(None),
-        )
-        .order_by(Task.updated_at.asc())
-        .first()
-    )
+    try:
+        machine.advance(db, snapshot.project_id)
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        logger.warning(f"advance after task {snapshot.task_id} failed: {exc!r}")
+
+
+def run_worker_once(
+    db: Session,
+    worker_id: str = "worker",
+    *,
+    session_factory: Optional[Callable[[], Session]] = None,
+    health_file: Optional[str] = None,
+) -> bool:
+    """Claim and execute one task synchronously. Returns True if processed."""
+    settings = get_settings()
+    factory = session_factory or _factory_for(db)
+    marker = health_file if health_file is not None else settings.WORKER_HEALTH_FILE
+    _reconcile_pending_projects(db)
+    task = machine.claim_next_task(db, worker_id=worker_id)
     if task is None:
-        return None
-    # Atomically transition QUEUED → RUNNING. If another worker beat us,
-    # start_task returns None (the status is no longer QUEUED).
-    claimed = machine.start_task(db, task.id, worker_id=worker_id)
-    return claimed
-
-
-def run_worker_once(db: Session, worker_id: str = "worker") -> bool:
-    """Claim + execute one task. Returns True if a task was processed.
-
-    This is the in-process version (no HTTP). It:
-    1. Claims the oldest QUEUED task.
-    2. Runs the agent.
-    3. Commits the output or records a failure.
-    4. The workflow engine creates downstream tasks + advances.
-    """
-    task = _claim_next_task(db, worker_id=worker_id)
-    if task is None:
-        return False  # no work
-
-    logger.info(f"worker {worker_id} claimed task {task.id[:8]} (stage {task.stage}, agent {task.agent_id})")
-
-    # Build the input from the project state.
-    input_data = _build_agent_input(db, task)
-
-    # Run the agent.
-    agent = get_agent(task.agent_id)
-    result = agent.run(input_data)
-
-    if result.ok:
-        # Commit the output. The workflow engine creates downstream tasks.
-        machine.complete_task(
-            db,
-            task.id,
-            output_json=result.output_json,
-            agent_id=task.agent_id,
-            config_version="0.1.0",
-            input_version=task.input_version or "v1",
-            prompt_tokens=result.prompt_tokens,
-            completion_tokens=result.completion_tokens,
-            cost_usd=result.cost_usd,
-            validation_status=result.validation_status,
-        )
-        logger.info(f"  → SUCCEEDED (task {task.id[:8]})")
-    else:
-        # Record the failure. The engine retries with backoff or moves to FAILED.
-        machine.fail_task(
-            db,
-            task.id,
-            error_type="agent_error",
-            message=result.error or "agent failed",
-            context={"agent_id": task.agent_id},
-            agent_id=task.agent_id,
-        )
-        logger.warning(f"  → FAILED (task {task.id[:8]}): {result.error}")
-
-    # Advance the project (create downstream tasks for the next stages).
-    machine.advance(db, task.project_id)
-
+        _write_health(marker, worker_id=worker_id, state="idle")
+        return False
+    snapshot = _snapshot(task)
+    logger.info(
+        f"worker {worker_id} claimed task {snapshot.task_id[:8]} "
+        f"(stage {snapshot.stage}, agent {snapshot.agent_id})"
+    )
+    _write_health(marker, worker_id=worker_id, state="executing", task_id=snapshot.task_id)
+    heartbeat = _HeartbeatThread(
+        session_factory=factory,
+        snapshot=snapshot,
+        worker_id=worker_id,
+        interval=settings.WORKER_HEARTBEAT_INTERVAL_SECONDS,
+        health_file=marker,
+    )
+    heartbeat.start()
+    try:
+        # Re-read the claimed row in the execution session. The heartbeat
+        # thread uses separate sessions and never shares this one.
+        claimed = db.get(Task, snapshot.task_id)
+        result = execute_task(db, claimed, session_factory=factory)
+    finally:
+        heartbeat.stop()
+        heartbeat.join(timeout=2.0)
+    _finish_execution(db, snapshot, result, worker_id=worker_id)
+    _write_health(marker, worker_id=worker_id, state="idle")
     return True
 
 
+def _execute_in_thread(
+    session_factory: Callable[[], Session],
+    snapshot: _ClaimSnapshot,
+    result_queue: "queue.Queue[ExecutionResult]",
+) -> None:
+    db = session_factory()
+    try:
+        task = db.get(Task, snapshot.task_id)
+        if task is None:
+            result = ExecutionResult(
+                ok=False,
+                error="claimed task disappeared before execution",
+                error_type="execution_error",
+                retryable=False,
+            )
+        else:
+            result = execute_task(db, task, session_factory=session_factory)
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        result = ExecutionResult(
+            ok=False,
+            error=f"execution_error: {exc!r}",
+            error_type="execution_error",
+            retryable=True,
+        )
+    finally:
+        db.close()
+    result_queue.put(result)
+
+
 def run_worker_loop(
-    poll_interval: float = 2.0,
+    poll_interval: Optional[float] = None,
     worker_id: Optional[str] = None,
     max_iterations: Optional[int] = None,
+    *,
+    stop_event: Optional[threading.Event] = None,
+    session_factory: Callable[[], Session] = SessionLocal,
+    health_file: Optional[str] = None,
+    shutdown_grace_seconds: Optional[float] = None,
 ) -> None:
-    """Run the worker loop: poll for tasks, execute them, repeat.
-
-    Args:
-      poll_interval: seconds between polls when no task is available.
-      worker_id: a unique worker identifier (default: random UUID prefix).
-      max_iterations: stop after this many iterations (None = run forever).
-    """
-    if worker_id is None:
-        worker_id = f"worker-{uuid.uuid4().hex[:8]}"
-    logger.info(f"worker {worker_id} starting (poll_interval={poll_interval}s)")
+    """Run the supervised worker loop until stopped or max_iterations."""
+    settings = get_settings()
+    poll = settings.WORKER_POLL_INTERVAL_SECONDS if poll_interval is None else poll_interval
+    grace = (
+        settings.WORKER_SHUTDOWN_GRACE_SECONDS
+        if shutdown_grace_seconds is None
+        else shutdown_grace_seconds
+    )
+    identity = worker_id or f"worker-{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+    marker = health_file if health_file is not None else settings.WORKER_HEALTH_FILE
+    stop = stop_event or threading.Event()
     iteration = 0
-    while max_iterations is None or iteration < max_iterations:
-        iteration += 1
-        db = SessionLocal()
-        try:
-            processed = run_worker_once(db, worker_id=worker_id)
-            if not processed:
-                time.sleep(poll_interval)
-        except Exception as exc:  # noqa: BLE001
-            logger.error(f"worker {worker_id} error: {exc!r}")
-            db.rollback()
-            time.sleep(poll_interval)
-        finally:
-            db.close()
+    logger.info(f"worker {identity} starting (poll_interval={poll:g}s)")
+    try:
+        while not stop.is_set() and (max_iterations is None or iteration < max_iterations):
+            iteration += 1
+            db = session_factory()
+            try:
+                _reconcile_pending_projects(db)
+                if stop.is_set():
+                    break
+                task = machine.claim_next_task(db, worker_id=identity)
+                if task is None:
+                    _write_health(marker, worker_id=identity, state="idle")
+                    # Wake periodically to refresh health even if poll is long.
+                    stop.wait(min(poll, settings.WORKER_HEARTBEAT_INTERVAL_SECONDS))
+                    continue
+                snapshot = _snapshot(task)
+            finally:
+                db.close()
+
+            logger.info(
+                f"worker {identity} claimed task {snapshot.task_id[:8]} "
+                f"(stage {snapshot.stage}, agent {snapshot.agent_id})"
+            )
+            _write_health(marker, worker_id=identity, state="executing", task_id=snapshot.task_id)
+            result_queue: "queue.Queue[ExecutionResult]" = queue.Queue(maxsize=1)
+            thread = threading.Thread(
+                target=_execute_in_thread,
+                args=(session_factory, snapshot, result_queue),
+                daemon=True,
+                name=f"execute-{snapshot.task_id[:8]}",
+            )
+            thread.start()
+            shutdown_deadline: Optional[float] = None
+            released_for_shutdown = False
+            while thread.is_alive():
+                wait_seconds = min(settings.WORKER_HEARTBEAT_INTERVAL_SECONDS, 1.0)
+                thread.join(timeout=wait_seconds)
+                if not thread.is_alive():
+                    break
+                _write_health(
+                    marker, worker_id=identity, state="executing", task_id=snapshot.task_id
+                )
+                if not _heartbeat_once(session_factory, snapshot, identity):
+                    logger.warning(f"worker {identity} lost ownership of {snapshot.task_id}")
+                    # Let the execution finish; completion will be rejected
+                    # by claim-token validation and cannot overwrite the
+                    # replacement attempt.
+                if stop.is_set():
+                    if shutdown_deadline is None:
+                        shutdown_deadline = time.monotonic() + grace
+                        logger.info(
+                            f"worker {identity} shutting down; waiting up to {grace:g}s for current task"
+                        )
+                    elif time.monotonic() >= shutdown_deadline:
+                        release_db = session_factory()
+                        try:
+                            released_for_shutdown = machine.release_task(
+                                release_db,
+                                snapshot.task_id,
+                                claim_token=snapshot.claim_token,
+                                reason="worker shutdown grace expired",
+                            )
+                        finally:
+                            release_db.close()
+                        logger.warning(
+                            f"worker {identity} released task {snapshot.task_id} for shutdown: "
+                            f"{released_for_shutdown}"
+                        )
+                        break
+            if released_for_shutdown:
+                break
+            if thread.is_alive():
+                # Ownership was lost or shutdown handling broke out; do not
+                # claim more work in this process.
+                break
+            try:
+                result = result_queue.get_nowait()
+            except queue.Empty:
+                result = ExecutionResult(
+                    ok=False,
+                    error="execution thread ended without a result",
+                    error_type="execution_error",
+                    retryable=True,
+                )
+            finish_db = session_factory()
+            try:
+                _finish_execution(finish_db, snapshot, result, worker_id=identity)
+            finally:
+                finish_db.close()
+            _write_health(marker, worker_id=identity, state="idle")
+    finally:
+        _write_health(marker, worker_id=identity, state="stopped")
+        if marker:
+            remove_health_marker(marker)
+        logger.info(f"worker {identity} stopped")
 
 
 def main() -> int:
-    """Entry point for `python -m scripts.worker_loop`."""
+    """Entry point for ``python -m scripts.worker_loop``."""
     settings = get_settings()
-    poll_interval = float(os.environ.get("WORKER_POLL_INTERVAL", "2.0"))
-    run_worker_loop(poll_interval=poll_interval)
+    poll_interval = float(
+        os.environ.get("WORKER_POLL_INTERVAL", settings.WORKER_POLL_INTERVAL_SECONDS)
+    )
+    stop = threading.Event()
+
+    def _handle_signal(signum, _frame):  # noqa: ANN001
+        if stop.is_set():
+            logger.warning(f"worker received second signal {signum}; exiting")
+            raise SystemExit(128 + int(signum))
+        logger.info(f"worker received signal {signum}; shutting down gracefully")
+        stop.set()
+
+    signal.signal(signal.SIGTERM, _handle_signal)
+    signal.signal(signal.SIGINT, _handle_signal)
+    run_worker_loop(poll_interval=poll_interval, stop_event=stop)
     return 0
 
 

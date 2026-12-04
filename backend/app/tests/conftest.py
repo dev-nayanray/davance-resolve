@@ -1,8 +1,10 @@
 """Test configuration — shared fixtures.
 
-Tests use an in-memory SQLite database (fast, no Docker required) and a
-fake Redis. The app's `init_db()` creates the schema from the models, so
-the same models run against SQLite (dev/test) and PostgreSQL (production).
+Default unit tests use a disposable SQLite file. When TEST_DATABASE_URL is
+set, the entire suite runs against that database instead; PostgreSQL CI
+sets it to a real PostgreSQL 16 service after running Alembic migrations.
+PostgreSQL-marked tests fail if TEST_DATABASE_URL is absent or non-Postgres
+rather than silently falling back to SQLite.
 """
 from __future__ import annotations
 
@@ -16,13 +18,62 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-# Force test settings BEFORE importing the app.
-os.environ["DATABASE_URL"] = "sqlite:///./test_davance.db"
+# Force test settings BEFORE importing the app. TEST_DATABASE_URL selects
+# the real PostgreSQL integration database when present.
+_test_database_url = os.environ.get("TEST_DATABASE_URL")
+os.environ["DATABASE_URL"] = _test_database_url or "sqlite:///./test_davance.db"
 os.environ["REDIS_FAKE"] = "true"
 os.environ["JWT_SECRET"] = "test-secret-not-for-production"
 os.environ["CONTROLLER_SERVICE_TOKEN"] = "test-service-token"
 os.environ["APP_ENV"] = "test"
 os.environ["LLM_PROVIDER"] = "mock"
+os.environ.setdefault("RENDER_MODE", "mock")
+# Fast, deterministic reliability timing for unit tests. Production defaults
+# remain 10s heartbeat / 90s zombie timeout / exponential retry backoff.
+os.environ.setdefault("WORKER_HEARTBEAT_INTERVAL_SECONDS", "0.1")
+os.environ.setdefault("WORKER_HEARTBEAT_TIMEOUT_SECONDS", "2")
+os.environ.setdefault("WORKER_HEALTH_STALE_SECONDS", "1")
+os.environ.setdefault("REAPER_INTERVAL_SECONDS", "0.1")
+os.environ.setdefault("REAPER_HEALTH_STALE_SECONDS", "1")
+os.environ.setdefault("TASK_RETRY_BACKOFF_BASE_SECONDS", "0")
+os.environ.setdefault("TASK_RETRY_BACKOFF_MAX_SECONDS", "0")
+
+
+def _is_postgres_test_db() -> bool:
+    return bool(_test_database_url and _test_database_url.startswith(("postgresql://", "postgresql+")))
+
+
+def _truncate_postgres() -> None:
+    if not _is_postgres_test_db():
+        return
+    from sqlalchemy import text
+    from app.db.base import Base, engine
+    from app.db import models  # noqa: F401
+
+    table_names = [table.name for table in reversed(Base.metadata.sorted_tables)]
+    if not table_names:
+        return
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "TRUNCATE TABLE "
+                + ", ".join(f'"{name}"' for name in table_names)
+                + " RESTART IDENTITY CASCADE"
+            )
+        )
+
+
+@pytest.fixture(scope="function", autouse=True)
+def _postgres_isolation():
+    """Isolate tests when the suite runs against shared PostgreSQL."""
+    if _is_postgres_test_db():
+        from app.db.base import init_db
+
+        init_db()
+        _truncate_postgres()
+    yield
+    if _is_postgres_test_db():
+        _truncate_postgres()
 
 
 @pytest.fixture(scope="function")
@@ -42,13 +93,13 @@ def db():
         # warning and sometimes fail; dispose the engine and remove the file
         # instead. The next test gets a fresh DB via init_db().
         engine.dispose()
-        import os
-        for f in ("test_davance.db",):
-            if os.path.exists(f):
-                try:
-                    os.remove(f)
-                except OSError:
-                    pass
+        if not _is_postgres_test_db():
+            for f in ("test_davance.db",):
+                if os.path.exists(f):
+                    try:
+                        os.remove(f)
+                    except OSError:
+                        pass
 
 
 @pytest.fixture(scope="function")

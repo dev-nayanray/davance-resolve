@@ -1,12 +1,14 @@
-"""Seed script — populate the 11 agent configs + a dev owner user.
+"""Seed agent configs and optionally bootstrap the first owner.
 
-Run with:  python -m scripts.seed
+Run with OWNER_EMAIL and OWNER_PASSWORD set in the environment:
+    OWNER_EMAIL=owner@example.com OWNER_PASSWORD='...' python -m scripts.seed
 
-This is for dev/first-run only. In production, agent configs are managed
-via the Agent Settings page (owner-only), and users are created by an admin.
+The password is never printed or stored in plaintext. Without both
+variables, only agent configs are seeded.
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -51,19 +53,26 @@ def seed():
     init_db()
     db = SessionLocal()
     try:
-        owner = db.query(User).filter(User.email == "owner@example.com").first()
-        if owner is None:
-            db.add(
-                User(
-                    email="owner@example.com",
-                    role=UserRole.OWNER,
-                    hashed_password=hash_password("changeme"),
-                    display_name="Dev Owner",
+        owner_email = os.environ.get("OWNER_EMAIL", "").strip()
+        owner_password = os.environ.get("OWNER_PASSWORD", "")
+        if owner_email and owner_password:
+            if len(owner_password) < 12:
+                raise SystemExit("OWNER_PASSWORD must be at least 12 characters")
+            owner = db.query(User).filter(User.email == owner_email).first()
+            if owner is None:
+                db.add(
+                    User(
+                        email=owner_email,
+                        role=UserRole.OWNER,
+                        hashed_password=hash_password(owner_password),
+                        display_name="Owner",
+                    )
                 )
-            )
-            print("Created dev owner: owner@example.com / changeme")
+                print(f"Created owner: {owner_email}")
+            else:
+                print(f"Owner already exists: {owner.email}")
         else:
-            print(f"Owner already exists: {owner.email}")
+            print("OWNER_EMAIL/OWNER_PASSWORD not set; seeding agent configs only")
 
         for agent_id, prompt in AGENT_PROMPTS.items():
             existing = (

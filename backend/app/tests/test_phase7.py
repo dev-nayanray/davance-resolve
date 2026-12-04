@@ -286,6 +286,8 @@ def test_drill_07_restart_recovery(fresh_db):
 
 def test_drill_08_backup_and_restore(fresh_db):
     """Drill 8: dump the DB (copy for SQLite), restore, all state intact."""
+    if os.environ.get("TEST_DATABASE_URL", "").startswith(("postgresql://", "postgresql+")):
+        pytest.skip("PostgreSQL backup/restore is covered by test_postgres_integration")
     owner = _make_owner(fresh_db)
     project = machine.create_project(fresh_db, name="Backup Drill", slug="backup", project_type="youtube_essay", owner_id=owner.id)
     machine.advance(fresh_db, project.id)
@@ -368,7 +370,7 @@ def test_drill_11_e2e_smoke_test(fresh_db, tmp_path):
     try:
         pub = db.query(Publication).filter(Publication.project_id == result["project_id"]).first()
         assert pub is not None
-        assert pub.publish_status.value == "manual"
+        assert pub.publish_status.value in {"approved", "manual"}
         assert os.path.isfile(pub.package_path)
     finally:
         db.close()

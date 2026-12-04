@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useSyncExternalStore } from "react";
 import { clearTokens, getRole } from "../lib/api";
 
 const NAV_SECTIONS = [
@@ -25,22 +25,27 @@ const NAV_SECTIONS = [
   },
 ];
 
-export function Nav() {
-  const [loggedIn, setLoggedIn] = useState(false);
-  const [role, setRole] = useState<string | null>(null);
-  const pathname = usePathname();
+function subscribeToAuth(callback: () => void) {
+  window.addEventListener("storage", callback);
+  return () => window.removeEventListener("storage", callback);
+}
 
-  useEffect(() => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("access_token") : null;
-    setLoggedIn(!!token);
-    setRole(getRole());
-  }, [pathname]);
+export function Nav() {
+  const pathname = usePathname();
+  const router = useRouter();
+  const loggedIn = useSyncExternalStore(
+    subscribeToAuth,
+    () => Boolean(localStorage.getItem("access_token")),
+    () => false,
+  );
+  const role = useSyncExternalStore(subscribeToAuth, getRole, () => null);
+  // pathname is read so navigation re-renders auth-aware links after login.
+  void pathname;
 
   function logout() {
     clearTokens();
-    setLoggedIn(false);
-    setRole(null);
-    window.location.href = "/login";
+    window.dispatchEvent(new StorageEvent("storage", { key: "access_token" }));
+    router.push("/login");
   }
 
   return (

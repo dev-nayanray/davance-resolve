@@ -10,20 +10,32 @@ requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.110",
     "uvicorn[standard]>=0.27",
-    "pydantic>=2.5",
+    "pydantic[email]>=2.5",
     "pydantic-settings>=2.1",
     "sqlalchemy>=2.0",
     "alembic>=1.13",
-    "dramatiq[redis]>=1.15",
     "psycopg[binary]>=3.1",
     "argon2-cffi>=23.1",
     "PyJWT>=2.8",
     "python-multipart>=0.0.6",
     "redis>=5.0",
-    "fakeredis>=2.20",
     "httpx>=0.26",
+    "requests>=2.32",
     "loguru>=0.7",
     "PyYAML>=6.0",
+    # Media, QC, thumbnail, OTIO, and delivery-report runtime. These are
+    # imported by production code paths and must be present in a clean
+    # installation; they are not test-only conveniences.
+    "numpy>=1.26",
+    "Pillow>=10.0",
+    "imagehash>=4.3",
+    "scenedetect>=0.6",
+    "opentimelineio>=0.17",
+    "opencv-python-headless>=4.9",
+    "librosa>=0.10",
+    "pyloudnorm>=0.1.1",
+    "soundfile>=0.12",
+    "reportlab>=4.0",
 ]
 
 [project.optional-dependencies]
@@ -32,16 +44,34 @@ test = [
     "pytest-asyncio>=0.23",
     "pytest-cov>=4.1",
     "httpx>=0.26",
+    "fakeredis>=2.20",
+    "PyMuPDF>=1.24",
+    "ruff>=0.6",
+]
+dev = [
+    "ruff>=0.6",
+]
+# Optional speech transcription. The core workflow does not require the
+# faster-whisper model runtime; install this extra on workers that enable
+# transcription.
+transcription = [
+    "faster-whisper>=1.0",
 ]
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["app*"]
+include = ["app*", "scripts*"]
 
 [tool.pytest.ini_options]
 testpaths = ["app/tests"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 addopts = "-ra --strict-markers"
+markers = [
+    "integration: exercises real application services and database transactions",
+    "postgres: requires a real PostgreSQL database via TEST_DATABASE_URL",
+    "slow: long-running integration or media test",
+]
 
 [tool.coverage.run]
 source = ["app"]
@@ -50,3 +80,11 @@ omit = ["app/tests/*"]
 [tool.coverage.report]
 show_missing = true
 skip_covered = false
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = ["alembic/versions"]
+
+[tool.ruff.lint]
+select = ["E9", "F63", "F7", "F82"]

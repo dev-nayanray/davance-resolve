@@ -56,11 +56,14 @@ services:
       CONTROLLER_SERVICE_TOKEN: ${CONTROLLER_SERVICE_TOKEN:?Set CONTROLLER_SERVICE_TOKEN to a 32+ char random string}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
       APP_ENV: production
+      RENDER_MODE: ${RENDER_MODE:-auto}
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+    volumes:
+      - project_data:/data/projects
     ports:
       - "8000:8000"
     command: >
@@ -84,15 +87,26 @@ services:
       REDIS_URL: redis://redis:6379/0
       LLM_PROVIDER: ${LLM_PROVIDER:-mock}
       LLM_MODEL: ${LLM_MODEL:-mock-1}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      CONTROLLER_SERVICE_TOKEN: ${CONTROLLER_SERVICE_TOKEN:?CONTROLLER_SERVICE_TOKEN is required}
       APP_ENV: production
+      RENDER_MODE: ${RENDER_MODE:-auto}
+      WORKER_HEARTBEAT_INTERVAL_SECONDS: ${WORKER_HEARTBEAT_INTERVAL_SECONDS:-10}
+      WORKER_HEARTBEAT_TIMEOUT_SECONDS: ${WORKER_HEARTBEAT_TIMEOUT_SECONDS:-90}
+      WORKER_HEALTH_STALE_SECONDS: ${WORKER_HEALTH_STALE_SECONDS:-45}
+      WORKER_SHUTDOWN_GRACE_SECONDS: ${WORKER_SHUTDOWN_GRACE_SECONDS:-30}
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+    volumes:
+      - project_data:/data/projects
     command: python -m scripts.worker_loop
+    stop_grace_period: 45s
     healthcheck:
-      test: ["CMD", "python", "-c", "import os; exit(0 if os.path.exists('/tmp/worker_alive') else 1)"]
+      test: ["CMD-SHELL", "python -m app.workflow.health --check /tmp/worker_alive --service worker --stale-seconds ${WORKER_HEALTH_STALE_SECONDS:-45}"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -106,15 +120,21 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-davance}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-davance}
       REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      CONTROLLER_SERVICE_TOKEN: ${CONTROLLER_SERVICE_TOKEN:?CONTROLLER_SERVICE_TOKEN is required}
       APP_ENV: production
+      WORKER_HEARTBEAT_TIMEOUT_SECONDS: ${WORKER_HEARTBEAT_TIMEOUT_SECONDS:-90}
+      REAPER_INTERVAL_SECONDS: ${REAPER_INTERVAL_SECONDS:-30}
+      REAPER_HEALTH_STALE_SECONDS: ${REAPER_HEALTH_STALE_SECONDS:-90}
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
     command: python -m app.workflow.reaper
+    stop_grace_period: 15s
     healthcheck:
-      test: ["CMD", "python", "-c", "import os; exit(0)"]
+      test: ["CMD-SHELL", "python -m app.workflow.health --check /tmp/reaper_alive --service reaper --stale-seconds ${REAPER_HEALTH_STALE_SECONDS:-90}"]
       interval: 60s
       timeout: 5s
       retries: 3
@@ -152,16 +172,22 @@ services:
     build:
       context: ./frontend
     environment:
-      NEXT_PUBLIC_API_URL: http://localhost:8000
+      BACKEND_URL: http://backend:8000
     depends_on:
       - backend
     ports:
       - "3000:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
 
 volumes:
   postgres_data:
   redis_data:
+  project_data:
 
 networks:
   internal:

@@ -1,77 +1,110 @@
-# TEST RESULTS
+# Test Results — Task 10
 
 **Date:** 2026-12-04
-**Command:** `cd backend && pip install -e ".[test]" && pip install opentimelineio scenedetect imagehash faster-whisper && rm -f test_davance.db && pytest app/tests/ -v --tb=line`
-**Environment:** Python 3.12.16, SQLite (dev), no Docker, no Resolve, no real LLM API key.
+**Baseline:** `9f05ebd60314b2c633eba92d33a13d67676b2d02`
 
----
+This document distinguishes local evidence, CI-gated evidence, mock/fake
+tests, and external systems that remain NOT VERIFIED.
 
-## Summary
+## Baseline before Task 10
 
+- Declared-dependency backend import failed because `email_validator` was
+  missing.
+- After supplementing undeclared packages, pytest collected 367 tests.
+- Full supplemented suite: **366 passed, 1 failed, 15 warnings**. The failure
+  was `ModuleNotFoundError: No module named 'fitz'`.
+- The prior claim of 367 passed was therefore not reproduced as a clean
+  declared-dependency run.
+
+## Local Task 10 evidence
+
+### Backend targeted tests
+
+```bash
+cd backend
+python -m pytest app/tests/test_task10_reliability.py -q
+python -m pytest app/tests/test_production_integration.py -q
+python -m pytest app/tests/test_resolve_integration.py -q
 ```
-136 passed, 0 failed, 14 warnings in 68.80s
+
+Results recorded during implementation:
+
+- Task 10 reliability: 11 passed, 1 initially failed on an over-broad
+  artifact-provenance assertion for stage 1; assertion corrected.
+- Production integration: **6 passed**.
+- Resolve integration: **22 passed** after probe tests were added.
+- Worker/workflow targeted regression set: **8 passed** after aligning tests
+  with valid production inputs and claim ownership.
+
+### Full backend suite
+
+```bash
+cd backend
+python -m pytest app/tests -m "not postgres" -q --tb=short -p no:cacheprovider
 ```
 
-All 136 tests pass. No failures. No errors.
+Result: **392 passed, 7 deselected, 16 warnings in 443.21s**.
 
----
+PostgreSQL-marked tests are excluded from the SQLite run and must pass in the
+database CI job.
 
-## Test breakdown by file
+### Migration cycle
 
-| File | Tests | Description |
-|---|---|---|
-| `test_workflow.py` | 10 | Workflow engine: advance, deps, gates, SUPERSEDED, idempotency, reaper, audit |
-| `test_auth.py` | 7 | JWT, argon2, RBAC (viewer can't approve, editor can create, owner can approve) |
-| `test_agents.py` | 7 | All synthetic agents produce schema-valid output; source-of-truth validator |
-| `test_phase3.py` | 18 | FFprobe, pHash, scene detection, folder scan, A02/A03/A08 real, OTIO export, e2e A02→A03→OTIO |
-| `test_phase4.py` | 18 | Audio (librosa+pyloudnorm), color (ffmpeg+numpy), A04/A05/A06/A07 real, e2e A02→A03→{A04,A05,A06}→A07 |
-| `test_phase5.py` | 17 | Render presets, mock renderer, post-render QC (PASS/FAIL/corrupt/zero-frame), delivery report, defect clips |
-| `test_phase6.py` | 17 | 3 thumbnails, SEO package, platform packages, manual delivery zip, AI disclosure, e2e A09→A10→A11 |
-| `test_phase7.py` | 11 | 11 failure drills: missing media, reaper, render fail, BLOCKED asset, zero-frame, owner rejection, restart, backup, audit, idempotent, e2e smoke |
-| `test_gap_closure.py` | 4 | Audio cleanup, render proxy, allow-list includes new commands |
-| `test_llm.py` | 15 | Mock LLM: A01/A02/A03/A04/A09/A10 outputs; A03 references real sha256s; source-of-truth; e2e |
-| `test_openai_provider.py` | 9 | OpenAI provider: API call, cost, schema injection, vision, retry on 429, 401, schema fail, JSON fail, timeout |
-| `test_agents.py` | 1 | (duplicate count — 7 tests total including the all-agents-pass test) |
-| **Total** | **136** | |
+```bash
+cd backend
+DATABASE_URL=sqlite:////tmp/davance_migration_test.db alembic upgrade head
+DATABASE_URL=sqlite:////tmp/davance_migration_test.db alembic check
+DATABASE_URL=sqlite:////tmp/davance_migration_test.db alembic downgrade base
+DATABASE_URL=sqlite:////tmp/davance_migration_test.db alembic upgrade head
+```
 
----
+Result: **PASS**, including `alembic check` with no new upgrade operations.
 
-## Warnings (14)
+### Frontend
 
-1. **InsecureKeyLengthWarning** (6 occurrences): The test JWT secret is 30 bytes; the recommended minimum is 32. This is a test-only issue — the production secret should be 32+ bytes.
-2. **DeprecationWarning: 'aifc' is deprecated** (1): Python 3.13 will remove `aifc`. Used by librosa's audio backend.
-3. **DeprecationWarning: 'audioop' is deprecated** (1): Same.
-4. **DeprecationWarning: 'sunau' is deprecated** (1): Same.
+```bash
+cd frontend
+npm ci
+npm run lint
+npm run type-check
+npm run build
+```
 
-None of these warnings affect functionality.
+Result: **PASS** locally with Node 24; CI uses Node 22 LTS. Next.js 16.5.0
+production build completed.
 
----
+### Static checks
 
-## What the tests DO cover
+```bash
+cd backend
+python -m ruff check app scripts ../resolve_controller
+python -c "import app.main"
+```
 
-- ✅ Workflow engine state transitions (10 tests)
-- ✅ Authentication + RBAC (7 tests)
-- ✅ All 11 agents produce schema-valid output (7 tests)
-- ✅ Real media analysis: FFprobe, pHash, PySceneDetect, Whisper (18 tests)
-- ✅ Real audio/color analysis: librosa, pyloudnorm, numpy (18 tests)
-- ✅ Render pipeline: mock renderer, 3 presets, corrupt/zero-frame (17 tests)
-- ✅ Post-render QC: 13 checks with 3 defect clips (17 tests)
-- ✅ Publishing: 3 thumbnails, SEO, platform packages, manual delivery (17 tests)
-- ✅ Failure drills: 11 recovery scenarios (11 tests)
-- ✅ LLM client: mock + OpenAI provider with mocked httpx (24 tests)
-- ✅ AI-content disclosure flag (3 tests)
-- ✅ Audio cleanup + proxy preview (4 tests)
-- ✅ End-to-end smoke test: full 24-stage pipeline (1 test)
+Result: **PASS** (`All checks passed`; backend import PASS).
 
-## What the tests DO NOT cover
+## CI-gated evidence
 
-- ❌ **Real OpenAI API calls** — all LLM tests use the mock provider or mocked httpx
-- ❌ **DaVinci Resolve** — no Resolve is installed; the controller stays in stub mode
-- ❌ **Docker Compose** — never run; the Dramatiq worker command is disconnected
-- ❌ **Frontend build** — never compiled; TypeScript errors may exist
-- ❌ **PostgreSQL** — tests use SQLite; Postgres-specific features (JSONB indexing, concurrent transactions) are untested
-- ❌ **Real platform API publishing** — all three adapters are stubs
-- ❌ **Production render** — the dispatcher's production path (Resolve Controller) is never exercised
-- ❌ **`_build_agent_input` completeness** — the gap where A04–A11 don't receive all upstream data is NOT tested (the e2e harness bypasses `_build_agent_input`)
-- ❌ **Rate limiting** — not implemented, not tested
-- ❌ **pg_dump backup + restore** — only SQLite copy is tested
+`.github/workflows/ci.yml` defines:
+
+- Backend: Python 3.12, FFmpeg, Ruff, import smoke test, non-Postgres tests
+  with coverage artifact.
+- Database: PostgreSQL 16, Redis 7, Alembic upgrade/check/downgrade/re-upgrade,
+  PostgreSQL-marked tests, full backend suite against PostgreSQL.
+- Frontend: Node 22, `npm ci`, ESLint, TypeScript, Next.js build.
+- Repository: Compose config validation, actionlint, gitleaks secret scan.
+
+GitHub CI result for the final Task 10 commit is recorded in the development report after push; this document is part of that commit and cannot contain its own CI result.
+
+## NOT VERIFIED
+
+- Real Resolve Studio 20 workstation acceptance.
+- Real Resolve timeline/render/cancel behavior.
+- Docker Compose runtime startup/health on target host.
+- HTTPS deployment.
+- Live YouTube/Facebook/Instagram publishing.
+- Real LLM/image provider behavior.
+- Three real projects and production failure drills.
+
+Mock rendering, SQLite tests, fake Resolve objects, and fake controller
+clients must not be reported as external verification.

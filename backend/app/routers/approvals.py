@@ -17,7 +17,7 @@ router = APIRouter(prefix="/approvals", tags=["approvals"])
 
 class ApprovalRequest(BaseModel):
     project_id: str
-    approval_type: str = Field(description="editing_plan|final_rights_review|final_render|package|publish")
+    approval_type: str = Field(description="editing_plan|color_grade|audio_mix|final_rights_review|final_render|package|publish")
     artifact_ref: str = Field(description="e.g. 'agent_outputs:42'")
     artifact_version: str = Field(description="exact version being approved")
     decision: str = Field(description="APPROVE|REQUEST_CHANGES|REJECT")
@@ -49,16 +49,21 @@ def record_approval(
         decision = ApprovalDecision(req.decision)
     except ValueError:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid decision")
-    approval = machine.record_approval(
-        db,
-        project_id=req.project_id,
-        approval_type=req.approval_type,
-        artifact_ref=req.artifact_ref,
-        artifact_version=req.artifact_version,
-        decision=decision,
-        comments=req.comments,
-        decided_by=user.id,
-    )
+    try:
+        approval = machine.record_approval(
+            db,
+            project_id=req.project_id,
+            approval_type=req.approval_type,
+            artifact_ref=req.artifact_ref,
+            artifact_version=req.artifact_version,
+            decision=decision,
+            comments=req.comments,
+            decided_by=user.id,
+        )
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+    machine.advance(db, req.project_id)
     return _approval_to_response(approval)
 
 

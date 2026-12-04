@@ -79,10 +79,12 @@ def mock_render(
     preset = get_preset(preset_name)
     os.makedirs(output_dir, exist_ok=True)
     output_path = os.path.join(output_dir, filename)
+    if os.path.exists(output_path):
+        raise FileExistsError(f"refusing to overwrite existing render output: {output_path}")
 
     if produce_corrupt:
         # Write a non-video file (just bytes) to simulate a corrupt render.
-        with open(output_path, "wb") as f:
+        with open(output_path, "xb") as f:
             f.write(b"not a real video file")
         return MockRenderResult(
             file_path=output_path, filename=filename, sha256="", size=0,
@@ -94,7 +96,7 @@ def mock_render(
         # Produce a 1-frame all-black file at the preset's resolution.
         # This simulates the AddRenderJob zero-frame HEVC bug.
         cmd = [
-            "ffmpeg", "-y", "-v", "error",
+            "ffmpeg", "-n", "-v", "error",
             "-f", "lavfi", "-i", f"color=black:s={preset.width}x{preset.height}:r={preset.fps}:d=1",
             "-f", "lavfi", "-i", f"sine=frequency=440:duration=1",
             "-frames:v", "1",
@@ -113,13 +115,31 @@ def mock_render(
         else:
             vcodec_args = ["-c:v", "libx264", "-preset", "ultrafast"]
 
+        # Simulate the approved audio mix loudness target. Without this,
+        # a quiet source clip produces a technically valid mock export that
+        # correctly fails post-render loudness QC.
+        loudness_target = -23.0 if preset.name == "master" else -14.0
+        audio_filter_args = []
+        try:
+            from app.media.audio import measure_loudness
+
+            measured = measure_loudness(source_clip_path)
+            if measured.lufs is not None:
+                gain_db = loudness_target - measured.lufs
+                if measured.true_peak_dbtp is not None:
+                    gain_db = min(gain_db, -1.5 - measured.true_peak_dbtp)
+                gain_db = max(-12.0, min(12.0, gain_db))
+                if abs(gain_db) > 0.1:
+                    audio_filter_args = ["-af", f"volume={gain_db:.2f}dB"]
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"mock render loudness measurement failed: {exc!r}")
         if preset.audio_codec == "aac":
-            acodec_args = ["-c:a", "aac", "-b:a", preset.audio_bitrate]
+            acodec_args = [*audio_filter_args, "-c:a", "aac", "-b:a", preset.audio_bitrate]
         else:
-            acodec_args = ["-c:a", preset.audio_codec]
+            acodec_args = [*audio_filter_args, "-c:a", preset.audio_codec]
 
         cmd = [
-            "ffmpeg", "-y", "-v", "error",
+            "ffmpeg", "-n", "-v", "error",
             "-i", source_clip_path,
             "-vf", vf,
             "-r", str(preset.fps),
@@ -130,7 +150,7 @@ def mock_render(
         ]
         # The "-movflags +faststart" / "-f mov" placement is tricky; simplify.
         cmd = [
-            "ffmpeg", "-y", "-v", "error",
+            "ffmpeg", "-n", "-v", "error",
             "-i", source_clip_path,
             "-vf", vf,
             "-r", str(preset.fps),

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { api, type Project } from "../../../../lib/api";
@@ -31,7 +31,7 @@ export default function ProjectPublishingPage() {
   const [error, setError] = useState<string | null>(null);
   const [markingManual, setMarkingManual] = useState(false);
 
-  async function load() {
+  const load = useCallback(async () => {
     try {
       const [p, pkgs, pubs] = await Promise.all([
         api.getProject(projectId),
@@ -46,11 +46,12 @@ export default function ProjectPublishingPage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [projectId]);
 
   useEffect(() => {
-    load();
-  }, [projectId]);
+    const timeout = setTimeout(() => void load(), 0);
+    return () => clearTimeout(timeout);
+  }, [load]);
 
   async function markManualDelivery() {
     setMarkingManual(true);

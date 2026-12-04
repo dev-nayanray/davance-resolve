@@ -23,7 +23,7 @@ from app.config import get_settings
 get_settings.cache_clear()
 
 from app.db.base import Base, SessionLocal, engine, init_db
-from app.db.models import Project, Render, User, UserRole, QCStatus
+from app.db.models import Project, Render, RenderStatus, User, UserRole, QCStatus
 from app.render.presets import (
     PRESETS, get_preset, make_filename, create_custom_preset,
     FRAME_RATE_PRESETS, CODEC_PRESETS,
@@ -131,8 +131,10 @@ def test_render_progress_complete(fresh_db):
         render = Render(
             project_id=project.id, preset="youtube_16x9",
             file_path=f.name, filename="test_v01.mp4",
-            sha256="abc", size=100, version=1,
-            qc_status=QCStatus.PASS,
+            sha256="a" * 64, size=100, duration_seconds=5.0,
+            codec="h264", width=1920, height=1080, fps=30.0, version=1,
+            qc_status=QCStatus.PASS, status=RenderStatus.COMPLETED,
+            progress_percent=100.0,
         )
         fresh_db.add(render)
         fresh_db.commit()
@@ -166,7 +168,8 @@ def test_render_cancellation(fresh_db):
                          db=fresh_db)
     assert resp.cancelled is True
     fresh_db.refresh(render)
-    assert render.qc_status == QCStatus.FAIL
+    assert render.status == RenderStatus.CANCELLED
+    assert resp.status == "CANCELLED"
 
 
 # ─── Post-render QC: all 11 checks ──────────────────────────────────────

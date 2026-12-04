@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import os
 import zipfile
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from app.agents.base import BaseAgent
 from app.agents.schemas import A11Output

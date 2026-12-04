@@ -21,11 +21,14 @@ the existing task; no duplicate work is done.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
+from sqlalchemy import or_, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db.models import (
     AgentOutput,
     Approval,
@@ -34,6 +37,10 @@ from app.db.models import (
     Event,
     Project,
     ProjectAsset,
+    QCStatus,
+    Render,
+    RenderStatus,
+    RightsState,
     Task,
     User,
 )
@@ -47,6 +54,30 @@ from app.workflow.stages import (
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+class OwnershipLostError(ValueError):
+    """The caller's task claim is no longer the active attempt."""
+
+
+class DomainBlockedError(ValueError):
+    """A schema-valid output failed a production domain interlock."""
+
+
+def _backoff_seconds(attempt: int) -> float:
+    settings = get_settings()
+    base = max(0.0, settings.TASK_RETRY_BACKOFF_BASE_SECONDS)
+    cap = max(0.0, settings.TASK_RETRY_BACKOFF_MAX_SECONDS)
+    if base == 0 or cap == 0:
+        return 0.0
+    return min(cap, base * (2 ** max(0, attempt - 1)))
+
+
+def _clear_claim(task: Task) -> None:
+    task.claimed_by = None
+    task.claim_token = None
+    task.claimed_at = None
+    task.heartbeat_at = None
 
 
 def _record_event(
@@ -168,7 +199,7 @@ def _dependency_tasks_satisfied(db: Session, task: Task) -> bool:
         latest = (
             db.query(Task)
             .filter(Task.project_id == task.project_id, Task.stage == int(dep_stage))
-            .order_by(Task.created_at.desc())
+            .order_by(Task.created_at.desc(), Task.id.desc())
             .first()
         )
         if latest is None:
@@ -179,11 +210,17 @@ def _dependency_tasks_satisfied(db: Session, task: Task) -> bool:
             if latest.status not in {TaskStatus.SUCCEEDED, TaskStatus.APPROVED}:
                 return False
             # Check for an APPROVE on this task's output.
-            artifact_version = latest.input_version or "default"
+            output = db.get(AgentOutput, latest.output_id) if latest.output_id else None
+            artifact_version = (
+                (output.artifact_version or output.input_version)
+                if output is not None
+                else latest.input_version
+            ) or "default"
             approval = (
                 db.query(Approval)
                 .filter(
                     Approval.project_id == task.project_id,
+                    Approval.approval_type == "final_rights_review",
                     Approval.artifact_ref == f"agent_outputs:{latest.output_id}",
                     Approval.artifact_version == artifact_version,
                     Approval.decision == ApprovalDecision.APPROVE,
@@ -215,25 +252,44 @@ def _approval_gate_satisfied(db: Session, task: Task) -> tuple[bool, str]:
     if stage not in APPROVAL_GATES:
         return True, "no gate"
     gated_stage = APPROVAL_GATES[stage]
-    # The artifact to approve is the latest SUCCEEDED task's output at `gated_stage`.
+    # Publish approval gates the package-approval gate; the underlying
+    # artifact is still the social publishing package output. Resolve one
+    # level so the exact package artifact/version is checked.
+    artifact_stage = gated_stage
+    if gated_stage in APPROVAL_GATES and APPROVAL_GATES[gated_stage] != gated_stage:
+        artifact_stage = APPROVAL_GATES[gated_stage]
     artifact_task = (
         db.query(Task)
         .filter(
             Task.project_id == task.project_id,
-            Task.stage == int(gated_stage),
-            Task.status == TaskStatus.SUCCEEDED,
+            Task.stage == int(artifact_stage),
+            Task.status.in_([TaskStatus.SUCCEEDED, TaskStatus.APPROVED]),
         )
-        .order_by(Task.created_at.desc())
+        .order_by(Task.created_at.desc(), Task.id.desc())
         .first()
     )
     if artifact_task is None or artifact_task.output_id is None:
-        return False, f"no approved artifact for stage {gated_stage.name}"
-    # Look for an APPROVE decision on that artifact version.
-    artifact_version = artifact_task.input_version or "default"
+        return False, f"no approved artifact for stage {artifact_stage.name}"
+    output = db.get(AgentOutput, artifact_task.output_id)
+    artifact_version = (
+        (output.artifact_version or output.input_version)
+        if output is not None
+        else artifact_task.input_version
+    ) or "default"
+    approval_type_by_gate = {
+        WorkflowStage.EDITING_PLAN_APPROVAL: "editing_plan",
+        WorkflowStage.COLOR_APPROVAL: "color_grade",
+        WorkflowStage.AUDIO_APPROVAL: "audio_mix",
+        WorkflowStage.FINAL_RIGHTS_REVIEW: "final_rights_review",
+        WorkflowStage.FINAL_RENDER_APPROVAL: "final_render",
+        WorkflowStage.PACKAGE_APPROVAL: "package",
+        WorkflowStage.PUBLISH_APPROVAL: "publish",
+    }
     approval = (
         db.query(Approval)
         .filter(
             Approval.project_id == task.project_id,
+            Approval.approval_type == approval_type_by_gate[stage],
             Approval.artifact_ref == f"agent_outputs:{artifact_task.output_id}",
             Approval.artifact_version == artifact_version,
             Approval.decision == ApprovalDecision.APPROVE,
@@ -264,8 +320,11 @@ def advance(db: Session, project_id: str) -> Dict[str, Any]:
 
     pending_tasks = (
         db.query(Task)
-        .filter(Task.project_id == project_id, Task.status == TaskStatus.PENDING)
-        .order_by(Task.stage.asc())
+        .filter(
+            Task.project_id == project_id,
+            Task.status.in_([TaskStatus.PENDING, TaskStatus.WAITING_APPROVAL]),
+        )
+        .order_by(Task.stage.asc(), Task.created_at.asc(), Task.id.asc())
         .all()
     )
 
@@ -320,6 +379,15 @@ def _transition_task(
     task.updated_at = _utcnow()
     if new_status == TaskStatus.RUNNING:
         task.heartbeat_at = _utcnow()
+    else:
+        # A claim token authorizes exactly one RUNNING attempt. Retain
+        # claimed_by/claimed_at as provenance, but invalidate the token as
+        # soon as the attempt leaves RUNNING.
+        task.claim_token = None
+        task.heartbeat_at = None
+        if new_status in {TaskStatus.PENDING, TaskStatus.QUEUED, TaskStatus.WAITING_APPROVAL}:
+            task.claimed_by = None
+            task.claimed_at = None
     _record_event(
         db,
         project_id=task.project_id,
@@ -333,35 +401,243 @@ def _transition_task(
 
 
 def start_task(db: Session, task_id: str, worker_id: str = "worker") -> Optional[Task]:
-    """A worker claims a QUEUED task. Transitions it to RUNNING.
+    """Atomically claim one QUEUED task for a new worker attempt.
 
-    Returns the Task if claimed, None if the task was already claimed by
-    another worker (race handled by the status check + the DB commit).
-
-    Atomicity: on PostgreSQL, the UPDATE ... WHERE status = 'QUEUED' is
-    atomic at the row level (the SELECT + UPDATE happens in one transaction).
-    On SQLite, the check_same_thread=False + the GIL make this safe for
-    single-process workers. For multi-process workers on SQLite, use the
-    WAL journal mode. For production, use PostgreSQL with SELECT FOR UPDATE.
+    The claim is a conditional UPDATE constrained by task ID, QUEUED
+    status, and retry availability. Exactly one concurrent caller can
+    transition the row to RUNNING. The returned task carries the unique
+    ``claim_token`` for this attempt.
     """
-    task = db.get(Task, task_id)
-    if task is None or task.status != TaskStatus.QUEUED:
+    now = _utcnow()
+    claim_token = uuid.uuid4().hex
+    stmt = (
+        update(Task)
+        .where(
+            Task.id == task_id,
+            Task.status == TaskStatus.QUEUED,
+            or_(Task.available_at.is_(None), Task.available_at <= now),
+        )
+        .values(
+            status=TaskStatus.RUNNING,
+            claimed_by=worker_id,
+            claim_token=claim_token,
+            claimed_at=now,
+            heartbeat_at=now,
+            available_at=None,
+            attempt_count=Task.attempt_count + 1,
+            updated_at=now,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    result = db.execute(stmt)
+    if result.rowcount != 1:
+        db.rollback()
         return None
-    _transition_task(db, task, TaskStatus.RUNNING, by=worker_id, reason="worker claimed")
+    db.expire_all()
+    task = db.get(Task, task_id)
+    if task is None:  # pragma: no cover - row was just updated
+        db.rollback()
+        return None
+    _record_event(
+        db,
+        project_id=task.project_id,
+        task_id=task.id,
+        event_type="task_transition",
+        from_state=TaskStatus.QUEUED.value,
+        to_state=TaskStatus.RUNNING.value,
+        by=worker_id,
+        reason=f"worker claimed attempt {task.attempt_count}",
+    )
     db.commit()
     db.refresh(task)
     return task
 
 
-def heartbeat(db: Session, task_id: str) -> bool:
-    """Update a RUNNING task's heartbeat timestamp."""
+def claim_next_task(
+    db: Session,
+    *,
+    worker_id: str,
+    agent_id: Optional[str] = None,
+) -> Optional[Task]:
+    """Claim the oldest available QUEUED task, retrying lost races."""
+    now = _utcnow()
+    query = db.query(Task.id).filter(
+        Task.status == TaskStatus.QUEUED,
+        Task.agent_id.isnot(None),
+        or_(Task.available_at.is_(None), Task.available_at <= now),
+    )
+    if agent_id is not None:
+        query = query.filter(Task.agent_id == agent_id)
+    candidate_ids = [
+        row[0]
+        for row in query.order_by(Task.updated_at.asc(), Task.created_at.asc(), Task.id.asc())
+        .limit(50)
+        .all()
+    ]
+    # Release the read transaction before conditional updates. This is
+    # particularly important for SQLite and for PostgreSQL row visibility.
+    db.rollback()
+    for task_id in candidate_ids:
+        claimed = start_task(db, task_id, worker_id=worker_id)
+        if claimed is not None:
+            return claimed
+    return None
+
+
+def heartbeat(
+    db: Session,
+    task_id: str,
+    *,
+    claim_token: Optional[str] = None,
+    worker_id: Optional[str] = None,
+) -> bool:
+    """Update a RUNNING task heartbeat only for its active claim."""
     task = db.get(Task, task_id)
     if task is None or task.status != TaskStatus.RUNNING:
         return False
-    task.heartbeat_at = _utcnow()
-    task.updated_at = _utcnow()
+    expected_token = claim_token if claim_token is not None else task.claim_token
+    if not expected_token:
+        return False
+    now = _utcnow()
+    stmt = (
+        update(Task)
+        .where(
+            Task.id == task_id,
+            Task.status == TaskStatus.RUNNING,
+            Task.claim_token == expected_token,
+        )
+        .values(heartbeat_at=now, updated_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if worker_id is not None:
+        stmt = stmt.where(Task.claimed_by == worker_id)
+    result = db.execute(stmt)
+    if result.rowcount != 1:
+        db.rollback()
+        return False
     db.commit()
     return True
+
+
+def release_task(
+    db: Session,
+    task_id: str,
+    *,
+    claim_token: str,
+    reason: str = "worker shutdown",
+    delay_seconds: float = 0.0,
+) -> bool:
+    """Conditionally release a RUNNING claim back to QUEUED.
+
+    Used for graceful shutdown after the grace period. A stale worker
+    cannot release a replacement attempt because the token must match.
+    """
+    task = db.get(Task, task_id)
+    if task is None:
+        return False
+    now = _utcnow()
+    available_at = now + timedelta(seconds=max(0.0, delay_seconds)) if delay_seconds else None
+    stmt = (
+        update(Task)
+        .where(
+            Task.id == task_id,
+            Task.status == TaskStatus.RUNNING,
+            Task.claim_token == claim_token,
+        )
+        .values(
+            status=TaskStatus.QUEUED,
+            claimed_by=None,
+            claim_token=None,
+            claimed_at=None,
+            heartbeat_at=None,
+            available_at=available_at,
+            updated_at=now,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    result = db.execute(stmt)
+    if result.rowcount != 1:
+        db.rollback()
+        return False
+    _record_event(
+        db,
+        project_id=task.project_id,
+        task_id=task_id,
+        event_type="task_transition",
+        from_state=TaskStatus.RUNNING.value,
+        to_state=TaskStatus.QUEUED.value,
+        by="worker",
+        reason=reason,
+    )
+    db.commit()
+    return True
+
+
+def _domain_block_reason(task: Task, output_json: Dict[str, Any]) -> Optional[str]:
+    """Return a production interlock reason for schema-valid bad output."""
+    stage = WorkflowStage(task.stage)
+    if stage in {WorkflowStage.PRE_RENDER_QC, WorkflowStage.POST_RENDER_QC}:
+        if output_json.get("qc_status") == "FAIL":
+            return "QC FAIL blocks downstream workflow"
+        if output_json.get("delivery_readiness") == "NOT_READY":
+            return "QC delivery readiness is NOT_READY"
+    if stage in {WorkflowStage.RIGHTS_INTAKE, WorkflowStage.FINAL_RIGHTS_REVIEW}:
+        report = output_json.get("rights_report") or []
+        states = {
+            str(item.get("rights_state", "")).upper()
+            for item in report
+            if isinstance(item, dict)
+        }
+        if "BLOCKED" in states:
+            return "BLOCKED rights block downstream workflow"
+        if stage == WorkflowStage.FINAL_RIGHTS_REVIEW and "PENDING" in states:
+            return "PENDING rights block final rights approval"
+    if stage in {WorkflowStage.MEDIA_SCAN, WorkflowStage.FOOTAGE_ANALYSIS}:
+        inventory = output_json.get("media_inventory") or []
+        usable = [
+            item
+            for item in inventory
+            if isinstance(item, dict)
+            and float(((item.get("duration_seconds") or {}).get("value") or 0)) > 0
+            and not item.get("duplicate_of")
+        ]
+        if not usable:
+            return "no usable media inventory"
+    if stage == WorkflowStage.EDITING_PLAN and not (output_json.get("shots") or []):
+        return "editing plan contains no shots"
+    if stage == WorkflowStage.AUDIO:
+        audio_qc = output_json.get("audio_qc") or {}
+        if isinstance(audio_qc, dict) and audio_qc.get("status") == "SKIPPED":
+            return "audio stage was skipped"
+    if stage in {WorkflowStage.SOCIAL_PUBLISHING_PACKAGE, WorkflowStage.PUBLISHING_OR_MANUAL}:
+        if not (output_json.get("platform_packages") or []):
+            return "publishing package contains no platform packages"
+        if not output_json.get("manual_delivery_path"):
+            return "manual delivery package was not produced"
+    if stage == WorkflowStage.COLOR and not output_json.get("color_correction_plan"):
+        return "color plan is empty"
+    if stage == WorkflowStage.FUSION and not output_json.get("fusion_workflow"):
+        return "fusion plan is empty"
+    if stage == WorkflowStage.THUMBNAIL:
+        thumbnails = output_json.get("thumbnails") or []
+        if len(thumbnails) != 3:
+            return "thumbnail stage must produce exactly three variations"
+        if any(not isinstance(item, dict) or item.get("error") for item in thumbnails):
+            return "thumbnail generation reported an error"
+    if stage == WorkflowStage.SEO:
+        if not output_json.get("titles") or not output_json.get("description"):
+            return "SEO package is incomplete"
+    if stage == WorkflowStage.RENDER:
+        report = output_json.get("final_report") or {}
+        if report.get("render_status") != RenderStatus.COMPLETED.value:
+            return "render stage did not produce a verified completed render"
+        if not report.get("render_id") or not report.get("sha256"):
+            return "render stage output lacks verified render metadata"
+    if stage == WorkflowStage.FINAL_DELIVERY:
+        report = output_json.get("final_report") or {}
+        if not report.get("delivery_report_path") or not report.get("delivery_zip_path"):
+            return "final delivery report/ZIP was not produced"
+    return None
 
 
 def complete_task(
@@ -371,34 +647,41 @@ def complete_task(
     output_json: Dict[str, Any],
     agent_id: str,
     config_version: str,
-    input_version: str = "default",
+    input_version: Optional[str] = None,
     prompt_tokens: int = 0,
     completion_tokens: int = 0,
     cost_usd: float = 0.0,
     validation_status: str = "VALID",
+    claim_token: Optional[str] = None,
 ) -> Task:
-    """Record a task's successful output and transition it to SUCCEEDED.
+    """Record an output for the active claim and transition the task.
 
-    Also creates the downstream tasks for the next stage(s) so that
-    `advance()` can pick them up.
+    Production worker/HTTP callers must pass ``claim_token``. The optional
+    token preserves trusted in-process callers and older tests, while the
+    conditional ownership check prevents a recovered worker from completing
+    a replacement attempt when it presents its old token.
 
-    If the stage is an approval gate's upstream (e.g. EDITING_PLAN feeds
-    EDITING_PLAN_APPROVAL), the approval-gate task is created in PENDING
-    state and will move to WAITING_APPROVAL on the next `advance()`.
+    Domain failures are stored for owner review but transition to BLOCKED
+    and do not create downstream work.
     """
     task = db.get(Task, task_id)
     if task is None:
         raise ValueError(f"task {task_id} not found")
     if task.status != TaskStatus.RUNNING:
         raise ValueError(f"task {task_id} is not RUNNING (is {task.status.value})")
+    if claim_token is not None and task.claim_token != claim_token:
+        raise OwnershipLostError(f"task {task_id} claim ownership was lost")
+    if task.agent_id is not None and agent_id != task.agent_id:
+        raise ValueError(f"agent_id mismatch for task {task_id}: {agent_id} != {task.agent_id}")
 
-    # Commit the agent output.
+    effective_input_version = input_version or task.input_version or "default"
     output = AgentOutput(
         project_id=task.project_id,
         task_id=task.id,
         agent_id=agent_id,
         config_version=config_version,
-        input_version=input_version,
+        input_version=effective_input_version,
+        artifact_version=effective_input_version,
         output_json=output_json,
         validation_status=validation_status,
         prompt_tokens=prompt_tokens,
@@ -406,16 +689,108 @@ def complete_task(
         cost_usd=cost_usd,
     )
     db.add(output)
-    db.flush()  # populate output.id
+    db.flush()
 
-    task.output_id = output.id
-    task.input_version = input_version
-    task.cost_usd += cost_usd
-    _transition_task(db, task, TaskStatus.SUCCEEDED, by=agent_id, reason="output committed")
-
-    # Create the next-stage tasks.
-    _create_downstream_tasks(db, task)
-
+    # Re-check ownership in the same transaction before committing. The
+    # conditional update also prevents a concurrent reaper/reclaim from
+    # being overwritten by this completion.
+    now = _utcnow()
+    block_reason = _domain_block_reason(task, output_json)
+    new_status = TaskStatus.BLOCKED if block_reason else TaskStatus.SUCCEEDED
+    stmt = (
+        update(Task)
+        .where(Task.id == task_id, Task.status == TaskStatus.RUNNING)
+        .values(
+            status=new_status,
+            output_id=output.id,
+            input_version=effective_input_version,
+            cost_usd=Task.cost_usd + cost_usd,
+            error=block_reason,
+            claim_token=None,
+            heartbeat_at=None,
+            available_at=None,
+            updated_at=now,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if claim_token is not None:
+        stmt = stmt.where(Task.claim_token == claim_token)
+    result = db.execute(stmt)
+    if result.rowcount != 1:
+        db.rollback()
+        raise OwnershipLostError(f"task {task_id} claim ownership was lost")
+    db.expire_all()
+    task = db.get(Task, task_id)
+    _record_event(
+        db,
+        project_id=task.project_id,
+        task_id=task.id,
+        event_type="task_transition",
+        from_state=TaskStatus.RUNNING.value,
+        to_state=new_status.value,
+        by=agent_id,
+        reason=block_reason or "output committed",
+    )
+    if block_reason:
+        db.add(
+            Error(
+                project_id=task.project_id,
+                task_id=task.id,
+                error_type="domain_blocked",
+                message=block_reason,
+                context={"stage": task.stage, "agent_id": agent_id, "output_id": output.id},
+                retry_count=task.retry_count,
+            )
+        )
+        project = db.get(Project, task.project_id)
+        if project is not None:
+            _refresh_project_status(db, project)
+    else:
+        _create_downstream_tasks(db, task)
+    # Persist authoritative rights states and render QC status in the same
+    # transaction as the agent output. Downstream render validation reads
+    # both the report and the asset/render rows.
+    stage = WorkflowStage(task.stage)
+    if stage in {WorkflowStage.RIGHTS_INTAKE, WorkflowStage.FINAL_RIGHTS_REVIEW}:
+        for item in output_json.get("rights_report") or []:
+            if not isinstance(item, dict):
+                continue
+            try:
+                state = RightsState(str(item.get("rights_state", "")).upper())
+            except ValueError:
+                continue
+            asset = (
+                db.query(ProjectAsset)
+                .filter(
+                    ProjectAsset.project_id == task.project_id,
+                    ProjectAsset.file_path == item.get("asset_ref"),
+                )
+                .first()
+            )
+            if asset is not None:
+                asset.rights_state = state
+                if item.get("evidence_pointer"):
+                    asset.evidence_pointer = item["evidence_pointer"]
+    if stage == WorkflowStage.POST_RENDER_QC:
+        metadata = output_json.get("render_metadata") or {}
+        render = None
+        if isinstance(metadata, dict) and metadata.get("render_id"):
+            render = db.get(Render, metadata["render_id"])
+        if render is None:
+            render = (
+                db.query(Render)
+                .filter(
+                    Render.project_id == task.project_id,
+                    Render.status == RenderStatus.COMPLETED,
+                )
+                .order_by(Render.version.desc(), Render.id.desc())
+                .first()
+            )
+        if render is not None and render.project_id == task.project_id:
+            try:
+                render.qc_status = QCStatus(str(output_json.get("qc_status", "")).upper())
+            except ValueError:
+                pass
     db.commit()
     db.refresh(task)
     return task
@@ -485,17 +860,67 @@ def fail_task(
     message: str,
     context: Optional[Dict[str, Any]] = None,
     agent_id: str = "system",
-    max_retries: int = 3,
+    max_retries: Optional[int] = None,
+    claim_token: Optional[str] = None,
+    retryable: bool = True,
 ) -> Task:
-    """Record a task failure. Retry with backoff or move to FAILED/NEEDS_REVIEW.
+    """Record failure for the active RUNNING claim.
 
-    After `max_retries` failed attempts the task moves to FAILED.
-    After 2 failed *correction* rounds (owner-requested CHANGES → re-run →
-    fail again), the task moves to NEEDS_REVIEW.
+    Retryable failures return to QUEUED with exponential backoff through
+    ``available_at``. Non-retryable/input/domain failures require review.
+    A stale worker presenting an old claim token cannot fail the
+    replacement attempt, and terminal tasks cannot be requeued by failure.
     """
     task = db.get(Task, task_id)
     if task is None:
         raise ValueError(f"task {task_id} not found")
+    if task.status != TaskStatus.RUNNING:
+        raise ValueError(f"task {task_id} is not RUNNING (is {task.status.value})")
+    if claim_token is not None and task.claim_token != claim_token:
+        raise OwnershipLostError(f"task {task_id} claim ownership was lost")
+
+    settings = get_settings()
+    effective_max_retries = max_retries if max_retries is not None else settings.MAX_RETRIES
+    new_retry_count = task.retry_count + 1
+    if not retryable:
+        new_status = TaskStatus.NEEDS_REVIEW
+        available_at = None
+        reason = f"non-retryable failure: {error_type}"
+    elif new_retry_count < effective_max_retries:
+        new_status = TaskStatus.QUEUED
+        delay = _backoff_seconds(new_retry_count)
+        available_at = _utcnow() + timedelta(seconds=delay) if delay else None
+        reason = f"retry {new_retry_count}/{effective_max_retries} after {delay:g}s backoff"
+    else:
+        new_status = (
+            TaskStatus.NEEDS_REVIEW if task.correction_count >= 2 else TaskStatus.FAILED
+        )
+        available_at = None
+        reason = "retries exhausted"
+
+    now = _utcnow()
+    stmt = (
+        update(Task)
+        .where(Task.id == task_id, Task.status == TaskStatus.RUNNING)
+        .values(
+            status=new_status,
+            retry_count=new_retry_count,
+            error=f"{error_type}: {message}",
+            claimed_by=None,
+            claim_token=None,
+            claimed_at=None,
+            heartbeat_at=None,
+            available_at=available_at,
+            updated_at=now,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if claim_token is not None:
+        stmt = stmt.where(Task.claim_token == claim_token)
+    result = db.execute(stmt)
+    if result.rowcount != 1:
+        db.rollback()
+        raise OwnershipLostError(f"task {task_id} claim ownership was lost")
 
     db.add(
         Error(
@@ -504,28 +929,50 @@ def fail_task(
             error_type=error_type,
             message=message,
             context=context,
-            retry_count=task.retry_count,
+            retry_count=new_retry_count,
         )
     )
-
-    task.retry_count += 1
-    if task.retry_count < max_retries:
-        # Retry: back to QUEUED.
-        _transition_task(db, task, TaskStatus.QUEUED, by=agent_id, reason=f"retry {task.retry_count}/{max_retries}")
-    else:
-        # Exhausted retries → FAILED.
-        if task.correction_count >= 2:
-            _transition_task(db, task, TaskStatus.NEEDS_REVIEW, by=agent_id, reason="2 failed correction rounds")
-        else:
-            _transition_task(db, task, TaskStatus.FAILED, by=agent_id, reason="retries exhausted")
-        task.error = f"{error_type}: {message}"
-    # Refresh the project status so it reflects the FAILED/NEEDS_REVIEW task.
+    _record_event(
+        db,
+        project_id=task.project_id,
+        task_id=task.id,
+        event_type="task_transition",
+        from_state=TaskStatus.RUNNING.value,
+        to_state=new_status.value,
+        by=agent_id,
+        reason=reason,
+    )
+    db.expire_all()
+    task = db.get(Task, task_id)
     project = db.get(Project, task.project_id)
     if project is not None:
         _refresh_project_status(db, project)
     db.commit()
     db.refresh(task)
     return task
+
+
+def block_task(
+    db: Session,
+    task_id: str,
+    *,
+    error_type: str,
+    message: str,
+    context: Optional[Dict[str, Any]] = None,
+    agent_id: str = "system",
+    claim_token: Optional[str] = None,
+) -> Task:
+    """Move an active claim to BLOCKED without retrying identical input."""
+    return fail_task(
+        db,
+        task_id,
+        error_type=error_type,
+        message=message,
+        context=context,
+        agent_id=agent_id,
+        claim_token=claim_token,
+        retryable=False,
+    )
 
 
 def record_approval(
@@ -539,14 +986,107 @@ def record_approval(
     comments: Optional[str] = None,
     decided_by: Optional[int] = None,
 ) -> Approval:
-    """Record an owner approval decision on an artifact version.
+    """Record an owner decision for an exact artifact version.
 
-    APPROVE → the gate task transitions to APPROVED and downstream tasks
-    are created/advanced.
-    REQUEST_CHANGES → the upstream agent task is moved to CHANGES_REQUESTED
-    and will be re-run with a new input version when the owner re-approves.
-    REJECT → the upstream task is REJECTED (terminal unless re-opened).
+    Identical concurrent decisions are idempotent: the database unique
+    constraint and gate-row lock ensure only one approval/downstream
+    transition wins. The artifact must belong to the project and its
+    recorded version must match the decision.
     """
+    gate_stage_map = {
+        "editing_plan": WorkflowStage.EDITING_PLAN_APPROVAL,
+        "color_grade": WorkflowStage.COLOR_APPROVAL,
+        "audio_mix": WorkflowStage.AUDIO_APPROVAL,
+        "final_rights_review": WorkflowStage.FINAL_RIGHTS_REVIEW,
+        "final_render": WorkflowStage.FINAL_RENDER_APPROVAL,
+        "package": WorkflowStage.PACKAGE_APPROVAL,
+        "publish": WorkflowStage.PUBLISH_APPROVAL,
+    }
+    gate_stage = gate_stage_map.get(approval_type)
+    if gate_stage is None:
+        raise ValueError(f"unknown approval_type {approval_type!r}")
+    if db.get(Project, project_id) is None:
+        raise ValueError(f"project {project_id} not found")
+
+    existing = (
+        db.query(Approval)
+        .filter(
+            Approval.project_id == project_id,
+            Approval.approval_type == approval_type,
+            Approval.artifact_ref == artifact_ref,
+            Approval.artifact_version == artifact_version,
+            Approval.decision == decision,
+        )
+        .first()
+    )
+    if existing is not None:
+        return existing
+
+    # Validate agent-output artifacts. Publish approval historically
+    # references the package-approval artifact, which is also represented
+    # as an agent_outputs row in the workflow tests/service layer.
+    if artifact_ref.startswith("agent_outputs:"):
+        try:
+            output_id = int(artifact_ref.split(":", 1)[1])
+        except (IndexError, ValueError) as exc:
+            raise ValueError(f"invalid artifact_ref {artifact_ref!r}") from exc
+        output = db.get(AgentOutput, output_id)
+        if output is None or output.project_id != project_id:
+            raise ValueError("approval artifact does not belong to project")
+        recorded_version = output.artifact_version or output.input_version or "default"
+        if recorded_version != artifact_version:
+            raise ValueError(
+                f"approval artifact version mismatch: {artifact_version!r} != {recorded_version!r}"
+            )
+        if decision == ApprovalDecision.APPROVE:
+            output_json = output.output_json or {}
+            if output_json.get("qc_status") == "FAIL":
+                raise DomainBlockedError("cannot approve a QC FAIL artifact")
+            rights_report = output_json.get("rights_report") or []
+            rights_states = {
+                str(item.get("rights_state", "")).upper()
+                for item in rights_report
+                if isinstance(item, dict)
+            }
+            if approval_type == "final_rights_review" and rights_states & {"PENDING", "BLOCKED"}:
+                raise DomainBlockedError("cannot approve final rights with PENDING/BLOCKED assets")
+
+    gate_query = (
+        db.query(Task)
+        .filter(Task.project_id == project_id, Task.stage == int(gate_stage))
+        .order_by(Task.created_at.desc(), Task.id.desc())
+    )
+    # PostgreSQL row lock serializes concurrent decisions. SQLite has no
+    # equivalent syntax; its unique constraint still prevents duplicates.
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        gate_query = gate_query.with_for_update()
+    gate_task = gate_query.first()
+    if gate_task is None:
+        raise ValueError(f"approval gate {gate_stage.name} does not exist for project")
+    if gate_task.status == TaskStatus.APPROVED and decision == ApprovalDecision.APPROVE:
+        # Another transaction may have won after the existing-row check.
+        existing = (
+            db.query(Approval)
+            .filter(
+                Approval.project_id == project_id,
+                Approval.approval_type == approval_type,
+                Approval.artifact_ref == artifact_ref,
+                Approval.artifact_version == artifact_version,
+                Approval.decision == decision,
+            )
+            .first()
+        )
+        if existing is not None:
+            return existing
+    if gate_task.status not in {
+        TaskStatus.PENDING,
+        TaskStatus.WAITING_APPROVAL,
+        TaskStatus.SUCCEEDED,  # final-rights self-gate
+    }:
+        raise ValueError(
+            f"approval gate {gate_stage.name} is {gate_task.status.value}, not awaiting a decision"
+        )
+
     approval = Approval(
         project_id=project_id,
         approval_type=approval_type,
@@ -557,51 +1097,64 @@ def record_approval(
         decided_by=decided_by,
     )
     db.add(approval)
-    db.flush()
-
-    # Find the gate task for this approval type and transition it.
-    # The gate stage is the stage whose name matches the approval_type suffix.
-    gate_stage_map = {
-        "editing_plan": WorkflowStage.EDITING_PLAN_APPROVAL,
-        "color_grade": WorkflowStage.COLOR_APPROVAL,         # Gap A
-        "audio_mix": WorkflowStage.AUDIO_APPROVAL,           # Gap A
-        "final_rights_review": WorkflowStage.FINAL_RIGHTS_REVIEW,
-        "final_render": WorkflowStage.FINAL_RENDER_APPROVAL,
-        "package": WorkflowStage.PACKAGE_APPROVAL,
-        "publish": WorkflowStage.PUBLISH_APPROVAL,
-    }
-    gate_stage = gate_stage_map.get(approval_type)
-    if gate_stage is not None:
-        gate_task = (
-            db.query(Task)
-            .filter(Task.project_id == project_id, Task.stage == int(gate_stage))
-            .order_by(Task.created_at.desc())
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        existing = (
+            db.query(Approval)
+            .filter(
+                Approval.project_id == project_id,
+                Approval.approval_type == approval_type,
+                Approval.artifact_ref == artifact_ref,
+                Approval.artifact_version == artifact_version,
+                Approval.decision == decision,
+            )
             .first()
         )
-        if gate_task is not None:
-            gate_task.approval_id = approval.id
-            if decision == ApprovalDecision.APPROVE:
-                _transition_task(db, gate_task, TaskStatus.APPROVED, by=str(decided_by), reason="owner approved")
-                # The gate is satisfied → create the downstream task(s) that
-                # depend on this gate stage (e.g. EDITING_PLAN_APPROVAL → RESOLVE_TIMELINE).
-                _create_downstream_tasks(db, gate_task)
-            elif decision == ApprovalDecision.REQUEST_CHANGES:
-                _transition_task(db, gate_task, TaskStatus.CHANGES_REQUESTED, by=str(decided_by), reason="owner requested changes")
-                # Re-open the upstream agent task for a new version.
-                _supersede_upstream(db, gate_task, gate_stage)
-            elif decision == ApprovalDecision.REJECT:
-                _transition_task(db, gate_task, TaskStatus.REJECTED, by=str(decided_by), reason="owner rejected")
+        if existing is not None:
+            return existing
+        raise
+
+    gate_task.approval_id = approval.id
+    if decision == ApprovalDecision.APPROVE:
+        _transition_task(db, gate_task, TaskStatus.APPROVED, by=str(decided_by), reason="owner approved")
+        _create_downstream_tasks(db, gate_task)
+    elif decision == ApprovalDecision.REQUEST_CHANGES:
+        _transition_task(
+            db, gate_task, TaskStatus.CHANGES_REQUESTED, by=str(decided_by), reason="owner requested changes"
+        )
+        _supersede_upstream(db, gate_task, gate_stage)
+    elif decision == ApprovalDecision.REJECT:
+        _transition_task(db, gate_task, TaskStatus.REJECTED, by=str(decided_by), reason="owner rejected")
 
     _record_event(
         db,
         project_id=project_id,
-        task_id=gate_task.id if gate_stage and gate_task else None,
+        task_id=gate_task.id,
         event_type="approval",
         to_state=decision.value,
         by=str(decided_by) if decided_by else "owner",
         reason=comments,
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing = (
+            db.query(Approval)
+            .filter(
+                Approval.project_id == project_id,
+                Approval.approval_type == approval_type,
+                Approval.artifact_ref == artifact_ref,
+                Approval.artifact_version == artifact_version,
+                Approval.decision == decision,
+            )
+            .first()
+        )
+        if existing is not None:
+            return existing
+        raise
     db.refresh(approval)
     return approval
 
@@ -670,26 +1223,41 @@ def _supersede_upstream(db: Session, gate_task: Task, gate_stage: WorkflowStage)
 
 
 def _refresh_project_status(db: Session, project: Project) -> None:
-    """Compute the project's rollup status from its task states.
+    """Compute project rollup from the latest task for each stage.
 
-    This is a best-effort rollup for the dashboard. The authoritative state
-    is always the individual task rows.
+    Historical failed/superseded attempts do not permanently fail a project
+    after a correction succeeds. Approved gates count as complete.
     """
-    tasks = db.query(Task).filter(Task.project_id == project.id).all()
+    tasks = (
+        db.query(Task)
+        .filter(Task.project_id == project.id)
+        .order_by(Task.stage.asc(), Task.created_at.asc(), Task.id.asc())
+        .all()
+    )
     if not tasks:
         return
-    statuses = {t.status for t in tasks}
-    if TaskStatus.FAILED in statuses or TaskStatus.REJECTED in statuses:
+    latest_by_stage: Dict[int, Task] = {}
+    for task in tasks:
+        latest_by_stage[task.stage] = task
+    latest = list(latest_by_stage.values())
+    statuses = {t.status for t in latest}
+    final_delivery = latest_by_stage.get(int(WorkflowStage.FINAL_DELIVERY))
+    if final_delivery is not None and final_delivery.status in {
+        TaskStatus.SUCCEEDED,
+        TaskStatus.APPROVED,
+    }:
+        project.status = ProjectStatus.COMPLETED
+    elif TaskStatus.FAILED in statuses or TaskStatus.REJECTED in statuses:
         project.status = ProjectStatus.FAILED
     elif TaskStatus.NEEDS_REVIEW in statuses or TaskStatus.BLOCKED in statuses:
         project.status = ProjectStatus.NEEDS_REVIEW
-    elif all(t.status == TaskStatus.SUCCEEDED for t in tasks):
+    elif latest and all(
+        t.status in {TaskStatus.SUCCEEDED, TaskStatus.APPROVED} for t in latest
+    ) and len(latest_by_stage) == len(WorkflowStage):
         project.status = ProjectStatus.COMPLETED
-    elif any(t.status == TaskStatus.RUNNING for t in tasks):
-        # Use the highest RUNNING stage to reflect progress.
-        running = max((t for t in tasks if t.status == TaskStatus.RUNNING), key=lambda t: t.stage)
+    elif any(t.status == TaskStatus.RUNNING for t in latest):
+        running = max((t for t in latest if t.status == TaskStatus.RUNNING), key=lambda t: t.stage)
         stage = WorkflowStage(running.stage)
-        # Map stage to a project status if possible.
         stage_to_proj = {
             WorkflowStage.MEDIA_SCAN: ProjectStatus.MEDIA_RECEIVED,
             WorkflowStage.FOOTAGE_ANALYSIS: ProjectStatus.ANALYZING,
@@ -705,6 +1273,5 @@ def _refresh_project_status(db: Session, project: Project) -> None:
             WorkflowStage.PUBLISHING_OR_MANUAL: ProjectStatus.PUBLISHED,
         }
         project.status = stage_to_proj.get(stage, project.status)
-    elif any(t.status == TaskStatus.WAITING_APPROVAL for t in tasks):
+    elif any(t.status == TaskStatus.WAITING_APPROVAL for t in latest):
         project.status = ProjectStatus.READY_FOR_APPROVAL
-    # else: leave as-is (CREATED or whatever it was).

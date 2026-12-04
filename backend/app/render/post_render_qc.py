@@ -56,18 +56,21 @@ def _ffprobe(file_path: str) -> Dict[str, Any]:
     return _run_ffprobe(file_path)
 
 
-def _detect_black_frames(file_path: str, threshold_db: float = -40.0, min_duration_s: float = 0.5) -> List[Dict[str, float]]:
+def _detect_black_frames(file_path: str, pixel_threshold: float = 0.10, min_duration_s: float = 0.5) -> Optional[List[Dict[str, float]]]:
     """Detect black-frame ranges with ffmpeg blackdetect."""
     cmd = [
         "ffmpeg", "-i", file_path, "-vf",
-        f"blackdetect=d={min_duration_s}:pix_th={threshold_db}",
+        f"blackdetect=d={min_duration_s}:pix_th={pixel_threshold}",
         "-f", "null", "-",
     ]
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
     except Exception as exc:  # noqa: BLE001
         logger.warning(f"blackdetect failed: {exc!r}")
-        return []
+        return None
+    if result.returncode != 0:
+        logger.warning(f"blackdetect exited {result.returncode}: {result.stderr[-500:]}")
+        return None
     black_ranges: List[Dict[str, float]] = []
     for line in result.stderr.splitlines():
         if "black_start:" in line and "black_end:" in line:
@@ -80,7 +83,7 @@ def _detect_black_frames(file_path: str, threshold_db: float = -40.0, min_durati
     return black_ranges
 
 
-def _detect_freeze_frames(file_path: str, threshold_db: float = -40.0, min_duration_s: float = 0.5) -> List[Dict[str, float]]:
+def _detect_freeze_frames(file_path: str, threshold_db: float = -40.0, min_duration_s: float = 0.5) -> Optional[List[Dict[str, float]]]:
     """Detect frozen-frame ranges with ffmpeg freezedetect."""
     cmd = [
         "ffmpeg", "-i", file_path, "-vf",
@@ -91,7 +94,10 @@ def _detect_freeze_frames(file_path: str, threshold_db: float = -40.0, min_durat
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
     except Exception as exc:  # noqa: BLE001
         logger.warning(f"freezedetect failed: {exc!r}")
-        return []
+        return None
+    if result.returncode != 0:
+        logger.warning(f"freezedetect exited {result.returncode}: {result.stderr[-500:]}")
+        return None
     freeze_ranges: List[Dict[str, float]] = []
     starts: List[float] = []
     ends: List[float] = []
@@ -266,16 +272,22 @@ def post_render_qc(
 
     # 8) Black frames.
     black_ranges = _detect_black_frames(file_path)
-    black_ok = len(black_ranges) == 0
-    checks.append(_qc("black_frames", "ffmpeg", len(black_ranges), 0, black_ok, f"{len(black_ranges)} black range(s)"))
-    if not black_ok:
+    black_ok = black_ranges is not None and len(black_ranges) == 0
+    black_measured = len(black_ranges) if black_ranges is not None else "detector_error"
+    checks.append(_qc("black_frames", "ffmpeg", black_measured, 0, black_ok, f"{black_measured} black range(s)"))
+    if black_ranges is None:
+        technical_errors.append("black-frame detector failed")
+    elif not black_ok:
         technical_errors.append(f"{len(black_ranges)} black-frame range(s) detected")
 
     # 9) Freeze frames.
     freeze_ranges = _detect_freeze_frames(file_path)
-    freeze_ok = len(freeze_ranges) == 0
-    checks.append(_qc("freeze_frames", "ffmpeg", len(freeze_ranges), 0, freeze_ok, f"{len(freeze_ranges)} freeze range(s)"))
-    if not freeze_ok:
+    freeze_ok = freeze_ranges is not None and len(freeze_ranges) == 0
+    freeze_measured = len(freeze_ranges) if freeze_ranges is not None else "detector_error"
+    checks.append(_qc("freeze_frames", "ffmpeg", freeze_measured, 0, freeze_ok, f"{freeze_measured} freeze range(s)"))
+    if freeze_ranges is None:
+        technical_errors.append("freeze-frame detector failed")
+    elif not freeze_ok:
         technical_errors.append(f"{len(freeze_ranges)} freeze-frame range(s) detected")
 
     # 10) Render completion — first/middle/last frames non-black.
@@ -324,13 +336,25 @@ def post_render_qc(
 
     # Final QC status.
     failed = [c for c in checks if not c["passed"]]
-    hard_fail_checks = {"file_exists", "ffprobe_readable", "resolution", "frame_rate", "render_complete", "corrupt_file"}
-    has_hard_fail = any(c["name"] in hard_fail_checks and not c["passed"] for c in checks)
-    has_warn = any("WARN" in (c.get("detail") or "") for c in checks)
+    hard_fail_checks = {
+        "file_exists", "ffprobe_readable", "resolution", "frame_rate",
+        "aspect_ratio", "duration", "audio_sync", "render_complete",
+        "corrupt_file", "loudness_lufs", "true_peak_dbtp",
+    }
+    # A loudness target explicitly classified FAIL by the audio engine is
+    # also a hard failure; WARN remains a warning.
+    loudness_target_failed = any(
+        c["name"] == "loudness_within_target" and c.get("detail") == "FAIL"
+        for c in checks
+    )
+    has_hard_fail = loudness_target_failed or any(
+        c["name"] in hard_fail_checks and not c["passed"] for c in checks
+    )
+    has_warn = bool(failed) or any("WARN" in (c.get("detail") or "") for c in checks)
     if has_hard_fail:
         qc_status = "FAIL"
         delivery_readiness = "NOT_READY"
-    elif has_warn or any("WARN" in (c.get("detail") or "") for c in checks):
+    elif has_warn:
         qc_status = "PASS_WITH_WARNINGS"
         delivery_readiness = "READY"
     else:

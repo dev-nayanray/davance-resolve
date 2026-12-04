@@ -21,6 +21,71 @@ from app.workflow.states import TaskStatus
 from app.workflow.stages import WorkflowStage
 
 
+def _media_output(agent_id="A02"):
+    return {
+        "agent_id": agent_id,
+        "schema_version": "0.1.0",
+        "summary": "analyzed",
+        "warnings": [],
+        "media_inventory": [
+            {
+                "file_path": "/project/02_Raw_Footage/clip.mp4",
+                "sha256": "a" * 64,
+                "duration_seconds": {"value": 5.0, "source": "ffprobe"},
+                "width": {"value": 640, "source": "ffprobe"},
+                "height": {"value": 360, "source": "ffprobe"},
+                "frame_rate": {"value": 30.0, "source": "ffprobe"},
+                "audio_tracks": {"value": 1, "source": "ffprobe"},
+                "mime": {"value": "video/mp4", "source": "ffprobe"},
+                "duplicate_of": None,
+            }
+        ],
+        "footage_summary": "ok",
+        "recommended_editing_sections": [],
+    }
+
+
+def _rights_output():
+    return {
+        "agent_id": "A08",
+        "schema_version": "0.1.0",
+        "summary": "rights cleared",
+        "warnings": [],
+        "rights_report": [
+            {
+                "asset_ref": "/project/02_Raw_Footage/clip.mp4",
+                "rights_state": "CLEARED",
+                "license_type": "owner-owned",
+                "evidence_pointer": "/project/12_License_Evidence/owner.txt",
+                "attribution_required": False,
+            }
+        ],
+        "attribution_list": [],
+        "copyright_risk_status": "LOW",
+    }
+
+
+def _editing_output():
+    return {
+        "agent_id": "A03",
+        "schema_version": "0.1.0",
+        "summary": "plan ready",
+        "warnings": [],
+        "editing_blueprint": {"structure": "hook-main-close", "target_duration": 5},
+        "shots": [
+            {
+                "shot_id": "shot_1",
+                "source_file_id": "a" * 64,
+                "in_point_seconds": 0.0,
+                "out_point_seconds": 5.0,
+                "role": "A-roll",
+            }
+        ],
+        "timeline_structure": {"tracks": ["V1", "A1"]},
+        "scene_timing": {"main": 5},
+    }
+
+
 def test_create_project_makes_first_task_pending(db):
     """Creating a project creates exactly one PENDING task at stage 1."""
     project = machine.create_project(
@@ -131,7 +196,7 @@ def test_approval_gate_blocks_until_owner_approves(db):
         machine.complete_task(
             db,
             t.id,
-            output_json={"agent_id": t.agent_id, "summary": "done"},
+            output_json=_media_output() if stage_num == int(WorkflowStage.MEDIA_SCAN) else _rights_output(),
             agent_id=t.agent_id,
             config_version="0.1.0",
             input_version="v1",
@@ -143,15 +208,7 @@ def test_approval_gate_blocks_until_owner_approves(db):
     machine.complete_task(
         db,
         s4.id,
-        output_json={
-            "agent_id": "A02",
-            "schema_version": "0.1.0",
-            "summary": "analyzed",
-            "warnings": [],
-            "media_inventory": [],
-            "footage_summary": "ok",
-            "recommended_editing_sections": [],
-        },
+output_json=_media_output(),
         agent_id="A02",
         config_version="0.1.0",
         input_version="v1",
@@ -163,16 +220,7 @@ def test_approval_gate_blocks_until_owner_approves(db):
     machine.complete_task(
         db,
         s5.id,
-        output_json={
-            "agent_id": "A03",
-            "schema_version": "0.1.0",
-            "summary": "plan ready",
-            "warnings": [],
-            "editing_blueprint": {},
-            "shots": [],
-            "timeline_structure": {},
-            "scene_timing": {},
-        },
+output_json=_editing_output(),
         agent_id="A03",
         config_version="0.1.0",
         input_version="v1",
@@ -226,7 +274,7 @@ def test_request_changes_supersedes_downstream(db):
         machine.start_task(db, t.id)
         machine.complete_task(
             db, t.id,
-            output_json={"agent_id": t.agent_id, "summary": "done"},
+            output_json=_media_output() if stage_num == int(WorkflowStage.MEDIA_SCAN) else _rights_output(),
             agent_id=t.agent_id, config_version="0.1.0", input_version="v1",
         )
     machine.advance(db, project.id)
@@ -234,10 +282,7 @@ def test_request_changes_supersedes_downstream(db):
     machine.start_task(db, s4.id)
     machine.complete_task(
         db, s4.id,
-        output_json={
-            "agent_id": "A02", "schema_version": "0.1.0", "summary": "analyzed", "warnings": [],
-            "media_inventory": [], "footage_summary": "ok", "recommended_editing_sections": [],
-        },
+output_json=_media_output(),
         agent_id="A02", config_version="0.1.0", input_version="v1",
     )
     machine.advance(db, project.id)
@@ -245,10 +290,7 @@ def test_request_changes_supersedes_downstream(db):
     machine.start_task(db, s5.id)
     machine.complete_task(
         db, s5.id,
-        output_json={
-            "agent_id": "A03", "schema_version": "0.1.0", "summary": "plan", "warnings": [],
-            "editing_blueprint": {}, "shots": [], "timeline_structure": {}, "scene_timing": {},
-        },
+output_json=_editing_output(),
         agent_id="A03", config_version="0.1.0", input_version="v1",
     )
     machine.advance(db, project.id)
@@ -289,6 +331,8 @@ def test_fail_task_retries_then_fails(db):
     task = db.query(Task).filter(Task.project_id == project.id).first()
     machine.start_task(db, task.id)
     for attempt in range(1, 4):
+        if attempt > 1:
+            machine.start_task(db, task.id)
         machine.fail_task(
             db, task.id, error_type="agent_error", message=f"attempt {attempt}", agent_id="A01", max_retries=3
         )

@@ -1,182 +1,129 @@
-# CURRENT SYSTEM AUDIT — Full Baseline
+# Current System Audit — Task 10 Reconciliation
 
 **Date:** 2026-12-04
-**Auditor:** Senior Software Architect (independent audit)
 **Repository:** https://github.com/dev-nayanray/davance-resolve
-**Commit:** ab58e14 (Phase L3)
-**Test Result:** 136 passed, 0 failed, 14 warnings
-**Constraint:** No code modified during this audit.
+**Audited baseline:** `9f05ebd60314b2c633eba92d33a13d67676b2d02`
+**Scope:** Task 10 production integration closure on top of that baseline. The
+final Task 10 commit SHA is recorded in the development report and CI evidence;
+a commit cannot literally contain its own final SHA.
 
----
+## Verdict
 
-## 1. Architecture Overview
+The system is **not production-ready yet**. Task 10 closes the known worker,
+shared-input, render-lifecycle, PostgreSQL/CI, integration-test, and Resolve
+fail-closed tooling gaps in code, but Resolve Studio 20 workstation acceptance,
+real-project verification, platform credential verification, HTTPS deployment,
+and Compose runtime verification remain external gates.
 
-The system is a Python (FastAPI) + Next.js + PostgreSQL 16 + Redis 7 application that orchestrates AI-assisted video production through 24 workflow stages with 7 owner approval gates. It replaces n8n with a custom deterministic state machine. The system is designed to integrate with DaVinci Resolve Studio 20 via a separate controller service that polls the backend over HTTPS.
+## Architecture
 
-### Directory structure (132 tracked files)
-```
-backend/          — FastAPI app, agents, workflow engine, media engine, LLM client, tests
-frontend/         — Next.js 16 dashboard (9 pages, no build artifacts)
-resolve_controller/ — Python service for the editing workstation (probe + adapter + polling)
-publisher_worker/  — Separate service for platform API publishing (stubs)
-docs/             — 14 documentation files
-```
+- FastAPI backend with a deterministic Python workflow state machine.
+- 24 workflow stages, 11 logical agents, and seven owner approval gates.
+- Next.js 16 dashboard.
+- PostgreSQL 16 in production; SQLite remains supported for fast unit tests.
+- Redis 7 is provisioned in Compose/CI, but workflow execution is currently
+  database-driven and does not depend on Redis.
+- Resolve Controller runs separately on the editing workstation and polls the
+  backend over HTTPS.
+- PublisherWorker is separate and disabled by default; manual delivery is a
+  first-class path.
 
-### Key components
-- **Workflow Engine** (`app/workflow/machine.py`): deterministic state machine, `advance()`, approvals, SUPERSEDED cascade, idempotency, reaper.
-- **24-stage pipeline** (`app/workflow/stages.py`): Project Intake → ... → Final Delivery, 7 owner gates.
-- **11 agents** (`app/agents/`): A01–A11, registered in `synthetic.py`. 10 use real implementations (A02–A11), A01 is a synthetic class that calls the LLM.
-- **LLM Client** (`app/ai/client.py`): Mock provider (default) + real OpenAI provider (Chat Completions API + JSON output + vision + cost + retry).
-- **Media Engine** (`app/media/`): FFprobe, SHA-256, pHash, PySceneDetect, Whisper, librosa, pyloudnorm, ffmpeg audio cleanup, OTIO export, Pillow thumbnails.
-- **Render Pipeline** (`app/render/`): 3 presets (youtube_16x9, shorts_9x16, master), mock renderer (ffmpeg), post-render QC (13 checks), delivery report (PDF).
-- **Resolve Controller** (`resolve_controller/`): probe script, 17-command allow-list adapter, polling service. **Never run on-station.**
-- **PublisherWorker** (`publisher_worker/`): platform adapter stubs (YouTube/Facebook/Instagram), polling service. **All stubs.**
+## Workflow and worker reliability
 
----
+- Task claiming is a conditional database update. Each attempt receives a
+  unique claim token.
+- Heartbeat, completion, failure, and release verify the active claim token.
+- Long-running agents/rendering heartbeat from independent database sessions.
+- Worker and reaper health markers are JSON documents validated for service,
+  identity, state, PID, and freshness. Mere file existence is not healthy.
+- SIGTERM/SIGINT stop new claims, allow a configurable grace period, then
+  conditionally release the current claim.
+- The reaper conditionally recovers stale/null-heartbeat claims, applies
+  backoff, bounds recoveries, and reconciles pending downstream work.
+- Retry failures use configured exponential backoff through `available_at`.
+- Domain-invalid outputs (QC FAIL, blocked/pending final rights, no usable
+  media, empty editing plan, skipped audio, incomplete package) do not create
+  downstream work.
+- Approval recording validates project, artifact ownership, exact artifact
+  version, gate state, and approval type. Identical concurrent approvals are
+  idempotent. Package approval cannot satisfy publish approval.
 
-## 2. Database
+## Shared agent inputs and stage execution
 
-11 tables created via SQLAlchemy 2 models + one Alembic migration (`0001_initial.py`):
-`users`, `projects`, `project_assets`, `tasks`, `agent_configs`, `agent_outputs`, `approvals`, `renders`, `publications`, `errors`, `events`.
+`backend/app/agents/input_builder.py` is the single input builder for the
+in-process worker and HTTP worker endpoints. It provides canonical project
+identity/paths, complete asset inventory, latest valid upstream artifacts,
+rights-intake and final-rights reports, editing/color/Fusion/audio plans,
+QC reports, verified render metadata, thumbnails, SEO/platform packages, and
+artifact provenance.
 
-**Verified:** all 11 tables exist; `tasks.idempotency_key` is UNIQUE; `events` and `errors` are append-only; JSONB-on-Postgres / JSON-on-SQLite portable type works.
+Stale, superseded/correction, invalid, wrong-agent, non-current, or
+unapproved gated artifacts are omitted and required-input validation fails
+before execution. Execution is stage-aware: Resolve Timeline, Render,
+Post-render QC, Publishing/Manual Delivery, and Final Delivery no longer
+rerun generic A01/A07/A11 behavior.
 
-**Missing from the proposal's schema (section 5):** `shots` and `media_files` tables. The proposal calls for separate `shots` and `media_files` tables; the implementation stores shot data inside the A02 `agent_outputs.output_json` (JSONB) and media metadata in `project_assets.metadata_json` (JSONB). This is a design decision, not a bug — the data is stored, just not in separate tables.
+## Render and Resolve command lifecycle
 
-**Migration is STALE:** The Alembic migration `0001_initial.py` was created when the pipeline had 21 stages. The pipeline now has 24 stages (Gap A added COLOR_APPROVAL and AUDIO_APPROVAL). However, since `tasks.stage` is an `Integer` (not an enum in the DB), the migration does NOT need updating — the stage integers are stored as plain ints. The migration includes `color_grade` and `audio_mix` in the `ApprovalType` enum, so it is correct. **No migration update needed.**
+- Mock and Resolve rendering are explicitly separated by `RENDER_MODE`.
+- Production dispatch validates approved editing/color/audio artifacts,
+  Fusion completion, final-rights clearance, pre-render QC, project root, and
+  exports path containment.
+- Render rows have lifecycle status, idempotency key, Resolve job ID,
+  progress, error, approved artifact refs, command IDs, and timestamps.
+- Production rendering waits for `render_add_job` acknowledgement and job ID
+  before `render_start`, polls normalized `render_status`, handles progress,
+  disconnects, timeout, cancellation, and ambiguous acknowledgement loss
+  without blindly duplicating add/start.
+- A render becomes `COMPLETED` only after output existence/stability, FFprobe
+  metadata, preset dimension/FPS verification, and SHA-256 calculation.
+  Empty checksum or zero-size output can never complete.
+- Controller commands use the `controller_commands` outbox with atomic claim,
+  lease, claim token, attempt count, idempotency, and exact result correlation.
+  Events remain append-only audit records.
+- Expired read-only commands may requeue. Expired claimed mutating commands
+  become `EXPIRED` because execution outcome is ambiguous.
+- The Resolve adapter fails closed on invalid acceptance reports, missing
+  project/timeline identity, critical backup failure, and save failure.
+- The workstation probe writes `RESOLVE_API_VERIFIED.json` only after all
+  required Resolve Studio 20 checks pass.
 
----
+## Database
 
-## 3. Workflow Engine
+Tables: `users`, `projects`, `project_assets`, `tasks`, `agent_configs`,
+`agent_outputs`, `approvals`, `renders`, `publications`, `errors`, `events`,
+and `controller_commands`.
 
-**Implemented and tested:**
-- 24-stage pipeline with stable IntEnum IDs.
-- Dependency graph (STAGE_DEPENDENCIES).
-- 7 approval gates (APPROVAL_GATES) including 2 self-gates (stage 13 Final Rights Review).
-- `advance(project_id)`: PENDING → QUEUED when deps + gates satisfied.
-- `start_task()` / `heartbeat()` / `complete_task()` / `fail_task()`.
-- `record_approval()`: APPROVE → creates downstream; REQUEST_CHANGES → supersedes + re-opens upstream; REJECT → terminal.
-- Self-gate handling (agent runs first → SUCCEEDED → owner approves → APPROVED).
-- Idempotency keys (`tasks.idempotency_key` UNIQUE).
-- SUPERSEDED cascade.
-- Retry with backoff (3 attempts → FAILED; 2 correction rounds → NEEDS_REVIEW).
-- Reaper (zombie heartbeat > 90s → re-queue).
-- Audit events (every transition logged).
+Alembic migrations:
 
-**Tested:** 10 workflow tests + 11 failure drills = 21 tests covering all transitions.
+1. `0001_initial`
+2. `0002_add_project_paths`
+3. `0003_task10_reliability`
+4. `0004_schema_consistency`
 
----
+PostgreSQL JSONB, uniqueness, concurrent claiming/approvals, rollback,
+worker recovery, reconnection, append-only events, and backup/restore are
+covered by PostgreSQL-marked tests in CI. SQLite migration
+upgrade/check/downgrade/re-upgrade was verified locally.
 
-## 4. Agents
+Separate `shots` and `media_files` tables do not exist; shot/media metadata is
+stored in agent-output JSONB and `project_assets.metadata_json`. This remains
+a design decision to revisit only with owner approval.
 
-### Registry (`app/agents/synthetic.py`)
-All 11 agents are registered. 10 use `*_real.py` implementations; A01 uses `A01Synthetic` (which calls the LLM internally).
+## Frontend and publishing
 
-| Agent | Class | LLM-wired | Implementation status |
-|---|---|---|---|
-| A01 | A01Synthetic | ✅ | LLM for brief + status summary; deterministic fallback |
-| A02 | A02Real | ✅ | Media Engine (FFprobe, pHash, PySceneDetect, Whisper) + LLM best-shot score |
-| A03 | A03Real | ✅ | LLM for creative blueprint (hook, roles, pacing); deterministic fallback |
-| A04 | A04Real | ✅ | FFmpeg color analysis + LLM LUT selection from allow-list |
-| A05 | A05Real | — | Deterministic Fusion template plan from KNOWN_FUSION_TEMPLATES |
-| A06 | A06Real | — | librosa + pyloudnorm loudness measurement; A08 rights interlock |
-| A07 | A07Real | — | Pre-render QC: 8 checks (resolution, fps, AR, missing media, audio, codec, duration, rights) |
-| A07 (post) | A07PostRenderReal | — | Post-render QC: 13 checks (file_exists, ffprobe, resolution, fps, AR, duration, audio_sync, black_frames, freeze_frames, render_complete, loudness, true_peak, corrupt_file, checksum) |
-| A08 | A08Real | — | Deterministic rights rules; CLEARED requires recognized license + evidence file |
-| A09 | A09Real | ✅ | Pillow image generation + LLM for concepts/text; exactly 3 variations |
-| A10 | A10Real | ✅ | LLM for titles/description; chapters from verified A03 timecodes; keyword volumes labeled "Estimated" |
-| A11 | A11Real | — | 3 platform packages + manual delivery zip; AI-content disclosure flag |
+- Frontend lockfile is committed; Docker and CI use `npm ci`.
+- Next.js 16 lint uses ESLint flat config directly, not `next lint`.
+- Compose sets `BACKEND_URL=http://backend:8000` for the frontend proxy.
+- Platform adapters exist in PublisherWorker, but real YouTube/Facebook/
+  Instagram credentials and API audits are **NOT VERIFIED**.
+- Dashboard tokens are stored in `localStorage`; this is a known security
+  limitation, not HttpOnly-cookie authentication.
+- Proxy generation exists, but dashboard proxy preview is not wired.
+- No Playwright frontend test suite exists yet.
 
-### Source-of-truth validator (`app/agents/validator.py`)
-Every agent output is validated: Pydantic schema + recursive `SourcedValue` check. Measured fields (duration, sha256, loudness, etc.) must have `source` in {ffprobe, ffmpeg, pyscenedetect, phash, pyloudnorm, whisper, librosa, sha256}. `source='unknown'` on a HARD_MEASURED_FIELD is rejected.
+## Verification status
 
----
-
-## 5. LLM Client
-
-### Mock provider (default)
-Produces deterministic, schema-valid outputs for A01, A02, A03, A04, A09, A10 using measured facts + heuristics. Never invents measured values.
-
-### OpenAI provider (real, implemented)
-Calls `POST /v1/chat/completions` with:
-- `response_format: { type: "json_object" }`
-- JSON schema injected into system prompt
-- Vision: base64 image_url content blocks
-- Cost tracking: per-model rate table
-- Retry: 3 attempts on 429/5xx/timeout; non-retryable 4xx returns immediately
-- Pydantic validation of response
-
-**Tested:** 9 tests with mocked httpx (no real API calls). All pass.
-
----
-
-## 6. Media Engine
-
-**Implemented:** FFprobe metadata extraction, SHA-256, pHash (duplicate detection), PySceneDetect scene cuts, faster-whisper transcription, proxy generation, frame extraction, audio cleanup (afftdn + loudnorm), color analysis (numpy/opencv), OTIO export, Pillow thumbnail generation.
-
-**Original-media protection:** `_assert_writable_folder()` rejects writes to `02_Raw_Footage`, `03_Audio`, `04_Images`, `05_Stock_Media`. OS-level chmod was removed (it broke intake); enforcement is at the service layer only.
-
----
-
-## 7. Resolve Controller
-
-**Code complete, never verified on-station.**
-- Probe script (`probe/verify_api.py`): lists API methods, optional test project, writes `RESOLVE_API_VERIFIED.json`.
-- Adapter (`controller/adapter.py`): 17-command allow-list (no delete), .drp backup before critical commands, defensive Result type.
-- Polling service (`controller/main.py`): polls `/controller/pending_commands` every 2s, posts results.
-- Backend client (`app/resolve/client.py`): `ResolveControllerClient.enqueue()` + `get_result()`.
-- Backend endpoints (`app/routers/misc.py`): `/controller/pending_commands`, `/controller/result`, `/controller/heartbeat`.
-
-**Critical:** The adapter stays in stub mode (returns `ok=False, error='resolve-api-not-verified'`) until `RESOLVE_API_VERIFIED.json` exists. This file is never created on the dev sandbox.
-
----
-
-## 8. Render Pipeline
-
-**Mock renderer (dev):** ffmpeg produces real .mp4/.mov files at preset resolutions. Tested with corrupt/zero-frame flags.
-
-**Production renderer:** enqueues `render_add_job` + `render_start` to the Resolve Controller. **Never tested** (no Resolve). The dispatcher's production path creates a `MockRenderResult` with empty sha256/size — the actual file metadata is filled in by post-render QC.
-
-**Post-render QC:** 13 deterministic checks using ffprobe/ffmpeg/pyloudnorm/sha256. Tested with clean renders, corrupt files, zero-frame renders, and 3 defect clips (black frames, loud audio, audio sync drift).
-
-**Delivery report:** PDF generated with reportlab. Summarizes project, renders, QC reports, rights, approvals.
-
----
-
-## 9. Publishing
-
-**Platform adapters:** ALL STUBS. `publish_to_youtube`, `publish_to_facebook`, `publish_to_instagram` return `error: 'platform-API-not-configured'` even when credentials are present. The real upload logic is not implemented.
-
-**Manual delivery:** Working. A11 produces a zip with video + thumbnail + per-platform metadata + README. The owner can download it and upload manually.
-
-**PublisherWorker:** Polls `/publishing/pending` + posts results. The worker is disabled in docker-compose.yml. The endpoints exist and are tested.
-
----
-
-## 10. Dashboard (Frontend)
-
-**9 pages** implemented as Next.js components: Login, Projects list, New Project, Project Timeline (24-stage task graph), Approvals, Assets & Rights, QC Reports, Publishing, Agents, Errors.
-
-**Not built:** The frontend has never been compiled (`npm install` / `npm run build` never run). There is no `package-lock.json`, no `node_modules`, no `.next` directory. The TypeScript/React code exists but has never been type-checked or built.
-
-**API connections:** `frontend/lib/api.ts` has typed API calls for all backend endpoints. The Next.js rewrites proxy `/api/*` to the backend.
-
----
-
-## 11. Authentication & Security
-
-**Implemented:** JWT (access + refresh, rotated), argon2 password hashing, 4-role RBAC (owner/editor/viewer/service), service token for controller/worker.
-
-**Secrets:** `.env.example` has placeholders. The actual `.env` is gitignored. The JWT secret in tests is 30 bytes (triggers a warning but is not a vulnerability in tests).
-
-**Missing:** Rate limiting is not implemented. No CORS configuration test. No HTTPS enforcement in dev (the reverse proxy / Caddy is not configured).
-
----
-
-## 12. Deployment
-
-**Docker Compose:** 6 services (postgres, redis, backend, worker, reaper, frontend). PublisherWorker is commented out.
-
-**Critical disconnection:** The worker service runs `dramatiq app.agents.synthetic` — but there are NO Dramatiq actors defined anywhere in the codebase. The `app/agents/synthetic.py` module has no `@dramatiq.actor` decorators. The docker-compose worker command will fail immediately because Dramatiq finds no actors to consume.
-
-**The actual worker mechanism is HTTP-based:** workers poll `GET /workers/claim?agent_id=A02`, run the agent inline via `POST /workers/{task_id}/complete`, and post failures via `POST /workers/{task_id}/fail`. This is a REST polling pattern, NOT a Dramatiq message queue. The Dramatiq dependency and the docker-compose worker command are disconnected from the actual implementation.
+See `docs/TEST_RESULTS.md` for exact commands and evidence. Mock rendering,
+SQLite tests, fake Resolve objects, and fake controller clients are not
+workstation or platform verification.

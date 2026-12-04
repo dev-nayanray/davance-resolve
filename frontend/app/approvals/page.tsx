@@ -56,7 +56,7 @@ export default function ApprovalsPage() {
               </div>
               {a.comments && (
                 <div style={{ fontSize: "0.8rem", marginTop: "0.25rem", fontStyle: "italic" }}>
-                  "{a.comments}"
+                  &ldquo;{a.comments}&rdquo;
                 </div>
               )}
               <div style={{ fontSize: "0.7rem", color: "var(--muted)", marginTop: "0.25rem" }}>

@@ -68,4 +68,6 @@ logs/
 *.sqlite
 *.sqlite3
 *.db
+*.db-journal
+coverage.xml
 dump.rdb

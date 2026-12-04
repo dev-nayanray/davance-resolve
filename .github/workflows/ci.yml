@@ -1,0 +1,164 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  backend:
+    name: Backend unit and integration tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Install backend test dependencies
+        run: python -m pip install -e ".[test]"
+      - name: Ruff
+        run: python -m ruff check app scripts ../resolve_controller
+      - name: Clean import smoke test
+        run: python -c "import app.main; print('backend import PASS')"
+      - name: Backend tests with coverage
+        run: >-
+          python -m pytest app/tests -m "not postgres" -q
+          --cov=app --cov-report=xml --cov-report=term
+          -p no:cacheprovider
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: backend/coverage.xml
+          if-no-files-found: ignore
+
+  database:
+    name: PostgreSQL 16 and Redis 7 integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: davance
+          POSTGRES_PASSWORD: davance-ci-password
+          POSTGRES_DB: davance_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U davance -d davance_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://davance:davance-ci-password@localhost:5432/davance_test
+      TEST_DATABASE_URL: postgresql+psycopg://davance:davance-ci-password@localhost:5432/davance_test
+      REDIS_URL: redis://localhost:6379/0
+      APP_ENV: test
+      JWT_SECRET: test-secret-not-for-production
+      CONTROLLER_SERVICE_TOKEN: test-service-token
+      RENDER_MODE: mock
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - name: Install FFmpeg and PostgreSQL 16 client tools
+        run: >-
+          sudo apt-get update &&
+          sudo apt-get install -y --no-install-recommends ffmpeg postgresql-client-16
+      - name: Install backend test dependencies
+        run: python -m pip install -e ".[test]"
+      - name: Verify Redis service
+        run: python -c "import redis; assert redis.Redis.from_url('redis://localhost:6379/0').ping()"
+      - name: Alembic upgrade, consistency check, downgrade, and re-upgrade
+        run: |
+          alembic upgrade head
+          alembic check
+          alembic heads
+          alembic downgrade base
+          alembic upgrade head
+          alembic check
+      - name: PostgreSQL integration tests
+        run: python -m pytest app/tests/test_postgres_integration.py -m postgres -q -p no:cacheprovider
+      - name: Full backend suite against PostgreSQL
+        run: python -m pytest app/tests -m "not postgres" -q -p no:cacheprovider
+
+  frontend:
+    name: Frontend lint, type-check, and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install exact frontend dependencies
+        run: npm ci
+      - name: ESLint
+        run: npm run lint
+      - name: TypeScript
+        run: npm run type-check
+      - name: Next.js production build
+        run: npm run build
+
+  repository:
+    name: Compose, workflow, and secret checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate Docker Compose configuration
+        env:
+          POSTGRES_PASSWORD: davance-ci-password
+          JWT_SECRET: ci-jwt-secret-at-least-32-characters
+          CONTROLLER_SERVICE_TOKEN: ci-controller-token-at-least-32-characters
+        run: docker compose config --quiet
+      - name: Validate GitHub workflow YAML
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:latest
+      - name: Secret scanning
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
