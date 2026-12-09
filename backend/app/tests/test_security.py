@@ -128,6 +128,21 @@ def test_log_redaction_preserves_non_secret_text():
     assert result == msg  # no secrets to redact
 
 
+def test_log_redaction_filters_the_sink_that_writes_logs(capfd):
+    """Log redaction is applied to the handler that writes logs, not a throwaway sink.
+
+    Loguru filters are per-sink, so redact_secrets() passing on its own does
+    not prove the real stderr output is covered.
+    """
+    from app.auth import security
+
+    security.setup_log_redaction()
+    security.logger.info("DATABASE_URL=postgresql://user:secretpassword@host:5432/db")
+    captured = capfd.readouterr()
+    assert "secretpassword" not in captured.err
+    assert "[REDACTED]" in captured.err
+
+
 # ─── 8. RBAC audit ────────────────────────────────────────────────────────
 
 

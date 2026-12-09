@@ -75,8 +75,14 @@ def upgrade() -> None:
             ["project_id", "approval_type", "artifact_ref", "artifact_version", "decision"],
         )
 
-    # Verified render lifecycle.
+    # Verified render lifecycle. create_table() creates sa.Enum types itself
+    # (see controller_commands below), but add_column() does not, so the
+    # PostgreSQL type must be created explicitly first. On SQLite sa.Enum is
+    # non-native and there is nothing to create.
     render_status = sa.Enum(*RENDER_STATUSES, name="renderstatus")
+    bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        render_status.create(bind, checkfirst=True)
     op.add_column("renders", sa.Column("status", render_status, nullable=True))
     op.add_column("renders", sa.Column("idempotency_key", sa.String(191), nullable=True))
     op.add_column("renders", sa.Column("resolve_job_id", sa.String(255), nullable=True))
@@ -99,8 +105,11 @@ def upgrade() -> None:
             server_default=sa.func.now(),
         ),
     )
+    # PostgreSQL has no implicit assignment cast from text to an enum, so the
+    # CASE result must be cast explicitly. SQLite has no native enum type.
+    render_status_cast = "::renderstatus" if bind.dialect.name == "postgresql" else ""
     op.execute(
-        """
+        f"""
         UPDATE renders
         SET status = CASE
             WHEN sha256 IS NOT NULL AND length(sha256) = 64
@@ -112,7 +121,7 @@ def upgrade() -> None:
              AND codec IS NOT NULL AND length(codec) > 0
             THEN 'COMPLETED'
             ELSE 'NEEDS_REVIEW'
-        END,
+        END{render_status_cast},
         progress_percent = CASE
             WHEN sha256 IS NOT NULL AND length(sha256) = 64
              AND size IS NOT NULL AND size > 0

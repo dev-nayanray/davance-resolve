@@ -9,6 +9,12 @@ description = "Davance Resolve with AI Assistant — backend"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.110",
+    # FastAPI's built-in telemetry calls opentelemetry._logs.get_logger() with
+    # positional arguments. opentelemetry-api 1.46.0 made those parameters
+    # keyword-only, so that pairing returns HTTP 500 on every request. FastAPI
+    # requires opentelemetry-api>=1.44 with no upper bound; hold it below 1.46
+    # until a FastAPI release supports the new signature.
+    "opentelemetry-api>=1.44,<1.46",
     "uvicorn[standard]>=0.27",
     "pydantic[email]>=2.5",
     "pydantic-settings>=2.1",

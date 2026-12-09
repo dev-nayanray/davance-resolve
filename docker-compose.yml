@@ -101,6 +101,11 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      # The backend runs `alembic upgrade head` before serving. Without this the
+      # worker starts before the schema exists and crash-loops on "relation
+      # tasks does not exist".
+      backend:
+        condition: service_healthy
     volumes:
       - project_data:/data/projects
     command: python -m scripts.worker_loop
@@ -131,6 +136,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      backend:
+        condition: service_healthy  # schema must exist before the first sweep
     command: python -m app.workflow.reaper
     stop_grace_period: 15s
     healthcheck:
@@ -171,6 +178,10 @@ services:
   frontend:
     build:
       context: ./frontend
+      args:
+        # The /api rewrite target is resolved at BUILD time (next build), so it
+        # must be passed as a build arg; the runtime value below alone is too late.
+        BACKEND_URL: http://backend:8000
     environment:
       BACKEND_URL: http://backend:8000
     depends_on:

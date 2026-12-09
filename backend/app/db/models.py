@@ -121,6 +121,17 @@ class ControllerCommandStatus(str, Enum):
     EXPIRED = "EXPIRED"
 
 
+def _db_enum(enum_cls: type[Enum]) -> SAEnum:
+    """Enum column type that persists each member's string *value*.
+
+    SQLAlchemy's default persists member names ("OWNER"). The API, the JWT
+    claims and the Alembic migrations all use the values ("owner"), so for
+    enums whose names differ from their values the default does not match the
+    migrated PostgreSQL type and every insert fails.
+    """
+    return SAEnum(enum_cls, values_callable=lambda cls: [member.value for member in cls])
+
+
 # ─── 1. users ───────────────────────────────────────────────────────────────
 
 
@@ -129,7 +140,7 @@ class User(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
-    role: Mapped[UserRole] = mapped_column(SAEnum(UserRole), nullable=False, default=UserRole.VIEWER)
+    role: Mapped[UserRole] = mapped_column(_db_enum(UserRole), nullable=False, default=UserRole.VIEWER)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     display_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
@@ -151,7 +162,7 @@ class Project(Base):
     slug: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     type: Mapped[str] = mapped_column(String(64), nullable=False)  # youtube_essay, short, documentary...
     status: Mapped[ProjectStatus] = mapped_column(
-        SAEnum(ProjectStatus), nullable=False, default=ProjectStatus.CREATED
+        _db_enum(ProjectStatus), nullable=False, default=ProjectStatus.CREATED
     )
     owner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
     target_platforms: Mapped[Optional[Dict[str, Any]]] = mapped_column(JsonBIfPostgresElseJson, nullable=True)
@@ -188,7 +199,7 @@ class ProjectAsset(Base):
     size: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)  # bytes
     mime: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     rights_state: Mapped[RightsState] = mapped_column(
-        SAEnum(RightsState), nullable=False, default=RightsState.PENDING
+        _db_enum(RightsState), nullable=False, default=RightsState.PENDING
     )
     evidence_pointer: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
     attribution: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -219,7 +230,7 @@ class Task(Base):
     stage_name: Mapped[str] = mapped_column(String(64), nullable=False)  # human-readable
     agent_id: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)  # "A01".."A11" or null for gates
     status: Mapped[TaskStatus] = mapped_column(
-        SAEnum(TaskStatus), nullable=False, default=TaskStatus.PENDING, index=True
+        _db_enum(TaskStatus), nullable=False, default=TaskStatus.PENDING, index=True
     )
     idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
     input_version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
@@ -303,7 +314,7 @@ class AgentOutput(Base):
     artifact_version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     output_json: Mapped[Dict[str, Any]] = mapped_column(JsonBIfPostgresElseJson, nullable=False)
     validation_status: Mapped[ValidationStatus] = mapped_column(
-        SAEnum(ValidationStatus), nullable=False, default=ValidationStatus.VALID
+        _db_enum(ValidationStatus), nullable=False, default=ValidationStatus.VALID
     )
     prompt_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     completion_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -320,10 +331,10 @@ class Approval(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
-    approval_type: Mapped[ApprovalType] = mapped_column(SAEnum(ApprovalType), nullable=False)
+    approval_type: Mapped[ApprovalType] = mapped_column(_db_enum(ApprovalType), nullable=False)
     artifact_ref: Mapped[str] = mapped_column(String(128), nullable=False)  # e.g. "agent_outputs:42:v3"
     artifact_version: Mapped[str] = mapped_column(String(64), nullable=False)  # exact version approved
-    decision: Mapped[ApprovalDecision] = mapped_column(SAEnum(ApprovalDecision), nullable=False)
+    decision: Mapped[ApprovalDecision] = mapped_column(_db_enum(ApprovalDecision), nullable=False)
     comments: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     decided_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
     decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
@@ -360,11 +371,11 @@ class Render(Base):
     height: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     fps: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
-    qc_status: Mapped[Optional[QCStatus]] = mapped_column(SAEnum(QCStatus), nullable=True)
+    qc_status: Mapped[Optional[QCStatus]] = mapped_column(_db_enum(QCStatus), nullable=True)
     # Task 10 production render lifecycle. COMPLETED is reserved for a
     # verified output file with measured metadata and a non-empty checksum.
     status: Mapped[RenderStatus] = mapped_column(
-        SAEnum(RenderStatus), nullable=False, default=RenderStatus.PENDING, index=True
+        _db_enum(RenderStatus), nullable=False, default=RenderStatus.PENDING, index=True
     )
     idempotency_key: Mapped[Optional[str]] = mapped_column(String(191), nullable=True, unique=True, index=True)
     resolve_job_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, index=True)
@@ -409,7 +420,7 @@ class Publication(Base):
     platform: Mapped[str] = mapped_column(String(32), nullable=False)  # youtube, facebook, instagram
     package_path: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
     publish_status: Mapped[PublishStatus] = mapped_column(
-        SAEnum(PublishStatus), nullable=False, default=PublishStatus.PENDING
+        _db_enum(PublishStatus), nullable=False, default=PublishStatus.PENDING
     )
     scheduled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     published_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -477,7 +488,7 @@ class ControllerCommand(Base):
     command: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     payload: Mapped[Dict[str, Any]] = mapped_column(JsonBIfPostgresElseJson, nullable=False, default=dict)
     status: Mapped[ControllerCommandStatus] = mapped_column(
-        SAEnum(ControllerCommandStatus),
+        _db_enum(ControllerCommandStatus),
         nullable=False,
         default=ControllerCommandStatus.PENDING,
         index=True,

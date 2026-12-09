@@ -137,23 +137,24 @@ def get_project(
     project = db.get(Project, project_id)
     if project is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found")
-    resp = _project_to_response(project)
     tasks = db.query(Task).filter(Task.project_id == project_id).order_by(Task.stage.asc()).all()
-    resp["tasks"] = [
-        TaskSummary(
-            id=t.id,
-            stage=t.stage,
-            stage_name=t.stage_name,
-            agent_id=t.agent_id,
-            status=t.status.value,
-            retry_count=t.retry_count,
-            cost_usd=t.cost_usd,
-            error=t.error,
-            heartbeat_at=t.heartbeat_at.isoformat() if t.heartbeat_at else None,
-        )
-        for t in tasks
-    ]
-    return resp
+    return ProjectDetailResponse(
+        **_project_to_response(project).model_dump(),
+        tasks=[
+            TaskSummary(
+                id=t.id,
+                stage=t.stage,
+                stage_name=t.stage_name,
+                agent_id=t.agent_id,
+                status=t.status.value,
+                retry_count=t.retry_count,
+                cost_usd=t.cost_usd,
+                error=t.error,
+                heartbeat_at=t.heartbeat_at.isoformat() if t.heartbeat_at else None,
+            )
+            for t in tasks
+        ],
+    )
 
 
 @router.post("/{project_id}/advance", response_model=Dict[str, Any])

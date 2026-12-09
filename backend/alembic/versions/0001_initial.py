@@ -304,6 +304,12 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Drop the circular tasks <-> agent_outputs FK first (added in step 7 of
+    # the upgrade). On PostgreSQL neither table can be dropped while the
+    # other's foreign key still references it. Batch mode covers SQLite.
+    with op.batch_alter_table("agent_outputs") as batch:
+        batch.drop_constraint("fk_agent_outputs_task_id", type_="foreignkey")
+
     op.drop_table("events")
     op.drop_table("errors")
     op.drop_table("agent_configs")

@@ -12,6 +12,7 @@ Log redaction:
 from __future__ import annotations
 
 import re
+import sys
 import time
 from collections import defaultdict
 from typing import Callable, Dict, Optional
@@ -123,5 +124,12 @@ class RedactingFilter:
 
 
 def setup_log_redaction() -> None:
-    """Install the redacting filter on the default loguru logger."""
-    logger.add(lambda msg: None, filter=RedactingFilter(), level=0)
+    """Redact secrets from the loguru output that is actually written.
+
+    Loguru filters are per-sink and every sink receives its own copy of the
+    record, so a filter only protects the sink it is attached to. Replace the
+    default (unfiltered) stderr handler with an equivalent filtering one;
+    attaching the filter to an extra sink leaves the real logs untouched.
+    """
+    logger.remove()
+    logger.add(sys.stderr, filter=RedactingFilter())

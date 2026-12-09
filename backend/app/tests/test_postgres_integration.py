@@ -101,6 +101,37 @@ def test_postgres_migration_head_and_jsonb_columns(pg_db):
     assert found == project.id
 
 
+def test_postgres_enum_labels_match_the_models(pg_db):
+    # alembic check does not compare enum labels. If the models persist member
+    # names while the migrations create the values, every insert fails with
+    # InvalidTextRepresentation instead of a readable schema diff.
+    from sqlalchemy import Enum as SAEnum
+
+    from app.db.base import Base
+
+    model = {
+        column.type.name: list(column.type.enums)
+        for table in Base.metadata.sorted_tables
+        for column in table.columns
+        if isinstance(column.type, SAEnum) and column.type.name
+    }
+    migrated = {}
+    for type_name, label in pg_db.execute(
+        text(
+            "SELECT t.typname, e.enumlabel FROM pg_type t "
+            "JOIN pg_enum e ON e.enumtypid = t.oid "
+            "ORDER BY t.typname, e.enumsortorder"
+        )
+    ).all():
+        migrated.setdefault(type_name, []).append(label)
+    assert set(migrated) == set(model)
+    for type_name, labels in migrated.items():
+        assert model[type_name] == labels, (
+            f"enum type {type_name}: migrations create {labels} "
+            f"but the models persist {model[type_name]}"
+        )
+
+
 def test_postgres_unique_idempotency_and_rollback(pg_db):
     owner = _owner(pg_db)
     project = machine.create_project(
@@ -208,6 +239,10 @@ def test_postgres_concurrent_approvals_are_idempotent(pg_db):
     editing.output_id = output.id
     pg_db.commit()
 
+    # commit() expired these objects. Read the ids here, in the owning thread:
+    # touching an expired attribute inside a worker thread would lazy-load it
+    # through this session from two threads at once.
+    project_id, output_id, owner_id = project.id, output.id, owner.id
     barrier = threading.Barrier(2)
     approval_ids: list[int] = []
     errors: list[BaseException] = []
@@ -218,12 +253,12 @@ def test_postgres_concurrent_approvals_are_idempotent(pg_db):
             barrier.wait(timeout=10)
             approval = machine.record_approval(
                 session,
-                project_id=project.id,
+                project_id=project_id,
                 approval_type="editing_plan",
-                artifact_ref=f"agent_outputs:{output.id}",
+                artifact_ref=f"agent_outputs:{output_id}",
                 artifact_version="v1",
                 decision=ApprovalDecision.APPROVE,
-                decided_by=owner.id,
+                decided_by=owner_id,
             )
             approval_ids.append(approval.id)
         except BaseException as exc:  # noqa: BLE001
