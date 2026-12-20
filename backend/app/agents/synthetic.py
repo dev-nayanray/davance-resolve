@@ -45,6 +45,7 @@ def _sv(value: Any, source: str, detail: str = "") -> Dict[str, Any]:
 
 class A01Synthetic(BaseAgent):
     AGENT_ID = "A01"
+    USES_AI = True
     OUTPUT_MODEL = A01Output
 
     def produce_output(self, input_data: Dict[str, Any]) -> Dict[str, Any]:

@@ -4,17 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { api, type Project } from "../../../../lib/api";
+import { STAGE_LABELS, fileName, isReplaced } from "../../../../lib/workflow";
 import { Badge, Card, Spinner, ErrorState, SectionHeader, Button } from "../../../../components/ui";
-
-const STAGE_NAMES: Record<number, string> = {
-  1: "Project Intake", 2: "Media Scan", 3: "Rights Intake", 4: "Footage Analysis",
-  5: "Editing Plan", 6: "Editing Plan Approval", 7: "Resolve Timeline",
-  8: "Color", 9: "Color Approval", 10: "Fusion", 11: "Audio", 12: "Audio Approval",
-  13: "Final Rights Review", 14: "Pre-render QC", 15: "Render", 16: "Post-render QC",
-  17: "Final Render Approval", 18: "Thumbnail", 19: "SEO", 20: "Social Publishing Package",
-  21: "Package Approval", 22: "Publish Approval", 23: "Publishing / Manual Delivery",
-  24: "Final Delivery",
-};
 
 export default function ProjectWorkspacePage() {
   const params = useParams();
@@ -52,7 +43,7 @@ export default function ProjectWorkspacePage() {
   if (error) return <ErrorState message={error} />;
   if (!project) return <ErrorState message="Project not found" />;
 
-  const tasks = (project.tasks || []).slice().sort((a, b) => a.stage - b.stage);
+  const tasks = (project.tasks || []).filter((t) => !isReplaced(t)).sort((a, b) => a.stage - b.stage);
   const runningTasks = tasks.filter((t) => t.status === "RUNNING");
   const failedTasks = tasks.filter((t) => t.status === "FAILED" || t.status === "NEEDS_REVIEW");
   const totalCost = tasks.reduce((sum, t) => sum + (t.cost_usd || 0), 0);
@@ -101,7 +92,7 @@ export default function ProjectWorkspacePage() {
                 <div className="flex items-center gap-3">
                   <span className="text-blue-400 animate-pulse text-lg">●</span>
                   <div className="flex-1">
-                    <div className="font-medium text-slate-100">{STAGE_NAMES[t.stage] || t.stage_name}</div>
+                    <div className="font-medium text-slate-100">{STAGE_LABELS[t.stage] || t.stage_name}</div>
                     <div className="text-xs text-slate-400">Agent: {t.agent_id || "—"} · Retries: {t.retry_count}</div>
                   </div>
                 </div>
@@ -120,7 +111,7 @@ export default function ProjectWorkspacePage() {
               <Card key={t.id} className="border-red-800/50">
                 <div className="flex items-center justify-between">
                   <div>
-                    <div className="font-medium text-slate-100">{STAGE_NAMES[t.stage] || t.stage_name}</div>
+                    <div className="font-medium text-slate-100">{STAGE_LABELS[t.stage] || t.stage_name}</div>
                     {t.error && <div className="text-xs text-red-400 mt-1">{t.error}</div>}
                   </div>
                   <Badge status={t.status}>{t.status}</Badge>
@@ -135,7 +126,7 @@ export default function ProjectWorkspacePage() {
       <div>
         <SectionHeader title="Media Inventory" subtitle={`${assets.length} asset(s)`} action={<Link href={`/projects/${projectId}/assets`}><Button variant="secondary">Manage</Button></Link>} />
         {assets.length === 0 ? (
-          <Card><p className="text-slate-400 text-sm">No media scanned. Run media intake from the Assets page.</p></Card>
+          <Card><p className="text-slate-400 text-sm">No media scanned. Import it on the Assets page.</p></Card>
         ) : (
           <div className="grid gap-2">
             {Object.entries(byFolder).map(([folder, items]) => (
@@ -144,7 +135,7 @@ export default function ProjectWorkspacePage() {
                 <div className="space-y-1">
                   {items.map((a) => (
                     <div key={a.id} className="flex items-center justify-between text-sm">
-                      <span className="text-slate-300 truncate">{a.file_path.split("/").pop()}</span>
+                      <span className="text-slate-300 truncate">{fileName(a.file_path)}</span>
                       <div className="flex items-center gap-2">
                         <Badge status={a.rights_state}>{a.rights_state}</Badge>
                         <span className="text-xs text-slate-500">{a.size ? `${(a.size / 1024 / 1024).toFixed(1)} MB` : "—"}</span>
@@ -167,7 +158,7 @@ export default function ProjectWorkspacePage() {
               <div key={t.id} className="flex items-center justify-between text-sm">
                 <div className="flex items-center gap-2">
                   <span className="w-6 h-6 rounded-full bg-slate-700 flex items-center justify-center text-xs font-bold text-slate-300">{t.stage}</span>
-                  <span className="text-slate-300">{STAGE_NAMES[t.stage] || t.stage_name}</span>
+                  <span className="text-slate-300">{STAGE_LABELS[t.stage] || t.stage_name}</span>
                 </div>
                 <div className="flex items-center gap-3">
                   {(t.retry_count > 0 || t.cost_usd > 0) && (

@@ -3,18 +3,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { api, type Project } from "../../../../lib/api";
-
-interface Asset {
-  id: number;
-  folder: string;
-  file_path: string;
-  sha256: string | null;
-  size: number | null;
-  rights_state: string;
-  evidence_pointer: string | null;
-  attribution: string | null;
-}
+import { api, type Asset, type Licence, type Project } from "../../../../lib/api";
+import { STAGE_LABELS, currentTask, fileName, useIsOwner } from "../../../../lib/workflow";
+import { LicenceForm } from "../../../../components/owner";
+import { ErrorState, Spinner } from "../../../../components/ui";
 
 const RIGHTS_COLORS: Record<string, string> = {
   CLEARED: "status-APPROVED",
@@ -22,125 +14,185 @@ const RIGHTS_COLORS: Record<string, string> = {
   PENDING: "status-WAITING_APPROVAL",
   BLOCKED: "status-BLOCKED",
 };
+const RIGHTS_STAGES = [3, 13];
 
 export default function ProjectAssetsPage() {
-  const params = useParams();
-  const projectId = params.id as string;
+  const projectId = useParams<{ id: string }>().id;
+  const isOwner = useIsOwner();
   const [project, setProject] = useState<Project | null>(null);
   const [assets, setAssets] = useState<Asset[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [licences, setLicences] = useState<Licence[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [intakePath, setIntakePath] = useState("");
-  const [intaking, setIntaking] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [intakePath, setIntakePath] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<Asset[] | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [p, a] = await Promise.all([
-        api.getProject(projectId),
-        api.listAssets(projectId),
-      ]);
+      const [p, a, l] = await Promise.all([api.getProject(projectId), api.listAssets(projectId), api.listLicences()]);
       setProject(p);
-      setAssets(a as Asset[]);
+      setAssets(a);
+      setLicences(l);
+      setLoadError(null);
     } catch (e: any) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
+      setLoadError(e.message);
     }
   }, [projectId]);
 
   useEffect(() => {
     const timeout = setTimeout(() => void load(), 0);
-    return () => clearTimeout(timeout);
+    const interval = setInterval(() => void load(), 5000);
+    return () => {
+      clearTimeout(timeout);
+      clearInterval(interval);
+    };
   }, [load]);
 
-  async function runIntake() {
-    setIntaking(true);
+  async function act(action: () => Promise<string>) {
+    setBusy(true);
     setError(null);
+    setNotice(null);
     try {
-      await api.mediaIntake(projectId, intakePath);
-      await load();
+      setNotice(await action());
     } catch (e: any) {
       setError(e.message);
     } finally {
-      setIntaking(false);
+      await load();
+      setBusy(false);
     }
   }
 
-  if (loading) return <p style={{ color: "var(--muted)" }}>Loading…</p>;
-  if (error) return <p style={{ color: "#f87171" }}>Error: {error}</p>;
+  if (!project) {
+    return loadError ? <ErrorState message={loadError} onRetry={() => void load()} /> : <Spinner label="Loading assets…" />;
+  }
 
-  // Group assets by folder.
+  const root = intakePath ?? project.root_path ?? "";
   const byFolder = assets.reduce<Record<string, Asset[]>>((acc, a) => {
     (acc[a.folder] ||= []).push(a);
     return acc;
   }, {});
+  const stopped = RIGHTS_STAGES.map((s) => currentTask(project, s)).find((t) => t?.can_retry);
+  const uncleared = assets.filter((a) => a.rights_state === "PENDING" || a.rights_state === "BLOCKED").length;
 
   return (
-    <div>
-      <div style={{ marginBottom: "1rem" }}>
-        <Link href={`/projects/${projectId}`} style={{ fontSize: "0.85rem" }}>
-          ← Back to {project?.name}
+    <div style={{ display: "grid", gap: "1.25rem" }}>
+      <header>
+        <Link href={`/projects/${projectId}`} className="muted">
+          ← Back to {project.name}
         </Link>
-      </div>
-      <h1 style={{ fontSize: "1.5rem", fontWeight: 700, marginBottom: "0.25rem" }}>
-        Assets & Rights — {project?.name}
-      </h1>
-      <p style={{ fontSize: "0.85rem", color: "var(--muted)", marginBottom: "1.5rem" }}>
-        Scan the project&apos;s media folders, then update each asset&apos;s license metadata.
-        A08 (Rights Intake) uses this metadata to compute the rights_state. CLEARED requires
-        a recognized license + a non-empty evidence pointer.
-      </p>
+        <h1 style={{ fontSize: "1.5rem", fontWeight: 700 }}>Assets &amp; Rights</h1>
+        <p className="muted">
+          Import the project folder, then record the licence of every file. The rights check clears a file only when it has a
+          known licence and proof. Files that are not cleared never reach a render.
+        </p>
+      </header>
 
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
-        <label htmlFor="intakePath">Project Root (with 14 folders)</label>
-        <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.25rem" }}>
-          <input
-            id="intakePath"
-            value={intakePath}
-            onChange={(e) => setIntakePath(e.target.value)}
-            placeholder="/path/to/your/project"
-          />
-          <button className="btn btn-primary" onClick={runIntake} disabled={intaking || !intakePath}>
-            {intaking ? "Scanning…" : "Run Media Intake"}
+      {loadError && <p role="alert" className="error-text">Cannot refresh: {loadError}</p>}
+      {error && <p role="alert" className="error-text">{error}</p>}
+      {notice && <p role="status" className="notice">{notice}</p>}
+
+      <form
+        className="card"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void act(async () => {
+            const r = await api.mediaIntake(projectId, root);
+            return `${r.scanned} file${r.scanned === 1 ? "" : "s"} found, ${r.assets_created} new`;
+          });
+        }}
+      >
+        <label htmlFor="intakePath">Project folder on the computer that runs Davance</label>
+        <div className="row" style={{ flexWrap: "nowrap" }}>
+          <input id="intakePath" value={root} onChange={(e) => setIntakePath(e.target.value)} placeholder="/path/to/your/project" />
+          <button type="submit" className="btn btn-primary" disabled={busy || !root}>
+            Import media
           </button>
         </div>
-        <p style={{ fontSize: "0.75rem", color: "var(--muted)", marginTop: "0.5rem" }}>
-          Scans 02_Raw_Footage, 03_Audio, 04_Images, 05_Stock_Media. Originals are read-only.
+        <p className="hint">
+          Reads 02_Raw_Footage, 03_Audio, 04_Images and 05_Stock_Media. Your original files are never changed.
         </p>
-      </div>
+      </form>
 
-      {assets.length === 0 ? (
-        <div className="card" style={{ textAlign: "center", color: "var(--muted)" }}>
-          No assets yet. Run Media Intake to populate the asset registry.
-        </div>
-      ) : (
-        <div style={{ display: "grid", gap: "1.5rem" }}>
-          {Object.entries(byFolder).map(([folder, items]) => (
-            <div key={folder}>
-              <h2 style={{ fontSize: "1rem", fontWeight: 600, marginBottom: "0.5rem" }}>
-                {folder} ({items.length})
-              </h2>
-              <div style={{ display: "grid", gap: "0.4rem" }}>
-                {items.map((a) => (
-                  <div key={a.id} className="card" style={{ padding: "0.6rem 1rem", display: "flex", alignItems: "center", gap: "0.75rem" }}>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 600, fontSize: "0.85rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                        {a.file_path.split("/").pop()}
-                      </div>
-                      <div style={{ fontSize: "0.7rem", color: "var(--muted)" }}>
-                        sha: {a.sha256?.slice(0, 12)}… · {a.size ? `${(a.size / 1024).toFixed(0)} KB` : "—"}
-                      </div>
-                    </div>
-                    <span className={`status-badge ${RIGHTS_COLORS[a.rights_state] || "status-PENDING"}`}>
-                      {a.rights_state}
-                    </span>
-                  </div>
-                ))}
-              </div>
+      {stopped && (
+        <div className="card row" style={{ borderColor: "#b91c1c" }}>
+          <div style={{ flex: "1 1 16rem" }}>
+            <strong>{STAGE_LABELS[stopped.stage]} stopped the project.</strong>
+            <div className="muted">
+              {uncleared} file{uncleared === 1 ? "" : "s"} not cleared. Record the licences below, then check again.
             </div>
-          ))}
+          </div>
+          {isOwner && (
+            <button
+              className="btn btn-primary"
+              disabled={busy}
+              onClick={() =>
+                act(async () => {
+                  await api.retryTask(stopped.id);
+                  return "Checking the rights again";
+                })
+              }
+            >
+              Check rights again
+            </button>
+          )}
         </div>
       )}
+
+      {editing && (
+        <LicenceForm
+          key={editing.map((a) => a.id).join("-")}
+          projectId={projectId}
+          assets={editing}
+          licences={licences}
+          onCancel={() => setEditing(null)}
+          onSaved={() => {
+            const count = editing.length;
+            setNotice(`Licence saved for ${count} file${count === 1 ? "" : "s"}. The next rights check uses it.`);
+            setEditing(null);
+            void load();
+          }}
+        />
+      )}
+
+      {assets.length === 0 && <div className="card muted">No files yet. Import the project folder above.</div>}
+      {Object.entries(byFolder).map(([folder, items]) => (
+        <section key={folder}>
+          <div className="row" style={{ marginBottom: "0.5rem" }}>
+            <h2 style={{ fontSize: "1rem", fontWeight: 600 }}>
+              {folder} ({items.length})
+            </h2>
+            {isOwner && items.length > 1 && (
+              <button className="btn" onClick={() => setEditing(items)}>
+                Set one licence for all
+              </button>
+            )}
+          </div>
+          <div style={{ display: "grid", gap: "0.4rem" }}>
+            {items.map((a) => (
+              <div key={a.id} className="card row" style={{ padding: "0.6rem 1rem" }}>
+                <div style={{ flex: "1 1 14rem", minWidth: 0 }}>
+                  <div style={{ fontWeight: 600, fontSize: "0.85rem", overflowWrap: "anywhere" }}>{fileName(a.file_path)}</div>
+                  <div className="muted">
+                    {a.size ? `${(a.size / 1024 / 1024).toFixed(1)} MB` : "Size unknown"} ·{" "}
+                    {a.license_type || "no licence recorded"}
+                    {a.expires_at && ` · expires ${a.expires_at.slice(0, 10)}`}
+                  </div>
+                </div>
+                <span className={`status-badge ${RIGHTS_COLORS[a.rights_state] || ""}`}>
+                  {a.rights_state.replaceAll("_", " ")}
+                </span>
+                {isOwner && (
+                  <button className="btn" onClick={() => setEditing([a])} aria-label={`Set licence for ${fileName(a.file_path)}`}>
+                    Set licence
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
     </div>
   );
 }

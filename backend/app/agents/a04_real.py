@@ -27,6 +27,7 @@ from app.media import color as color_engine
 
 class A04Real(BaseAgent):
     AGENT_ID = "A04"
+    USES_AI = True
     OUTPUT_MODEL = A04Output
 
     def produce_output(self, input_data: Dict[str, Any]) -> Dict[str, Any]:

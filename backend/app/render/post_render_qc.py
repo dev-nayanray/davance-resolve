@@ -173,8 +173,12 @@ def post_render_qc(
     preset_name: str,
     expected_duration: Optional[float] = None,
     loudness_target_preset: Optional[str] = None,
+    expect_silent: bool = False,
 ) -> Dict[str, Any]:
     """Run the full post-render QC suite on a rendered file.
+
+    `expect_silent` is set when the owner approved a video without sound:
+    silence is then the correct result and any sound is the fault.
 
     Returns a dict with:
       - qc_report: list of QCCheck rows (each with a deterministic tool source)
@@ -307,10 +311,14 @@ def post_render_qc(
     loudness = measure_loudness(file_path)
     lufs = loudness.lufs
     true_peak = loudness.true_peak_dbtp
-    lufs_ok = lufs is not None
-    checks.append(_qc("loudness_lufs", "pyloudnorm", lufs, "measurable", lufs_ok, f"LUFS={lufs}"))
-    checks.append(_qc("true_peak_dbtp", "pyloudnorm", true_peak, "measurable", true_peak is not None, f"dBTP={true_peak}"))
-    if lufs_ok and loudness_target_preset:
+    lufs_ok = loudness.silent if expect_silent else lufs is not None
+    if expect_silent:
+        detail = "silent video approved by the owner (WARN: no sound)" if lufs_ok else "sound found in a video approved as silent"
+        checks.append(_qc("loudness_lufs", "pyloudnorm", lufs, "silent", lufs_ok, detail))
+    else:
+        checks.append(_qc("loudness_lufs", "pyloudnorm", lufs, "measurable", lufs_ok, f"LUFS={lufs}"))
+        checks.append(_qc("true_peak_dbtp", "pyloudnorm", true_peak, "measurable", true_peak is not None, f"dBTP={true_peak}"))
+    if lufs is not None and loudness_target_preset and not expect_silent:
         within, status = loudness_within_target(lufs, loudness_target_preset)
         checks.append(_qc("loudness_within_target", "pyloudnorm", lufs, loudness_target_preset, within, status))
         if status == "FAIL":
@@ -318,7 +326,11 @@ def post_render_qc(
         elif status == "WARN":
             technical_errors.append(f"loudness {lufs} LUFS: WARN (within 2 LUFS of target)")
     if not lufs_ok:
-        technical_errors.append("loudness measurement failed")
+        technical_errors.append(
+            "sound found in a video approved as silent" if expect_silent
+            else "the render has no audible sound" if loudness.silent
+            else f"loudness measurement failed: {loudness.error}"
+        )
 
     # 12) Corrupt-file decode test.
     decode_ok = _decode_test(file_path)

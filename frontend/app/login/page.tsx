@@ -56,7 +56,7 @@ export default function LoginPage() {
         </button>
       </form>
       <p style={{ marginTop: "1rem", fontSize: "0.8rem", color: "var(--muted)" }}>
-        Phase 2 dev: create a user via the backend seed script, then log in here.
+        No account yet? The owner creates accounts on the server; see the deployment guide.
       </p>
     </div>
   );

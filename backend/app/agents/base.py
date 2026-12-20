@@ -26,6 +26,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.agents.schemas import AGENT_OUTPUT_MODELS
 from app.agents.validator import validate_output
+from app.ai.client import AIUsage, LLMConfigurationError, get_llm, track_usage
 
 
 @dataclass
@@ -47,6 +48,7 @@ class BaseAgent:
 
     AGENT_ID: str = ""
     SCHEMA_VERSION: str = "0.1.0"
+    USES_AI: bool = False  # True when produce_output calls the AI provider
     OUTPUT_MODEL: Optional[Type[BaseModel]] = None
 
     def __init__(self, config_version: str = "0.1.0", model_id: str = "mock-1"):
@@ -67,9 +69,27 @@ class BaseAgent:
         Returns an AgentRunResult. The caller (worker) commits it via
         `workflow.complete_task()` or `workflow.fail_task()`.
         """
+        with track_usage() as usage:
+            result = self._run(input_data, usage)
+        # Tokens are spent whether or not the output turns out to be valid.
+        result.prompt_tokens = usage.prompt_tokens
+        result.completion_tokens = usage.completion_tokens
+        result.cost_usd = usage.cost_usd
+        return result
+
+    def _run(self, input_data: Dict[str, Any], usage: AIUsage) -> AgentRunResult:
         start = time.monotonic()
         try:
+            if self.USES_AI:
+                get_llm()  # a wrong provider setting stops the task here, with its reason
             raw = self.produce_output(input_data)
+        except LLMConfigurationError as exc:
+            return AgentRunResult(
+                ok=False,
+                error=f"ai_configuration: {exc}",
+                validation_status="INVALID",
+                duration_ms=int((time.monotonic() - start) * 1000),
+            )
         except Exception as exc:  # noqa: BLE001
             logger.exception(f"agent {self.AGENT_ID} produce_output failed")
             return AgentRunResult(
@@ -78,6 +98,18 @@ class BaseAgent:
                 validation_status="INVALID",
                 duration_ms=int((time.monotonic() - start) * 1000),
             )
+
+        if usage.calls:
+            raw = {**raw, "ai_usage": {
+                "provider": usage.provider, "model": usage.model, "calls": usage.calls,
+                "prompt_tokens": usage.prompt_tokens, "completion_tokens": usage.completion_tokens,
+                "cost_usd": usage.cost_usd, "failed_calls": len(usage.errors),
+            }}
+        if usage.errors:
+            raw["warnings"] = [
+                *(raw.get("warnings") or []),
+                f"AI call failed, so a built-in rule was used instead: {usage.errors[0][:200]}",
+            ]
 
         # 1) Pydantic schema validation.
         model = self.OUTPUT_MODEL or AGENT_OUTPUT_MODELS.get(self.AGENT_ID)
@@ -108,8 +140,5 @@ class BaseAgent:
             ok=True,
             output_json=raw,
             validation_status="VALID",
-            prompt_tokens=0,  # mock; real agent sets these from the LLM response
-            completion_tokens=0,
-            cost_usd=0.0,
             duration_ms=int((time.monotonic() - start) * 1000),
         )

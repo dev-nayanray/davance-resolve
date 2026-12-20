@@ -372,6 +372,16 @@ def build_agent_input(db: Session, task: Task) -> Dict[str, Any]:
         "files": files,
     }
 
+    if ".rev" in (task.input_version or ""):
+        change = (
+            db.query(Approval)
+            .filter(Approval.project_id == task.project_id, Approval.decision == ApprovalDecision.REQUEST_CHANGES)
+            .order_by(Approval.decided_at.desc(), Approval.id.desc())
+            .first()
+        )
+        if change is not None and change.comments:
+            input_data["owner_change_request"] = {"approval_type": change.approval_type.value, "comments": change.comments}
+
     if project.root_path:
         root = str(Path(project.root_path))
         folder_paths: Dict[str, str] = {}

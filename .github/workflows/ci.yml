@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "phase/**"]
   pull_request:
   workflow_dispatch:
 
@@ -31,11 +31,13 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: backend/pyproject.toml
+          cache-dependency-path: |
+            backend/pyproject.toml
+            backend/constraints.txt
       - name: Install FFmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Install backend test dependencies
-        run: python -m pip install -e ".[test]"
+        run: python -m pip install -c constraints.txt -e ".[test]"
       - name: Ruff
         run: python -m ruff check app scripts ../resolve_controller
       - name: Clean import smoke test
@@ -97,13 +99,15 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: backend/pyproject.toml
+          cache-dependency-path: |
+            backend/pyproject.toml
+            backend/constraints.txt
       - name: Install FFmpeg and PostgreSQL 16 client tools
         run: >-
           sudo apt-get update &&
           sudo apt-get install -y --no-install-recommends ffmpeg postgresql-client-16
       - name: Install backend test dependencies
-        run: python -m pip install -e ".[test]"
+        run: python -m pip install -c constraints.txt -e ".[test]"
       - name: Verify Redis service
         run: python -c "import redis; assert redis.Redis.from_url('redis://localhost:6379/0').ping()"
       - name: Alembic upgrade, consistency check, downgrade, and re-upgrade

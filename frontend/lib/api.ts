@@ -43,10 +43,7 @@ async function refreshAccessToken(): Promise<boolean> {
   }
 }
 
-export async function apiFetch<T = any>(
-  path: string,
-  options: RequestInit = {},
-): Promise<T> {
+async function request(path: string, options: RequestInit = {}): Promise<Response> {
   const token = getToken();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -77,9 +74,25 @@ export async function apiFetch<T = any>(
     }
     throw new Error(message);
   }
+  return resp;
+}
 
+export async function apiFetch<T = any>(path: string, options: RequestInit = {}): Promise<T> {
+  const resp = await request(path, options);
   if (resp.status === 204) return undefined as T;
   return resp.json();
+}
+
+/** Save a protected file. A plain link cannot send the login token. */
+async function download(path: string, fallbackName: string): Promise<void> {
+  const resp = await request(path);
+  const name = /filename="?([^";]+)"?/.exec(resp.headers.get("content-disposition") || "")?.[1];
+  const url = URL.createObjectURL(await resp.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name || fallbackName;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 export async function login(email: string, password: string) {
@@ -107,6 +120,8 @@ export interface Project {
   resolution: string | null;
   created_at: string;
   updated_at: string;
+  operating_mode: Mode;
+  root_path: string | null;
   tasks?: Task[];
 }
 
@@ -120,6 +135,75 @@ export interface Task {
   cost_usd: number;
   error: string | null;
   heartbeat_at: string | null;
+  /** One of the eight owner-facing statuses, or SUPERSEDED / CANCELLED. */
+  work_status: string;
+  responsible: string | null;
+  mode_override: Mode | null;
+  hold_reason: string | null;
+  can_retry: boolean;
+  can_start: boolean;
+  input_version: string | null;
+}
+
+export interface AgentChange {
+  enabled?: boolean;
+  mode?: Mode | null;
+  owner_verdict?: string | null;
+}
+
+export type Mode = "AUTO" | "MANUAL" | "HYBRID" | "CUSTOM";
+export type Decision = "APPROVE" | "REQUEST_CHANGES" | "REJECT";
+
+export interface PendingApproval {
+  project_id: string;
+  project_name: string;
+  task_id: string;
+  stage: number;
+  stage_name: string;
+  approval_type: string;
+  artifact_ref: string;
+  artifact_version: string;
+  summary: string;
+  warnings: string[];
+  details: Record<string, unknown>;
+  waiting_since: string;
+}
+
+export interface Asset {
+  id: number;
+  folder: string;
+  file_path: string;
+  sha256: string | null;
+  size: number | null;
+  rights_state: string;
+  evidence_pointer: string | null;
+  attribution: string | null;
+  license_type: string | null;
+  commercial_use: boolean;
+  expires_at: string | null;
+}
+
+export interface Licence {
+  id: string;
+  needs_attribution: boolean;
+  non_commercial: boolean;
+}
+
+export interface CatalogEntry {
+  id: string;
+  name: string;
+  group: string;
+  role: string;
+  status: string;
+  note: string | null;
+  enabled: boolean;
+  can_disable: boolean;
+  mode: Mode | null;
+  stages: string[];
+  may_write_to: string[];
+  uses_ai: boolean;
+  legacy_ids: string[];
+  sub_agents: { id: string; name: string; status: string; evidence: string | null; note: string | null }[];
 }
 
 export interface Approval {
@@ -159,9 +243,24 @@ export const api = {
     aspect_ratio?: string;
     frame_rate?: number;
     resolution?: string;
+    operating_mode?: Mode;
   }) => apiFetch<Project>("/projects", { method: "POST", body: JSON.stringify(data) }),
   advanceProject: (id: string) =>
     apiFetch<{ advanced: number; waiting: string[] }>(`/projects/${id}/advance`, { method: "POST" }),
+  setProjectMode: (id: string, mode: Mode) =>
+    apiFetch<Project>(`/projects/${id}/mode`, { method: "PATCH", body: JSON.stringify({ mode }) }),
+  restartProject: (id: string, stage: number, reason: string) =>
+    apiFetch<Project>(`/projects/${id}/restart`, { method: "POST", body: JSON.stringify({ stage, reason }) }),
+  startTask: (id: string) => apiFetch(`/tasks/${id}/start`, { method: "POST" }),
+  retryTask: (id: string) => apiFetch(`/tasks/${id}/retry`, { method: "POST" }),
+  setTaskMode: (id: string, mode: Mode | null) =>
+    apiFetch(`/tasks/${id}/mode`, { method: "PATCH", body: JSON.stringify({ mode }) }),
+  pendingApprovals: (projectId?: string) =>
+    apiFetch<PendingApproval[]>(`/approvals/pending${projectId ? `?project_id=${projectId}` : ""}`),
+  agentCatalog: () => apiFetch<CatalogEntry[]>("/agents/catalog"),
+  updateAgent: (id: string, data: AgentChange) =>
+    apiFetch<CatalogEntry>(`/agents/catalog/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  listLicences: () => apiFetch<Licence[]>("/dashboard/licences"),
   listApprovals: (projectId?: string) =>
     apiFetch<Approval[]>(`/approvals${projectId ? `?project_id=${projectId}` : ""}`),
   recordApproval: (data: {
@@ -169,14 +268,14 @@ export const api = {
     approval_type: string;
     artifact_ref: string;
     artifact_version: string;
-    decision: string;
+    decision: Decision;
     comments?: string;
   }) => apiFetch<Approval>("/approvals", { method: "POST", body: JSON.stringify(data) }),
   listErrors: (projectId?: string) =>
     apiFetch<ErrorRow[]>(`/errors${projectId ? `?project_id=${projectId}` : ""}`),
   listAgentConfigs: () => apiFetch<any[]>("/agents"),
   // ─── Phase 3: Media Engine ───────────────────────────────────────────────
-  listAssets: (projectId: string) => apiFetch<any[]>(`/projects/${projectId}/assets`),
+  listAssets: (projectId: string) => apiFetch<Asset[]>(`/projects/${projectId}/assets`),
   mediaIntake: (projectId: string, projectRoot: string) =>
     apiFetch<any>(`/projects/${projectId}/media_intake`, {
       method: "POST",
@@ -202,8 +301,8 @@ export const api = {
     }),
   generateDeliveryReport: (projectId: string) =>
     apiFetch<{ report_path: string; render_count: number; approval_count: number }>(`/projects/${projectId}/renders/delivery_report`, { method: "POST" }),
-  renderDownloadUrl: (projectId: string, renderId: number) =>
-    `/api/projects/${projectId}/renders/${renderId}/download`,
+  downloadRender: (projectId: string, renderId: number) =>
+    download(`/projects/${projectId}/renders/${renderId}/download`, `render-${renderId}.mp4`),
   renderProgress: (projectId: string, renderId: number) =>
     apiFetch<any>(`/projects/${projectId}/renders/${renderId}/progress`),
   cancelRender: (projectId: string, renderId: number) =>
@@ -218,8 +317,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ platform }),
     }),
-  manualDeliveryDownloadUrl: (projectId: string) =>
-    `/api/projects/${projectId}/publishing/manual_delivery/download`,
+  downloadManualDelivery: (projectId: string) =>
+    download(`/projects/${projectId}/publishing/manual_delivery/download`, "manual-delivery.zip"),
   // ─── Task 08: Dashboard stats ──────────────────────────────────────────
   dashboardStats: () =>
     apiFetch<{

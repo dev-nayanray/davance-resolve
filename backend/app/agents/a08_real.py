@@ -154,6 +154,8 @@ class A08Real(BaseAgent):
                 try:
                     from datetime import datetime, timezone
                     expiry_date = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+                    if expiry_date.tzinfo is None:
+                        expiry_date = expiry_date.replace(tzinfo=timezone.utc)
                     if expiry_date < datetime.now(timezone.utc):
                         license_expired = True
                         # An expired license → BLOCKED (cannot be used).
@@ -161,8 +163,12 @@ class A08Real(BaseAgent):
                             state = "BLOCKED"
                             risk_note = f"license expired on {expires_at}"
                             has_blocked = True
-                except (ValueError, TypeError):
-                    pass  # can't parse the date; treat as unknown
+                except (ValueError, TypeError, AttributeError):
+                    # An unreadable expiry date cannot prove the licence is valid.
+                    if state in ("CLEARED", "CLEARED_WITH_ATTRIBUTION"):
+                        state = "PENDING"
+                        risk_note = f"licence expiry date {expires_at!r} is not a valid date (use YYYY-MM-DD)"
+                        has_pending = True
 
             report.append(
                 {

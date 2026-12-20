@@ -53,6 +53,7 @@ class _BaseAgentOutput(BaseModel):
     schema_version: str = "0.1.0"
     summary: str = Field(description="One-paragraph summary of what the agent did.")
     warnings: List[str] = Field(default_factory=list)
+    ai_usage: Optional[Dict[str, Any]] = None  # set by the framework when an AI provider was called
 
 
 # ─── A01 Main Orchestrator ─────────────────────────────────────────────────

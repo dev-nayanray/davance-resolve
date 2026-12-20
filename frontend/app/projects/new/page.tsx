@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { api } from "../../../lib/api";
+import { api, type Mode } from "../../../lib/api";
+import { ModeSelect } from "../../../components/owner";
 
 export default function NewProjectPage() {
   const [name, setName] = useState("");
@@ -11,6 +12,7 @@ export default function NewProjectPage() {
   const [aspectRatio, setAspectRatio] = useState("16:9");
   const [frameRate, setFrameRate] = useState("30");
   const [resolution, setResolution] = useState("1920x1080");
+  const [mode, setMode] = useState<Mode>("HYBRID");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const router = useRouter();
@@ -27,6 +29,7 @@ export default function NewProjectPage() {
         aspect_ratio: aspectRatio || undefined,
         frame_rate: frameRate ? parseFloat(frameRate) : undefined,
         resolution: resolution || undefined,
+        operating_mode: mode,
       });
       router.push(`/projects/${project.id}`);
     } catch (err: any) {
@@ -78,7 +81,11 @@ export default function NewProjectPage() {
             <input id="res" value={resolution} onChange={(e) => setResolution(e.target.value)} />
           </div>
         </div>
-        {error && <p style={{ color: "#f87171", fontSize: "0.85rem" }}>{error}</p>}
+        <div>
+          <label htmlFor="mode">Operating mode</label>
+          <ModeSelect id="mode" value={mode} allowCustom showHelp onChange={(m) => m && setMode(m)} />
+        </div>
+        {error && <p role="alert" style={{ color: "#f87171", fontSize: "0.85rem" }}>{error}</p>}
         <div style={{ display: "flex", gap: "0.75rem" }}>
           <button type="submit" className="btn btn-primary" disabled={loading}>
             {loading ? "Creating…" : "Create Project"}

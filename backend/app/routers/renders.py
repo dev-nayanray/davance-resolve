@@ -17,10 +17,11 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.agents.a07_post_render import is_silent_plan
 from app.auth.rbac import CurrentUser, require_editor, require_owner, require_viewer
 from app.config import get_settings
 from app.db.base import get_db
-from app.db.models import Approval, AgentOutput, Project, Render, RenderStatus, Task
+from app.db.models import AgentOutput, Approval, Project, ProjectAsset, Render, RenderStatus, RightsState
 from app.render.presets import PRESETS, get_preset, make_filename
 from app.render.dispatcher import RenderDispatchError, RenderLifecycleError, cancel_render_lifecycle, dispatch_render, render_mode
 from app.render.post_render_qc import post_render_qc
@@ -133,6 +134,23 @@ def dispatch(
     project = db.get(Project, project_id)
     if project is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found")
+    # The API may only render this project's own registered, cleared footage,
+    # into this project's own folder.
+    if req.source_clip_path:
+        asset = (
+            db.query(ProjectAsset)
+            .filter(ProjectAsset.project_id == project_id, ProjectAsset.file_path == req.source_clip_path)
+            .first()
+        )
+        if asset is None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "source_clip_path is not one of this project's files")
+        if asset.rights_state not in {RightsState.CLEARED, RightsState.CLEARED_WITH_ATTRIBUTION}:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "rights are not cleared for this file")
+    if req.exports_root:
+        root = os.path.realpath(project.root_path) if project.root_path else None
+        target = os.path.realpath(req.exports_root)
+        if root is None or not (target == root or target.startswith(root + os.sep)):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "exports_root must be inside the project folder")
     try:
         render = dispatch_render(
             db=db,
@@ -189,11 +207,18 @@ def run_post_render_qc(
     if not os.path.isfile(render.file_path):
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"render file not found: {render.file_path}")
 
+    audio_output = (
+        db.query(AgentOutput)
+        .filter(AgentOutput.project_id == project_id, AgentOutput.agent_id == "A06")
+        .order_by(AgentOutput.created_at.desc(), AgentOutput.id.desc())
+        .first()
+    )
     result = post_render_qc(
         file_path=render.file_path,
         preset_name=render.preset,
         expected_duration=req.expected_duration,
         loudness_target_preset=req.loudness_target_preset or render.preset,
+        expect_silent=is_silent_plan(audio_output.output_json if audio_output else None),
     )
 
     # Update the render row with the QC status + render metadata.
@@ -281,14 +306,14 @@ def generate_delivery(
     for out in a07_outputs:
         # Find the render this QC report belongs to (match by file_path).
         out_json = out.output_json or {}
-        report_path = out_json.get("render_metadata", {}).get("file_path") if isinstance(out_json, dict) else None
+        report_path = (out_json.get("render_metadata") or {}).get("file_path") if isinstance(out_json, dict) else None
         for r in renders:
             if r.file_path == report_path:
                 qc_reports[r.id] = {
                     "qc_report": out_json.get("qc_report", []),
                     "qc_status": out_json.get("qc_status", "—"),
                     "delivery_readiness": out_json.get("delivery_readiness", "—"),
-                    "render_metadata": out_json.get("render_metadata", {}),
+                    "render_metadata": out_json.get("render_metadata") or {},
                 }
                 break
 

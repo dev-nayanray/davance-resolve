@@ -266,20 +266,18 @@ def test_a10_uses_llm_for_titles_and_description():
     assert result.output_json["description"]
 
 
-# ─── A02 LLM-wired (best-shot score) ──────────────────────────────────────
+# ─── A02 best-shot score ──────────────────────────────────────────────────
 
 
-def test_a02_uses_llm_for_best_shot_score():
-    """A02 uses the LLM for the creative best-shot score (0.0-1.0)."""
+def test_a02_leaves_the_best_shot_score_unrated():
+    """No shot-quality analysis exists yet, so A02 must not report a score."""
     from app.agents.a02_real import A02Real
     from app.media import engine
     a02 = A02Real()
     result = a02.run({"files": [{"file_path": CLIP_A, "sha256": engine.compute_sha256(CLIP_A)}]})
     assert result.ok, f"A02 failed: {result.error}"
     for item in result.output_json["media_inventory"]:
-        score = item.get("best_shot_score", 0)
-        # The LLM produces a score in [0.3, 0.9].
-        assert 0.0 <= score <= 1.0, f"score {score} out of range"
+        assert item["best_shot_score"] is None
 
 
 # ─── A04 LLM-wired (LUT selection) ────────────────────────────────────────

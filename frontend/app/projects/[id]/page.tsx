@@ -3,57 +3,45 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { api, type Project, type Task } from "../../../lib/api";
+import { api, type Mode, type PendingApproval, type Project, type Task } from "../../../lib/api";
+import { STAGE_LABELS, currentTask, isReplaced, useIsOwner } from "../../../lib/workflow";
+import { DecisionCard, ModeSelect } from "../../../components/owner";
+import { ErrorState, Spinner, StatusBadge } from "../../../components/ui";
 
-const STAGE_LABELS: Record<number, string> = {
-  1: "Project Intake",
-  2: "Media Scan",
-  3: "Rights Intake",
-  4: "Footage Analysis",
-  5: "Editing Plan",
-  6: "Editing Plan Approval",
-  7: "Resolve Timeline",
-  8: "Color",
-  9: "Color Approval",
-  10: "Fusion",
-  11: "Audio",
-  12: "Audio Approval",
-  13: "Final Rights Review",
-  14: "Pre-render QC",
-  15: "Render",
-  16: "Post-render QC",
-  17: "Final Render Approval",
-  18: "Thumbnail",
-  19: "SEO",
-  20: "Social Publishing Package",
-  21: "Package Approval",
-  22: "Publish Approval",
-  23: "Publishing / Manual Delivery",
-  24: "Final Delivery",
-};
+const PAGES = [
+  ["assets", "Assets & Rights"],
+  ["qc", "QC Reports"],
+  ["publishing", "Publishing"],
+  ["workspace", "Workspace"],
+];
 
 export default function ProjectTimelinePage() {
-  const params = useParams();
-  const projectId = params.id as string;
+  const projectId = useParams<{ id: string }>().id;
+  const isOwner = useIsOwner();
   const [project, setProject] = useState<Project | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [advancing, setAdvancing] = useState(false);
+  const [pending, setPending] = useState<PendingApproval[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [showReplaced, setShowReplaced] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const p = await api.getProject(projectId);
+      const [p, waiting] = await Promise.all([
+        api.getProject(projectId),
+        isOwner ? api.pendingApprovals(projectId) : Promise.resolve([]),
+      ]);
       setProject(p);
+      setPending(waiting);
+      setLoadError(null);
     } catch (e: any) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
+      setLoadError(e.message);
     }
-  }, [projectId]);
+  }, [projectId, isOwner]);
 
   useEffect(() => {
     const timeout = setTimeout(() => void load(), 0);
-    // Auto-refresh every 5s to show live progress.
     const interval = setInterval(() => void load(), 5000);
     return () => {
       clearTimeout(timeout);
@@ -61,124 +49,244 @@ export default function ProjectTimelinePage() {
     };
   }, [load]);
 
-  async function advance() {
-    setAdvancing(true);
+  async function act(action: () => Promise<unknown>, done: string) {
+    setBusy(true);
+    setActionError(null);
+    setNotice(null);
     try {
-      await api.advanceProject(projectId);
-      await load();
+      await action();
+      setNotice(done);
     } catch (e: any) {
-      setError(e.message);
+      setActionError(e.message);
     } finally {
-      setAdvancing(false);
+      await load();
+      setBusy(false);
     }
   }
 
-  if (loading) return <p style={{ color: "var(--muted)" }}>Loading…</p>;
-  if (error) return <p style={{ color: "#f87171" }}>Error: {error}</p>;
-  if (!project) return <p>Project not found.</p>;
+  if (!project) {
+    return loadError ? <ErrorState message={loadError} onRetry={() => void load()} /> : <Spinner label="Loading project…" />;
+  }
 
   const tasks = (project.tasks || []).slice().sort((a, b) => a.stage - b.stage);
+  const replaced = tasks.filter(isReplaced).length;
+  const visible = showReplaced ? tasks : tasks.filter((t) => !isReplaced(t));
 
   return (
-    <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "1.5rem" }}>
+    <div style={{ display: "grid", gap: "1.25rem" }}>
+      <header className="row" style={{ justifyContent: "space-between" }}>
         <div>
-          <h1 style={{ fontSize: "1.5rem", fontWeight: 700 }}>{project.name}</h1>
-          <div style={{ fontSize: "0.85rem", color: "var(--muted)" }}>
-            {project.type} · {project.slug} · created {new Date(project.created_at).toLocaleString()}
+          <div className="row">
+            <h1 style={{ fontSize: "1.5rem", fontWeight: 700 }}>{project.name}</h1>
+            <StatusBadge status={project.status} />
+          </div>
+          <div className="muted">
+            {project.type} · created {new Date(project.created_at).toLocaleString()}
           </div>
         </div>
-        <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
-          <span className={`status-badge status-${project.status}`}>{project.status}</span>
-          <Link href={`/projects/${projectId}/assets`} className="btn" style={{ fontSize: "0.8rem" }}>
-            Assets & Rights
-          </Link>
-          <Link href={`/projects/${projectId}/qc`} className="btn" style={{ fontSize: "0.8rem" }}>
-            QC Reports
-          </Link>
-          <Link href={`/projects/${projectId}/publishing`} className="btn" style={{ fontSize: "0.8rem" }}>
-            Publishing
-          </Link>
-          <button className="btn btn-primary" onClick={advance} disabled={advancing}>
-            {advancing ? "Advancing…" : "Advance Workflow"}
-          </button>
-        </div>
-      </div>
+        <nav className="row" aria-label="Project pages">
+          {PAGES.map(([path, label]) => (
+            <Link key={path} href={`/projects/${projectId}/${path}`} className="btn">
+              {label}
+            </Link>
+          ))}
+        </nav>
+      </header>
 
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "1rem", fontSize: "0.85rem" }}>
-          <div>
-            <label>Target Duration</label>
-            <div>{project.target_duration ? `${project.target_duration}s` : "—"}</div>
-          </div>
-          <div>
-            <label>Aspect Ratio</label>
-            <div>{project.aspect_ratio || "—"}</div>
-          </div>
-          <div>
-            <label>Frame Rate</label>
-            <div>{project.frame_rate || "—"}</div>
-          </div>
-          <div>
-            <label>Resolution</label>
-            <div>{project.resolution || "—"}</div>
-          </div>
-        </div>
-      </div>
+      {loadError && <p role="alert" className="error-text">Cannot refresh: {loadError}</p>}
+      {actionError && <p role="alert" className="error-text">{actionError}</p>}
+      {notice && <p role="status" className="notice">{notice}</p>}
 
-      <h2 style={{ fontSize: "1.1rem", fontWeight: 600, marginBottom: "0.75rem" }}>
-        Task Graph — 21-stage pipeline
-      </h2>
-      <div style={{ display: "grid", gap: "0.5rem" }}>
-        {tasks.map((t) => (
-          <div
-            key={t.id}
-            className="card"
-            style={{ padding: "0.75rem 1rem", display: "flex", alignItems: "center", gap: "1rem" }}
-          >
-            <div
-              style={{
-                width: 28,
-                height: 28,
-                borderRadius: "50%",
-                background: "var(--border)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontSize: "0.75rem",
-                fontWeight: 700,
-                flexShrink: 0,
+      {pending.length > 0 && (
+        <section style={{ display: "grid", gap: "0.75rem" }}>
+          <h2 style={{ fontSize: "1.1rem", fontWeight: 600 }}>Waiting for your decision</h2>
+          {pending.map((item) => (
+            <DecisionCard
+              key={`${item.task_id}-${item.artifact_version}`}
+              item={item}
+              showProject={false}
+              onDecided={(message) => {
+                setNotice(message);
+                void load();
               }}
-            >
-              {t.stage}
-            </div>
-            <div style={{ flex: 1 }}>
-              <div style={{ fontWeight: 600, fontSize: "0.9rem" }}>
-                {STAGE_LABELS[t.stage] || t.stage_name}
-                {t.agent_id && (
-                  <span style={{ marginLeft: "0.5rem", color: "var(--muted)", fontWeight: 400 }}>
-                    · {t.agent_id}
-                  </span>
-                )}
-              </div>
-              {t.error && (
-                <div style={{ fontSize: "0.75rem", color: "#fca5a5", marginTop: "0.15rem" }}>{t.error}</div>
-              )}
-              {(t.retry_count > 0 || t.cost_usd > 0) && (
-                <div style={{ fontSize: "0.7rem", color: "var(--muted)", marginTop: "0.15rem" }}>
-                  retries: {t.retry_count} · cost: ${t.cost_usd.toFixed(4)}
-                </div>
-              )}
-            </div>
-            <span className={`status-badge status-${t.status}`}>{t.status}</span>
-          </div>
-        ))}
-      </div>
+            />
+          ))}
+        </section>
+      )}
 
-      <div style={{ marginTop: "1.5rem", fontSize: "0.8rem", color: "var(--muted)" }}>
-        Phase 2: tasks are driven by synthetic agents. Use{" "}
-        <Link href="/approvals">Approvals</Link> to approve gates. Phase 3 will wire real media + Resolve.
-      </div>
+      <section className="card form-grid" style={{ fontSize: "0.85rem" }}>
+        <div>
+          <label htmlFor="project-mode">Operating mode</label>
+          {isOwner ? (
+            <ModeSelect
+              id="project-mode"
+              value={project.operating_mode}
+              allowCustom
+              showHelp
+              disabled={busy}
+              onChange={(mode) =>
+                mode && act(() => api.setProjectMode(projectId, mode), `Operating mode is now ${mode}`)
+              }
+            />
+          ) : (
+            project.operating_mode
+          )}
+        </div>
+        <Fact label="Target duration" value={project.target_duration ? `${project.target_duration} s` : null} />
+        <Fact label="Aspect ratio" value={project.aspect_ratio} />
+        <Fact label="Frame rate" value={project.frame_rate} />
+        <Fact label="Resolution" value={project.resolution} />
+      </section>
+
+      <section>
+        <div className="row" style={{ marginBottom: "0.75rem" }}>
+          <h2 style={{ fontSize: "1.1rem", fontWeight: 600 }}>Steps ({visible.length})</h2>
+          {replaced > 0 && (
+            <label className="check" style={{ margin: 0 }}>
+              <input type="checkbox" checked={showReplaced} onChange={(e) => setShowReplaced(e.target.checked)} />
+              Show {replaced} replaced version{replaced === 1 ? "" : "s"}
+            </label>
+          )}
+        </div>
+        <ol style={{ display: "grid", gap: "0.5rem" }}>
+          {visible.map((t) => (
+            <TaskRow
+              key={t.id}
+              task={t}
+              isOwner={isOwner}
+              busy={busy}
+              onStart={() => act(() => api.startTask(t.id), `Started: ${STAGE_LABELS[t.stage]}`)}
+              onRetry={() => act(() => api.retryTask(t.id), `Trying again: ${STAGE_LABELS[t.stage]}`)}
+              onMode={(mode) => act(() => api.setTaskMode(t.id, mode), `Mode changed: ${STAGE_LABELS[t.stage]}`)}
+            />
+          ))}
+        </ol>
+      </section>
+
+      {isOwner && (
+        <RestartForm
+          project={project}
+          busy={busy}
+          onRestart={(stage, reason) =>
+            act(() => api.restartProject(projectId, stage, reason), `Starting again from ${STAGE_LABELS[stage]}`)
+          }
+        />
+      )}
     </div>
+  );
+}
+
+function Fact({ label, value }: { label: string; value: string | number | null }) {
+  return (
+    <div>
+      <div className="muted">{label}</div>
+      <div>{value ?? "Not set"}</div>
+    </div>
+  );
+}
+
+function TaskRow({
+  task: t,
+  isOwner,
+  busy,
+  onStart,
+  onRetry,
+  onMode,
+}: {
+  task: Task;
+  isOwner: boolean;
+  busy: boolean;
+  onStart: () => void;
+  onRetry: () => void;
+  onMode: (mode: Mode | null) => void;
+}) {
+  const notStarted = t.status === "PENDING" || t.status === "QUEUED";
+  return (
+    <li className="card row" style={{ padding: "0.75rem 1rem" }} data-testid={`stage-${t.stage}`}>
+      <span className="muted" style={{ width: "1.75rem", fontWeight: 700 }}>
+        {t.stage}
+      </span>
+      <div style={{ flex: "1 1 14rem", minWidth: 0 }}>
+        <div style={{ fontWeight: 600, fontSize: "0.9rem" }}>
+          {STAGE_LABELS[t.stage] || t.stage_name}
+          {isReplaced(t) && <span className="muted"> (older version)</span>}
+        </div>
+        <div className="muted">
+          {t.responsible}
+          {t.retry_count > 0 && ` · retries: ${t.retry_count}`}
+          {t.cost_usd > 0 && ` · cost: $${t.cost_usd.toFixed(4)}`}
+        </div>
+        {t.hold_reason && <div className="hold">On hold: {t.hold_reason}</div>}
+        {t.error && <div className="error-text">{t.error}</div>}
+      </div>
+      <StatusBadge status={t.work_status} />
+      {isOwner && notStarted && (
+        <div style={{ width: "10rem" }}>
+          <ModeSelect id={`mode-${t.id}`} value={t.mode_override} inheritLabel="Project mode" disabled={busy} onChange={onMode} />
+        </div>
+      )}
+      {isOwner && t.can_start && (
+        <button className="btn btn-primary" disabled={busy} onClick={onStart}>
+          Start
+        </button>
+      )}
+      {isOwner && t.can_retry && (
+        <button className="btn btn-primary" disabled={busy} onClick={onRetry}>
+          Try again
+        </button>
+      )}
+    </li>
+  );
+}
+
+function RestartForm({
+  project,
+  busy,
+  onRestart,
+}: {
+  project: Project;
+  busy: boolean;
+  onRestart: (stage: number, reason: string) => void;
+}) {
+  const [stage, setStage] = useState("");
+  const [reason, setReason] = useState("");
+  const reached = Object.keys(STAGE_LABELS)
+    .map(Number)
+    .filter((s) => currentTask(project, s));
+  return (
+    <details className="card">
+      <summary style={{ cursor: "pointer", fontWeight: 600 }}>Start again from an earlier step</summary>
+      <form
+        className="form-grid"
+        style={{ marginTop: "0.75rem", alignItems: "end" }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          onRestart(Number(stage), reason.trim());
+          setReason("");
+        }}
+      >
+        <div>
+          <label htmlFor="restart-stage">Step</label>
+          <select id="restart-stage" required value={stage} onChange={(e) => setStage(e.target.value)}>
+            <option value="">Choose…</option>
+            {reached.map((s) => (
+              <option key={s} value={s}>
+                {s}. {STAGE_LABELS[s]}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="restart-reason">What should be different?</label>
+          <input id="restart-reason" required maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
+        </div>
+        <button type="submit" className="btn" disabled={busy || !reason.trim()}>
+          Start again
+        </button>
+      </form>
+      <p className="hint">
+        Makes a new version of this step and everything after it. Older versions are kept, and you approve again.
+      </p>
+    </details>
   );
 }

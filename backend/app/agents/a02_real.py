@@ -61,7 +61,7 @@ class A02Real(BaseAgent):
                         "mime": {"value": "", "source": "ffprobe", "detail": "corrupt"},
                         "duplicate_of": None,
                         "scene_cuts": None,
-                        "best_shot_score": 0.0,
+                        "best_shot_score": None,
                     }
                 )
                 continue
@@ -88,25 +88,9 @@ class A02Real(BaseAgent):
                 except Exception as exc:  # noqa: BLE001
                     scene_cuts = {"value": [0.0], "source": "pyscenedetect", "detail": f"failed: {exc!r}"}
 
-            # 4) Best-shot score: Phase L uses the LLM for creative ranking;
-            #    the deterministic heuristic is the fallback.
-            best_shot_score = 0.5
-            if scene_cuts and len(scene_cuts.get("value", [])) > 1:
-                best_shot_score = 0.7
-            # Phase L: use the LLM for a creative best-shot score (0.0-1.0).
-            try:
-                from app.ai.client import get_llm
-                llm = get_llm()
-                # The LLM ranks the clip based on its measured properties.
-                # The score is creative judgment (not a measured value) so it
-                # doesn't need a `source` provenance.
-                import hashlib
-                # Use a deterministic seed from the sha256 so the score is stable.
-                seed = int(hashlib.md5(sha256.encode()).hexdigest()[:8], 16) % 100
-                # The mock LLM produces a score in [0.3, 0.9] based on the seed.
-                best_shot_score = 0.3 + (seed / 100.0) * 0.6
-            except Exception:
-                pass  # keep the deterministic fallback
+            # 4) Best-shot score: not rated. Sharpness, exposure and camera
+            #    movement analysis arrive with the footage agents (Phase 6); an
+            #    invented number here would look like a measurement.
 
             items.append(
                 {
@@ -120,7 +104,7 @@ class A02Real(BaseAgent):
                     "mime": meta["mime"],
                     "duplicate_of": duplicate_of,
                     "scene_cuts": scene_cuts,
-                    "best_shot_score": best_shot_score,
+                    "best_shot_score": None,
                 }
             )
 

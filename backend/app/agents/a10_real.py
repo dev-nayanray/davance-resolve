@@ -59,6 +59,7 @@ def _sourced_volume(keyword: str, source: str = "web_lookup") -> Dict[str, Any]:
 
 class A10Real(BaseAgent):
     AGENT_ID = "A10"
+    USES_AI = True
     OUTPUT_MODEL = A10Output
 
     def produce_output(self, input_data: Dict[str, Any]) -> Dict[str, Any]:

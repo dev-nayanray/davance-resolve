@@ -37,7 +37,7 @@ export default function SettingsPage() {
 
       {/* Agent configs */}
       <div>
-        <SectionHeader title="Agent Configurations" subtitle="11 agents sharing one AI client" />
+        <SectionHeader title="Agent Configurations" subtitle="The 11 workers that run today. The Agents page shows all 18 agents." />
         <div className="grid gap-3">
           {agents.map((a) => (
             <Card key={a.id}>
@@ -64,7 +64,7 @@ export default function SettingsPage() {
           <div className="space-y-2 text-sm">
             <div className="flex justify-between"><span className="text-slate-400">Workflow Stages</span><span className="text-slate-100">24</span></div>
             <div className="flex justify-between"><span className="text-slate-400">Approval Gates</span><span className="text-slate-100">7</span></div>
-            <div className="flex justify-between"><span className="text-slate-400">Agent Registry</span><span className="text-slate-100">11 agents</span></div>
+            <div className="flex justify-between"><span className="text-slate-400">Agent Registry</span><span className="text-slate-100">18 agents, 11 workers</span></div>
             <div className="flex justify-between"><span className="text-slate-400">Resolve Commands</span><span className="text-slate-100">20 (no delete)</span></div>
             <div className="flex justify-between"><span className="text-slate-400">Render Presets</span><span className="text-slate-100">3 + custom</span></div>
             <div className="flex justify-between"><span className="text-slate-400">Post-render QC Checks</span><span className="text-slate-100">13</span></div>

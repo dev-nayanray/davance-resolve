@@ -19,10 +19,15 @@ from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.agents.a08_real import ATTRIBUTION_LICENSES, NON_COMMERCIAL_LICENSES, RECOGNIZED_LICENSES
+from app.agents.catalog import COMPONENTS, LEGACY_AGENTS, SUB_AGENTS, Component, agent_status
 from app.auth.rbac import CurrentUser, get_current_user, require_owner, require_viewer
 from app.config import get_settings
 from app.db.base import get_db
-from app.db.models import AgentConfig, Error, Event, Project, Task
+from app.db.models import AgentConfig, AgentSetting, Error, Event, Project, Task
+from app.workflow import machine
+from app.workflow.modes import OperatingMode
+from app.workflow.qc_status import WorkStatus
 from app.workflow.states import ProjectStatus, TaskStatus
 
 # ─── Dashboard stats (Task 08) ────────────────────────────────────────────
@@ -47,8 +52,8 @@ def dashboard_stats(
     """Get aggregate stats for the dashboard overview."""
     projects = db.query(Project).all()
     active = sum(1 for p in projects if p.status not in {ProjectStatus.COMPLETED, ProjectStatus.FAILED, ProjectStatus.NEEDS_REVIEW})
-    waiting = sum(1 for p in projects if p.status == ProjectStatus.READY_FOR_APPROVAL)
     tasks = db.query(Task).all()
+    waiting = sum(1 for t in tasks if machine.is_awaiting_decision(db, t))
     running = sum(1 for t in tasks if t.status == TaskStatus.RUNNING)
     failed = sum(1 for t in tasks if t.status in {TaskStatus.FAILED, TaskStatus.NEEDS_REVIEW})
     total_cost = sum(t.cost_usd for t in tasks)
@@ -64,6 +69,21 @@ def dashboard_stats(
 # ─── Agent configs ─────────────────────────────────────────────────────────
 
 agents_router = APIRouter(prefix="/agents", tags=["agents"])
+
+
+class LicenceResponse(BaseModel):
+    id: str
+    needs_attribution: bool
+    non_commercial: bool
+
+
+@dashboard_router.get("/licences", response_model=List[LicenceResponse])
+def recognised_licences(user: CurrentUser = Depends(require_viewer)):
+    """The licences the rights check accepts. Anything else stays PENDING."""
+    return [
+        LicenceResponse(id=name, needs_attribution=name in ATTRIBUTION_LICENSES, non_commercial=name in NON_COMMERCIAL_LICENSES)
+        for name in sorted(RECOGNIZED_LICENSES, key=str.lower)
+    ]
 
 
 class AgentConfigResponse(BaseModel):
@@ -96,6 +116,125 @@ def list_agent_configs(
         )
         for r in rows
     ]
+
+
+class SubAgentResponse(BaseModel):
+    id: str
+    name: str
+    status: str
+    evidence: Optional[str] = None
+    note: Optional[str] = None
+
+
+class CatalogEntryResponse(BaseModel):
+    id: str
+    name: str
+    group: str
+    role: str
+    status: str
+    note: Optional[str] = None
+    enabled: bool
+    can_disable: bool
+    mode: Optional[str] = None
+    stages: List[str]
+    may_write_to: List[str]
+    uses_ai: bool
+    legacy_ids: List[str]
+    sub_agents: List[SubAgentResponse]
+
+
+class AgentSettingRequest(BaseModel):
+    """Only the fields that are sent are changed; null clears a mode or verdict."""
+
+    enabled: Optional[bool] = None
+    mode: Optional[OperatingMode] = None
+    owner_verdict: Optional[WorkStatus] = None
+    note: Optional[str] = None
+
+
+def _catalog_entry(component: Component, settings: Dict[str, AgentSetting]) -> CatalogEntryResponse:
+    own = settings.get(component.id)
+
+    def status_of(catalog_id: str, built: WorkStatus) -> str:
+        setting = settings.get(catalog_id)
+        return setting.owner_verdict if setting and setting.owner_verdict else built.value
+
+    return CatalogEntryResponse(
+        id=component.id,
+        name=component.name,
+        group=component.group,
+        role=component.role,
+        status=status_of(component.id, agent_status(component)),
+        note=component.note,
+        enabled=own.enabled if own else True,
+        can_disable=not component.is_shared,
+        mode=own.mode if own else None,
+        stages=[s.name for s in sorted(component.stages)],
+        may_write_to=sorted(component.writes),
+        uses_ai=component.uses_ai,
+        legacy_ids=[old for old, new in LEGACY_AGENTS.items() if component.id in new],
+        sub_agents=[
+            SubAgentResponse(id=s.id, name=s.name, status=status_of(s.id, s.status), evidence=s.evidence, note=s.note)
+            for s in component.sub_agents
+        ],
+    )
+
+
+def _settings(db: Session) -> Dict[str, AgentSetting]:
+    return {s.catalog_id: s for s in db.query(AgentSetting).all()}
+
+
+@agents_router.get("/catalog", response_model=List[CatalogEntryResponse])
+def agent_catalog(user: CurrentUser = Depends(require_viewer), db: Session = Depends(get_db)):
+    """The 18 main agents with their sub-agents, then the 18 shared components."""
+    settings = _settings(db)
+    return [_catalog_entry(c, settings) for c in COMPONENTS.values()]
+
+
+@agents_router.patch("/catalog/{catalog_id:path}", response_model=CatalogEntryResponse)
+def update_agent_setting(
+    catalog_id: str,
+    req: AgentSettingRequest,
+    user: CurrentUser = Depends(require_owner),
+    db: Session = Depends(get_db),
+):
+    """Switch an agent on or off, set its mode, or record the owner's verdict. Owner only."""
+    main = COMPONENTS.get(catalog_id.split("/")[0]) if catalog_id in SUB_AGENTS else COMPONENTS.get(catalog_id)
+    if main is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "agent not found")
+    sent = req.model_fields_set
+    if {"enabled", "mode"} & sent and catalog_id in SUB_AGENTS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "switch or set the mode on the main agent")
+    if req.enabled is False and main.is_shared:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"{main.name} protects your projects and cannot be switched off")
+    if req.mode == OperatingMode.CUSTOM:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "CUSTOM applies to a project; choose AUTO, MANUAL or HYBRID")
+    if req.owner_verdict not in {None, WorkStatus.OWNER_APPROVED, WorkStatus.NEEDS_REVISION}:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "the owner can set OWNER APPROVED or NEEDS REVISION")
+    setting = db.get(AgentSetting, catalog_id)
+    if setting is None:
+        setting = AgentSetting(catalog_id=catalog_id)
+        db.add(setting)
+    if "enabled" in sent and req.enabled is not None:
+        setting.enabled = req.enabled
+    if "mode" in sent:
+        setting.mode = req.mode.value if req.mode else None
+    if "owner_verdict" in sent:
+        setting.owner_verdict = req.owner_verdict.value if req.owner_verdict else None
+    if "note" in sent:
+        setting.note = req.note
+    setting.updated_by = user.id
+    db.add(Event(
+        event_type="agent_setting", by=str(user.id),
+        reason=f"{catalog_id}: " + ", ".join(f"{k}={v}" for k, v in req.model_dump(mode="json", include=sent).items()),
+    ))
+    db.commit()
+    # Apply it to work that is ready but not running yet.
+    for (project_id,) in (
+        db.query(Task.project_id).filter(Task.status.in_([TaskStatus.PENDING, TaskStatus.QUEUED])).distinct().all()
+    ):
+        machine.advance(db, project_id)
+    return _catalog_entry(main, _settings(db))
 
 
 # ─── Errors ────────────────────────────────────────────────────────────────

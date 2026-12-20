@@ -10,10 +10,14 @@ from loguru import logger
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
+from app.agents.catalog import COMPONENT_BY_STAGE
 from app.auth.rbac import CurrentUser, require_editor, require_owner, require_viewer
 from app.db.base import get_db
-from app.db.models import Project, Task
+from app.db.models import AgentOutput, Approval, ApprovalDecision, Project, Task
 from app.workflow import machine
+from app.workflow.modes import OperatingMode
+from app.workflow.qc_status import task_work_status
+from app.workflow.stages import WorkflowStage
 from app.workflow.states import ProjectStatus, TaskStatus
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -35,6 +39,7 @@ class CreateProjectRequest(BaseModel):
     aspect_ratio: Optional[str] = None
     frame_rate: Optional[float] = None
     resolution: Optional[str] = None
+    operating_mode: OperatingMode = OperatingMode.HYBRID
 
     @field_validator("aspect_ratio")
     @classmethod
@@ -59,6 +64,8 @@ class ProjectResponse(BaseModel):
     frame_rate: Optional[float] = None
     resolution: Optional[str] = None
     brief: Optional[Dict[str, Any]] = None
+    operating_mode: str = "HYBRID"
+    root_path: Optional[str] = None
     created_at: str
     updated_at: str
 
@@ -73,6 +80,13 @@ class TaskSummary(BaseModel):
     cost_usd: float
     error: Optional[str] = None
     heartbeat_at: Optional[str] = None
+    work_status: str = Field(description="One of the eight owner-facing statuses")
+    responsible: Optional[str] = Field(default=None, description="Agent or component in charge, by name")
+    mode_override: Optional[str] = None
+    hold_reason: Optional[str] = None
+    can_retry: bool = False
+    can_start: bool = False
+    input_version: Optional[str] = None
 
 
 class ProjectDetailResponse(ProjectResponse):
@@ -102,6 +116,7 @@ def create_project(
         aspect_ratio=req.aspect_ratio,
         frame_rate=req.frame_rate,
         resolution=req.resolution,
+        operating_mode=req.operating_mode.value,
     )
     # Auto-advance: move the first task from PENDING to QUEUED.
     machine.advance(db, project.id)
@@ -137,7 +152,17 @@ def get_project(
     project = db.get(Project, project_id)
     if project is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found")
-    tasks = db.query(Task).filter(Task.project_id == project_id).order_by(Task.stage.asc()).all()
+    tasks = (
+        db.query(Task).filter(Task.project_id == project_id)
+        .order_by(Task.stage.asc(), Task.created_at.asc(), Task.id.asc()).all()
+    )
+    outputs = {o.id: o for o in db.query(AgentOutput).filter(AgentOutput.project_id == project_id)}
+    # output ref → was its approval the owner's (True) or automatic (False)
+    approved = {
+        a.artifact_ref: a.decided_by is not None
+        for a in db.query(Approval).filter(Approval.project_id == project_id, Approval.decision == ApprovalDecision.APPROVE)
+    }
+    latest = {(t.stage, t.agent_id): t.id for t in tasks}
     return ProjectDetailResponse(
         **_project_to_response(project).model_dump(),
         tasks=[
@@ -151,10 +176,82 @@ def get_project(
                 cost_usd=t.cost_usd,
                 error=t.error,
                 heartbeat_at=t.heartbeat_at.isoformat() if t.heartbeat_at else None,
+                work_status=_work_status(db, t, outputs, approved),
+                responsible=_responsible(t),
+                mode_override=t.mode_override,
+                hold_reason=t.hold_reason if t.status == TaskStatus.PENDING else None,
+                can_retry=t.status in machine.RETRYABLE_STATES and latest[(t.stage, t.agent_id)] == t.id,
+                can_start=t.status == TaskStatus.PENDING and t.hold_reason == machine.HOLD_OWNER_START,
+                input_version=t.input_version,
             )
             for t in tasks
         ],
     )
+
+
+def _work_status(db: Session, task: Task, outputs: Dict[int, AgentOutput], approved: Dict[str, bool]) -> str:
+    """The eight-status label for one task. Superseded work stays marked as such."""
+    if task.status in {TaskStatus.SUPERSEDED, TaskStatus.CANCELLED}:
+        return task.status.value
+    own = outputs.get(task.output_id) if task.output_id else None
+    ref = f"agent_outputs:{own.id}" if own else None
+    if task.status == TaskStatus.APPROVED and own is None:  # a gate: judge the decision it recorded
+        approval = db.get(Approval, task.approval_id) if task.approval_id else None
+        by_owner = approval is None or approval.decided_by is not None
+    else:
+        by_owner = approved.get(ref) if ref else None
+    return task_work_status(
+        task.stage, task.status, own.output_json if own else None,
+        approved_by_owner=by_owner is True and task.status in {TaskStatus.SUCCEEDED, TaskStatus.APPROVED},
+        approved_automatically=by_owner is False,
+    ).value
+
+
+def _responsible(task: Task) -> str:
+    component = COMPONENT_BY_STAGE.get(WorkflowStage(task.stage))
+    return component.name if component else "Owner decision"
+
+
+class ProjectModeRequest(BaseModel):
+    mode: OperatingMode
+
+
+@router.patch("/{project_id}/mode", response_model=ProjectResponse)
+def set_project_mode(
+    project_id: str,
+    req: ProjectModeRequest,
+    user: CurrentUser = Depends(require_owner),
+    db: Session = Depends(get_db),
+):
+    """Choose AUTO, MANUAL, HYBRID or CUSTOM for a project. Owner only."""
+    try:
+        return _project_to_response(machine.set_project_mode(db, project_id, req.mode.value, by=str(user.id)))
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found") from exc
+
+
+class RestartRequest(BaseModel):
+    stage: int = Field(ge=1, le=24)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+@router.post("/{project_id}/restart", response_model=ProjectResponse)
+def restart_project(
+    project_id: str,
+    req: RestartRequest,
+    user: CurrentUser = Depends(require_owner),
+    db: Session = Depends(get_db),
+):
+    """Redo a stage and everything after it as a new version. Owner only; nothing is deleted."""
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found")
+    try:
+        machine.restart_from_stage(db, project_id, WorkflowStage(req.stage), by=str(user.id), reason=req.reason)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    db.refresh(project)
+    return _project_to_response(project)
 
 
 @router.post("/{project_id}/advance", response_model=Dict[str, Any])
@@ -261,6 +358,7 @@ def media_intake(
             )
             total_assets += 1
     db.commit()
+    machine.advance(db, project_id)  # work that was waiting for footage can start
     return MediaIntakeResponse(scanned=scanned_count, assets_created=total_assets, folders_scanned=scanned_folders)
 
 
@@ -273,6 +371,9 @@ class AssetResponse(BaseModel):
     rights_state: str
     evidence_pointer: Optional[str] = None
     attribution: Optional[str] = None
+    license_type: Optional[str] = None
+    commercial_use: bool = True
+    expires_at: Optional[str] = None
 
 
 @router.get("/{project_id}/assets", response_model=List[AssetResponse])
@@ -288,19 +389,7 @@ def list_assets(
     if project is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found")
     rows = db.query(ProjectAsset).filter(ProjectAsset.project_id == project_id).order_by(ProjectAsset.folder, ProjectAsset.file_path).all()
-    return [
-        AssetResponse(
-            id=r.id,
-            folder=r.folder,
-            file_path=r.file_path,
-            sha256=r.sha256,
-            size=r.size,
-            rights_state=r.rights_state.value,
-            evidence_pointer=r.evidence_pointer,
-            attribution=r.attribution,
-        )
-        for r in rows
-    ]
+    return [_asset_to_response(r) for r in rows]
 
 
 class UpdateAssetRightsRequest(BaseModel):
@@ -341,6 +430,11 @@ def update_asset_rights(
     asset.metadata_json = meta
     db.commit()
     db.refresh(asset)
+    return _asset_to_response(asset)
+
+
+def _asset_to_response(asset) -> AssetResponse:
+    meta = asset.metadata_json or {}
     return AssetResponse(
         id=asset.id,
         folder=asset.folder,
@@ -350,6 +444,9 @@ def update_asset_rights(
         rights_state=asset.rights_state.value,
         evidence_pointer=asset.evidence_pointer,
         attribution=asset.attribution,
+        license_type=meta.get("license_type"),
+        commercial_use=meta.get("commercial_use", True),
+        expires_at=meta.get("expires_at"),
     )
 
 
@@ -367,6 +464,8 @@ def _project_to_response(p: Project) -> ProjectResponse:
         frame_rate=p.frame_rate,
         resolution=p.resolution,
         brief=p.brief,
+        operating_mode=p.operating_mode,
+        root_path=p.root_path,
         created_at=p.created_at.isoformat(),
         updated_at=p.updated_at.isoformat(),
     )
