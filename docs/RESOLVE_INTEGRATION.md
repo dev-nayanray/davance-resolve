@@ -1,69 +1,50 @@
 # RESOLVE INTEGRATION
 
-**Phase 3 — DaVinci Resolve Studio 20 integration**
+**Phase 4: DaVinci Resolve Studio 20+ integration.** This replaces the
+Phase 3 version of this page, which listed API methods that the published
+Resolve scripting API does not have.
 
 ## Status
 
-| Component | Status | Verified on-station? |
+| Part | State | On a real Resolve? |
 |---|---|---|
-| Resolve Controller package (`resolve_controller/`) | Code complete | **NO** — runs on the editing workstation |
-| Probe script (`probe/verify_api.py`) | Code complete | **NO** — owner must run it on-station |
-| Allow-list (generated from `RESOLVE_API_VERIFIED.json`) | Code complete | **NO** — depends on the probe |
-| `.drp` backup before critical commands | Code complete | **NO** — depends on a verified Resolve |
-| OTIO exporter (`media/otio_export.py`) | Code complete + tested | **NO** — Resolve's OTIO import is verified on-station |
-| Backend Resolve Controller client (`resolve/client.py`) | Code complete | YES (unit-tested) |
-| Controller router endpoints | Code complete + tested | YES |
-| Media Engine (FFprobe/pHash/PySceneDetect/Whisper) | Code complete + tested | YES (on this sandbox) |
-| Real A02/A03/A08 agents | Code complete + tested | YES (on this sandbox) |
+| Controller (`resolve_controller/controller/`) | Done, 24 commands, tested against the stand-in | **NOT VERIFIED** |
+| Workstation probe (`resolve_controller/probe/verify_api.py`) | Done, passes on the stand-in | **NOT VERIFIED** |
+| Conform before render (`backend/app/resolve/conform.py`) | Done, tested end to end with the stand-in | **NOT VERIFIED** |
+| Manual-steps stop and Try again | Done, tested end to end and in the browser | Not Resolve-specific |
+| Controller heartbeat and Resolve page | Done, tested in the browser | Not Resolve-specific |
+| OTIO export (`backend/app/media/otio_export.py`) | Fixed (A1 is now an audio track) | **NOT VERIFIED** whether Resolve reads it as expected |
 
-Everything marked **NO** above is a Phase 3 deliverable whose code is complete
-but whose runtime verification requires the editing workstation. The probe
-script is the gate: until `RESOLVE_API_VERIFIED.json` exists, the controller
-stays in stub mode (returns `ok=False, error='resolve-api-not-verified'` for
-every command).
+"NOT VERIFIED" means: the code calls only methods documented in the Resolve
+scripting README, and a strict stand-in accepts the calls, but nobody has run
+it on Resolve yet. The probe on the editing workstation is the test that
+settles it. Until it passes there, the dashboard says so.
 
 ## Architecture
 
 ```
-+--------------------------+         HTTPS (poll)         +-----------------------------+
-|  Editing workstation     |  ---------------------------  |  Backend (FastAPI)          |
-|  - DaVinci Resolve 20    |  <-- service token header --  |  - ResolveControllerClient  |
-|  - DaVinciResolveScript  |  --> GET  /controller/         |  - workflow engine          |
-|  - resolve_controller/   |         pending_commands      |  - Postgres + Redis         |
-|    (this package)        |  <-- POST /controller/result  |  - Agents (A01–A11)         |
-+--------------------------+                               +-----------------------------+
++----------------------------+       HTTPS (controller polls)     +------------------------------+
+| Editing workstation        |  --> GET  /controller/pending_commands | Backend (FastAPI)          |
+|  - DaVinci Resolve Studio  |  --> POST /controller/result       |  - controller_commands outbox |
+|  - resolve_controller/     |  --> POST /controller/heartbeat    |  - workflow + render dispatcher|
+|    (no inbound port)       |  <-- service token on every call   |  - conform plan               |
++----------------------------+                                    +------------------------------+
 ```
 
-Hard rules (from the system prompt, enforced by the controller):
-- The editing workstation polls the backend over HTTPS using a service token.
-- The controller does NOT expose an inbound port.
-- One Resolve command at a time.
-- Allow-listed commands only. **No delete command.**
-- Before each critical command, verify project identity AND create a `.drp`
-  backup in `14_Archive/`.
-- After each command, save the project AND report the result.
-- The API is silent on failure (returns `False`/`None`); every call is
-  defensively checked.
+Rules the controller enforces:
 
-## The Phase 3 setup steps (run on the editing workstation)
+- Polls the backend; never listens on a port.
+- One Resolve command at a time; allow-listed commands only; **no delete**.
+- Refuses to run until a probe report for the running Resolve version exists.
+- Before a critical command: checks the open project (and timeline) is the
+  expected one and makes a non-empty `.drp` backup.
+- After a command that changes the project: checks identity again and saves.
+- Every Resolve call is checked; `False`/`None` is a failure, never "done".
 
-### Step 1: install Python + dependencies
+## Setup on the editing workstation
 
-The owner's editing workstation needs Python 3.10–3.12 (3.13 may fail with
-`fusionscript`; check Resolve's README). The controller package only needs
-`requests` + `loguru` (no DaVinciResolveScript import until the probe runs).
-
-```bash
-cd resolve_controller/
-python3 -m venv .venv
-source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install requests loguru
-```
-
-### Step 2: configure Resolve's scripting environment
-
-Resolve does not put itself on `PYTHONPATH` by default. Set these env vars
-(macOS paths shown — adjust for your OS):
+Full steps are in [`resolve_controller/README.md`](../resolve_controller/README.md).
+Scripting environment per operating system:
 
 **macOS:**
 ```bash
@@ -78,7 +59,7 @@ set RESOLVE_SCRIPT_API=%PROGRAMDATA%\Blackmagic Design\DaVinci Resolve\Support\D
 set RESOLVE_SCRIPT_LIB=C:\Program Files\Blackmagic Design\DaVinci Resolve\fusionscript.dll
 set PYTHONPATH=%PYTHONPATH%;%RESOLVE_SCRIPT_API%\Modules\
 ```
-(Leave the quotation marks OFF the paths on Windows — they break the connection.)
+(Leave the quotation marks off the paths on Windows.)
 
 **Linux:**
 ```bash
@@ -87,207 +68,117 @@ export RESOLVE_SCRIPT_LIB="/opt/resolve/Libraries/Fusion/fusionscript.so"
 export PYTHONPATH="$PYTHONPATH:$RESOLVE_SCRIPT_API/Modules/"
 ```
 
-Resolve must be running with a project open before the probe can connect.
-External scripting requires Resolve Studio (the owner has Studio).
+Then:
 
-### Step 3: run the probe (one-time)
+1. `python -m probe.verify_api --test-clip /path/to/clip.mov` (see the README
+   for what it checks). It writes `RESOLVE_API_VERIFIED.json` only on PASS.
+2. Set `.env` (backend URL, service token, `PATH_MAP` if the backend sees
+   other paths), then `python -m controller.main`.
+3. Open the Resolve page of a project in the dashboard. It should say the
+   probe passed and the controller is connected.
 
-```bash
-cd resolve_controller/
-# Optional: pass a short test clip to run the test-project step.
-python -m probe.verify_api --test-clip /path/to/a/short/clip.mp4
-# OR skip the test project (just list the available API methods):
-python -m probe.verify_api --skip-test-project
-```
+Run the probe again after every Resolve update; the controller refuses to work
+on a version the probe did not pass on.
 
-The probe:
-1. Imports `DaVinciResolveScript` and connects to Resolve.
-2. Prints the version.
-3. Lists the methods on `Resolve`, `ProjectManager`, `Project`, `MediaPool`,
-   `Timeline`, `Gallery`.
-4. (Optional) Creates a test project, imports a test clip, creates a 1-clip
-   timeline, adds a marker, exports a `.drp` backup, saves the project.
-   The test project is left in Resolve — delete it manually from the Project
-   Manager (the controller has NO delete command).
-5. Writes `RESOLVE_API_VERIFIED.json` with the verified method names + a
-   short return contract for each.
+## What happens during a project
 
-The probe does NOT delete anything.
+**Timeline stage.** One `open_project` command with `create_if_missing`
+(frame rate from the footage, 1920×1080), then `import_media`, `import_otio`
+and `save_project`. The OTIO file has the cuts on V1 and the camera sound on A1.
 
-### Step 4: configure the controller
+**Render stage.** First the conform, built from the approved plans:
 
-Copy `.env.example` to `.env` and edit:
-
-```
-BACKEND_URL=https://your-backend.example.com
-CONTROLLER_SERVICE_TOKEN=<must match the backend's CONTROLLER_SERVICE_TOKEN>
-POLL_INTERVAL_SECONDS=2
-PROJECT_ROOT=/path/to/your/projects
-RESOLVE_API_VERIFIED_PATH=./RESOLVE_API_VERIFIED.json
-ARCHIVE_FOLDER=/path/to/your/projects/14_Archive
-```
-
-### Step 5: run the controller
-
-```bash
-python -m controller.main
-```
-
-The controller:
-- Polls `GET /controller/pending_commands` with the service token every
-  2 seconds.
-- Picks up ONE command at a time.
-- Verifies the command is in the allow-list (rejects anything else).
-- If the command is marked `critical`, takes a `.drp` backup first.
-- Executes the command via the verified Resolve API methods.
-- Posts the result back to `POST /controller/result`.
-- Sleeps and repeats.
-
-If `RESOLVE_API_VERIFIED.json` is missing, the controller logs an error and
-stays in stub mode: every command returns `ok=False, error='resolve-api-not-verified'`,
-the backend records the failure as an `events` row, and the workflow engine
-moves the task to FAILED (and after 2 correction rounds, NEEDS_REVIEW).
-
-## The allow-list (17 commands, no delete)
-
-The controller's allow-list (`controller/adapter.py`):
-
-| Command | Purpose | Critical? | Category (Gap C) |
-|---|---|---|---|
-| `ping` | health check | no | API |
-| `open_project` | open an existing project by name | no | API |
-| `create_project` | create a new project by name | no | API |
-| `save_project` | save the current project | no | API |
-| `export_drp` | export a `.drp` backup | yes | API |
-| `import_media` | import media files into the media pool | no | API |
-| `create_bin` | create a bin (folder) in the media pool | no | API |
-| `import_otio` | import an OTIO file as a timeline | yes | File-based |
-| `create_timeline_from_clips` | fallback: create a timeline clip-by-clip | yes | API |
-| `add_marker` | add a marker at a frame | no | API |
-| `apply_lut` | apply a LUT (TEST PROJECT ONLY) | n/a | API |
-| `render_add_job` | add a render job | yes | API |
-| `render_start` | start the render queue | yes | API |
-| `render_status` | poll render status | no | API |
-| `close_project` | close the current project | yes | API |
-| `audio_cleanup` (Gap D) | ffmpeg afftdn + loudnorm on copies in `03_Audio/processed/` | no | File-based |
-| `render_proxy` (Gap E) | ffmpeg 720p H.264 proxy to `08_Proxy_Media/` | no | File-based |
-
-There is **NO delete command** in the allow-list. The controller rejects
-any command not in this list (defense in depth — the backend also enforces
-its own allow-list in `resolve/client.py`).
-
-## Capability matrix — API / file-based / manual-assisted (Gap C)
-
-The proposal (section 7.1) classifies each Resolve operation into 3 categories.
-This table is the explicit record. Confirm each API method against the scripting
-README that ships with your Resolve 20 install (Help → Documentation → Developer).
-
-| Operation | Category | How |
+| Step | Command | From |
 |---|---|---|
-| Open / create / save project | **API** | `ProjectManager.CreateProject`, `LoadProject`, `SaveProject` |
-| Import media, build bins | **API** | `MediaPool.AddSubFolder`, `MediaPool.AddClipsToMediaPool` (folders 02–06) |
-| Build timeline from editing blueprint | **File-based** (recommended) | Convert blueprint to OTIO or FCPXML, then `MediaPool.ImportTimelineFromFile`; supports cuts, tracks, simple dissolves |
-| Build timeline (fallback) | **API** | `CreateEmptyTimeline` + `AppendToTimeline` with start/end frame, track, record frame per clip |
-| Markers (notes for editor, chapters) | **API** | `Timeline.AddMarker` / `TimelineItem.AddMarker` |
-| Transitions, J/L cuts, speed ramps | **Manual-assisted** | Agent writes markers with instructions; editor applies in Resolve |
-| Color: LUT and primary correction | **API** | `TimelineItem.SetLUT`, `TimelineItem.SetCDL`, or apply a saved grade with `Timeline.ApplyGradeFromDRX` |
-| Color: windows, tracking, secondaries | **Manual-assisted** | Plan + markers; colorist finishes in Resolve; owner approves |
-| Fusion titles, lower thirds | **API** | `Timeline.InsertFusionTitleIntoTimeline` or `TimelineItem.ImportFusionComp` with tested templates |
-| Audio clean-up, normalising | **File-based** (Gap D) | `ffmpeg -af afftdn,loudnorm` on copies in `03_Audio/processed/`, then import |
-| Audio mix, music ducking, Fairlight FX | **Manual-assisted** | Audio plan as markers + level sheet; editor mixes in Fairlight |
-| Render queue and export | **API** | `LoadRenderPreset`, `SetRenderSettings`, `AddRenderJob`, `StartRendering`, poll `GetRenderJobStatus` |
-| Proxy preview for browser | **File-based** (Gap E) | `ffmpeg` 720p H.264 proxy to `08_Proxy_Media/`; served by the backend |
-| Project backup | **API** | `ProjectManager.ExportProject` to `.drp` in `07_Resolve_Project` |
-| Status reporting | **API** | Controller heartbeat + result JSON to the backend |
+| Grade | `apply_grade` | Colour plan CDL values for the clips used in the edit, plus the camera's conversion LUT if the file is in the LUT folder |
+| Title | `insert_title` | Fusion plan title text, a 5 s Text+ title at the start (only if the edit is 6 s or longer) |
+| Audio | `place_audio` | The cleaned WAV files, on a new audio track under their clips; A1 is switched off only if every cut is covered |
+| Markers | `add_markers` | Audio plan notes, one marker per frame |
 
-## What the controller does NOT do
+Anything the plan asks for that cannot be done this way becomes a manual step.
+If there are manual steps, the render stops before anything is queued; the
+owner does them in Resolve and presses Try again. See
+[`RESOLVE_MANUAL_STEPS.md`](RESOLVE_MANUAL_STEPS.md).
 
-- Delete anything (no delete command).
-- Publish anything (publishing is a separate Phase 6 PublisherWorker).
-- Decide workflow state (the backend's Python state machine does that).
-- Run more than one Resolve command at a time.
-- Fully automate audio mixing, transitions, tracking, or other creative
-  operations that the API does not deterministically support. For each such
-  operation, the controller offers a "stage the change in a test project +
-  prompt the owner to apply manually" path (Phase 4+).
+Then `render_add_job` (H.264 MP4, never overwriting a file), `render_start`
+and `render_status` until it finishes. The backend checks the file with
+ffprobe, including that its length matches the edit (within 3 frames or 1 %).
+The render then waits for the owner at FINAL_RENDER_APPROVAL.
 
-## Known public Resolve API issues the controller defends against
+If Resolve restarts during a render, the backend cannot confirm the job any
+more; the render goes to NEEDS_REVIEW and nothing is re-queued.
 
-- **`AddRenderJob()` may produce green/all-zero frames with HEVC Main10
-  sources** (publicly reported). Post-render QC (Phase 4–5) samples the
-  first/middle/last frames and the audio waveform; a zero-frame render is
-  rejected. Consider ProRes master as a safer intermediate.
-- **The API returns `False`/`None` silently on failure.** Every controller
-  call returns a `Result{ok, value, error, method, version, duration_ms}`;
-  `ok=False` is NOT "done". The backend records the failure as an `events`
-  row and the workflow engine retries with backoff.
+## The allow-list (24 commands, no delete)
 
-## UNKNOWNs (must be verified on-station before Phase 3 passes Gate A)
+The backend (`backend/app/resolve/client.py`) and the controller
+(`resolve_controller/controller/adapter.py`) hold the same list.
 
-These are the Phase 3 prerequisites the owner must supply:
+| Command | What it does | Resolve API used |
+|---|---|---|
+| `ping` | health check | `GetVersion` |
+| `open_project` | open a project, or create it with settings if asked | `ProjectManager.LoadProject`, `CreateProject`, `Project.SetSetting` |
+| `create_project` | create a project with settings, read them back | `CreateProject`, `SetSetting`, `GetSetting` |
+| `save_project` | save | `ProjectManager.SaveProject` |
+| `export_drp` | `.drp` backup | `ProjectManager.ExportProject` |
+| `import_media` | import files into the media pool | `MediaPool.ImportMedia` |
+| `create_bin` | make a media pool folder | `MediaPool.AddSubFolder` |
+| `import_otio` | build the timeline from the OTIO file (skips if it exists) | `MediaPool.ImportTimelineFromFile` |
+| `create_timeline_from_clips` | fallback timeline | `MediaPool.CreateTimelineFromClips` |
+| `add_marker`, `add_markers` | timeline markers (skips ones already there) | `Timeline.AddMarker`, `GetMarkers` |
+| `apply_cdl`, `apply_lut`, `apply_grade` | primary grade and LUT on node 1 | `TimelineItem.SetCDL`, `SetLUT` |
+| `insert_title` | Text+ title with the project text | `Timeline.InsertFusionTitleIntoTimeline`, Fusion `SetInput("StyledText")` |
+| `place_audio` | cleaned audio on its own track | `MediaPool.AppendToTimeline`, `Timeline.AddTrack`, `SetTrackEnable` |
+| `render_add_job` | one render job for the whole timeline | `SetCurrentRenderFormatAndCodec`, `SetRenderSettings`, `AddRenderJob` |
+| `render_start` | start exactly that job | `StartRendering([job], False)` |
+| `render_status` | poll it | `GetRenderJobStatus` |
+| `render_cancel` | stop rendering | `StopRendering`, `IsRenderingInProgress` |
+| `close_project` | close the project | `ProjectManager.CloseProject` |
+| `audio_cleanup` | ffmpeg noise reduction and loudness on copies | (ffmpeg, not Resolve) |
+| `render_proxy` | ffmpeg 720p proxy for the browser | (ffmpeg, not Resolve) |
+| `validate_template` | always reports "not verified" | none |
 
-1. **The exact installed Resolve version** (Help → About DaVinci Resolve).
-2. **The OS** of the editing workstation (Windows / macOS / Linux) — affects
-   path separators, env-var syntax, and some method names.
-3. **The exact Python version** that Resolve's `fusionscript` library was
-   built against (3.10–3.12 expected to work; 3.13 may fail).
-4. **The exact filesystem paths** to `DaVinciResolveScript.py`, the
-   `Modules` folder, and the `fusionscript` library.
-5. **The exact required environment variables** and their values.
-6. **Whether OTIO import is natively supported** in the installed version
-   (yes / no / partial). If not, the controller falls back to
-   `create_timeline_from_clips`.
-7. **Whether the editing workstation has network access** to reach the
-   backend over HTTPS (the controller polls, so it needs outbound HTTPS).
-8. **A small set of real raw footage** (3–10 short clips) for the Gate A
-   test (a real project produces an approved editing plan + a correct
-   Resolve timeline).
+`apply_cdl`, `apply_lut`, `apply_grade`, `insert_title` and `place_audio`
+depend on optional features; if the probe did not pass a feature, the
+controller answers `unsupported:` with the hand instructions instead.
 
-Until the probe runs and produces `RESOLVE_API_VERIFIED.json`, the
-controller's allow-list stays empty and every command returns
-`ok=False, error='resolve-api-not-verified'`. This is intentional — the
-system refuses to call Resolve methods it has not verified against the
-installed version.
+## Capability matrix
 
-## Phase 3 exit criteria — Gate A
+| Operation | How | Verified on real Resolve |
+|---|---|---|
+| Open / create / save project, settings | API | NO |
+| Import media, OTIO timeline | API, file-based | NO |
+| Markers | API | NO |
+| Primary grade (CDL) and conversion LUT | API, optional feature | NO |
+| Text+ title | API, optional feature | NO |
+| Cleaned audio placement | API, optional feature | NO |
+| Render queue, status, cancel | API | NO |
+| `.drp` backup | API | NO |
+| Audio clean-up, proxies | ffmpeg | yes (no Resolve involved) |
+| Lower thirds, end cards | by hand, listed as manual steps | n/a |
+| Transitions, speed ramps, secondaries, tracking, Fairlight mix | by hand, markers only | n/a |
 
-A real project with real raw footage produces:
-1. An approved editing plan (owner clicks APPROVE in the Approval Inbox).
-2. The Resolve Controller, on the editing workstation, creates a Resolve
-   timeline that matches the approved plan (clip count + duration verified).
-3. The Resolve project is saved and a `.drp` backup exists in `14_Archive`.
+The probe writes the same table for the workstation it runs on
+(`RESOLVE_CAPABILITY_MATRIX.md`). The stand-in result is in
+[`phases/phase-04/`](phases/phase-04/).
 
-The owner approves Gate A sign-off after the above are demonstrated on a
-real project.
+## Things to check on the real Resolve (NOT VERIFIED)
 
-## Files in this Phase 3 deliverable
+1. That `ImportTimelineFromFile` reads our OTIO with the right in-points
+   (we set `available_range` to the used range of each clip).
+2. That `AppendToTimeline` honours `trackIndex` and `recordFrame`.
+3. CDL and LUT both go on node 1. In Resolve a node's LUT is applied after
+   its grade, so check that log clips look right.
+4. The render codec name: the controller picks it from `GetRenderCodecs`.
+5. A job that was added but never started stays in the render queue; the
+   controller never deletes jobs.
+6. Known public issue: renders from HEVC Main10 sources can come out green
+   or black. Post-render QC samples frames and rejects a blank render.
 
-### Backend (`backend/`)
-- `app/media/engine.py` — Media Engine (FFprobe, PySceneDetect, pHash, Whisper, proxies).
-- `app/media/otio_export.py` — OTIO exporter (editing blueprint → .otio file).
-- `app/agents/a02_real.py` — real A02 Footage Analysis agent.
-- `app/agents/a03_real.py` — real A03 Editing & Storytelling agent.
-- `app/agents/a08_real.py` — real A08 Copyright & Rights agent.
-- `app/agents/synthetic.py` — updated to use the real A02/A03/A08 agents.
-- `app/resolve/client.py` — backend-side Resolve Controller client.
-- `app/resolve/__init__.py`.
-- `app/routers/projects.py` — added `/media_intake`, `/assets`, `/assets/{id}` endpoints.
-- `app/routers/workers.py` — updated `_build_agent_input` to pass real data.
-- `app/routers/misc.py` — added `/controller/pending_commands`, `/controller/result`.
-- `app/tests/test_phase3.py` — 18 Phase 3 tests (FFprobe, pHash, scene detection, A02, A03, A08, OTIO, end-to-end).
-- `app/tests/fixtures/clip_a.mp4`, `clip_b.mp4`, `clip_c.mp4` — sample test media.
+## Testing without Resolve
 
-### Editing workstation (`resolve_controller/`)
-- `README.md` — setup instructions for the editing workstation.
-- `.env.example` — controller configuration.
-- `probe/__init__.py`, `probe/verify_api.py` — the one-time API verification probe.
-- `controller/__init__.py`, `controller/adapter.py` — the Resolve adapter with the allow-list + `.drp` backup.
-- `controller/main.py` — the polling service.
-
-### Frontend (`frontend/`)
-- `app/projects/[id]/assets/page.tsx` — Assets & Rights page (media intake + rights states).
-- `lib/api.ts` — added `listAssets`, `mediaIntake`, `updateAssetRights` API calls.
-- `app/projects/[id]/page.tsx` — added a link to the Assets & Rights page.
-
-### Documentation (`docs/`)
-- `RESOLVE_INTEGRATION.md` — this file.
+`resolve_controller/fake_resolve.py` is a strict stand-in: it accepts only
+the documented calls, with the documented argument shapes, and renders with
+ffmpeg. It stores grades and titles but does not burn them into the pixels.
+It names itself "STAND-IN (not real Resolve)" and the dashboard never counts
+it as verified. Tests: `backend/app/tests/test_resolve_controller.py` and
+`test_resolve_conform.py`.

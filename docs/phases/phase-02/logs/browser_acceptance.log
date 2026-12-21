@@ -1,0 +1,54 @@
+== sign-in keeps no token in the page's storage and survives a reload
+  ok   no token in localStorage/sessionStorage ([])
+  ok   refresh cookie is httpOnly and SameSite=Strict
+  ok   page scripts cannot read the refresh cookie
+  ok   still signed in after a reload
+== pause holds new work; resume continues
+  ok   steps wait with the reason 'paused by the owner'
+  ok   nothing reaches a decision while paused
+  ok   after resume the project reaches the editing plan (editing_plan)
+== previews on each decision
+  ok   editing plan shows shot frames (3 loaded)
+  ok   frame link works without signing in (200, 'image/jpeg')
+  ok   a changed link is refused
+  ok   next decision is color (color_grade)
+  ok   color shows before/after pairs (3 pairs, 6 images)
+  ok   next decision is audio (audio_mix)
+  ok   audio preview plays (200, 'audio/wav', 1536078)
+  ok   next decision is final_rights_review (final_rights_review)
+  ok   render preview plays (200, 'video/mp4', 13852070)
+  ok   the browser loaded the video's details (readyState 4)
+  ok   decision shows its facts as a table (1)
+== MANUAL project: assign a step to the editor, stop another
+  ok   MANUAL holds step 1 for a start
+  ok   editor's 'assigned to me' list has this step and only manual-test steps (6 rows)
+  ok   editor sees the step is assigned to them
+  ok   editor sees no pause or assign controls
+  ok   editor cannot start a step that is not theirs
+  ok   owner can stop a step that has not finished
+  ok   stopped step shows the reason and Try again
+  ok   step page shows why it stopped
+  ok   owner can try the stopped step again from its page
+== new pages
+  ok   task list shows steps
+  ok   costs page shows a cost per agent
+  ok   agent page opens with its recent steps
+  ok   Resolve page shows no invented numbers
+  ok   approvals filter by project ['Waiting for you (1)', 'Decided (4)']
+== viewer on a phone (390 px)
+  ok   viewer has no Approvals link
+  ok   viewer sees no owner buttons ([])
+  ok   viewer sees no decision cards
+  ok   viewer cannot open approvals
+  ok   no sideways scrolling on the phone (390, 390 px)
+== sign out
+  ok   after signing out the pages send you to sign in
+  ok   signing out removes the refresh cookie
+
+== browser problems: 4
+   [owner@example.com] console Failed to load resource: the server responded with a status of 401 (Unauthorized)
+   [editor@example.com] console Failed to load resource: the server responded with a status of 401 (Unauthorized)
+   [viewer@example.com] console Failed to load resource: the server responded with a status of 401 (Unauthorized)
+   [owner@example.com] console Failed to load resource: the server responded with a status of 401 (Unauthorized)
+
+RESULT: PASS

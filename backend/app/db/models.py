@@ -505,6 +505,16 @@ class Event(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
 
+class ControllerHeartbeat(Base):
+    """The last heartbeat of each Resolve controller: when, and what its workstation probe verified."""
+
+    __tablename__ = "controller_heartbeats"
+
+    controller_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[Optional[Dict[str, Any]]] = mapped_column(JsonBIfPostgresElseJson, nullable=True)
+
+
 # ─── 12. controller_commands (reliable Resolve command outbox) ───────────
 
 

@@ -89,6 +89,7 @@ SMOKE_ROUTES = [
     ("GET", "/errors", None, {"project_id": "{project_id}"}, OWNER),
     ("GET", "/events", None, {"project_id": "{project_id}"}, OWNER),
     ("GET", "/controller/heartbeat", None, None, SERVICE),
+    ("POST", "/controller/heartbeat", {"status": {}}, None, SERVICE),
     ("GET", "/controller/pending_commands", None, None, SERVICE),
     ("POST", "/controller/result", {"command_id": "00000000-0000-0000-0000-000000000000", "ok": True}, None, SERVICE),
 ]

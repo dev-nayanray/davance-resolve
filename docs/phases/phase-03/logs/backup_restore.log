@@ -1,0 +1,27 @@
+$ python -m scripts.backup --database-url <copy of live data> --out backups --verify-media
+backup written to <scratch>\evidence\p3\backups\davance-20261221-060629
+  schema 0007_manual_work_lock, 14 tables, 2599 rows
+  media: {'files': 76, 'missing': 0, 'checksum_mismatches': 0, 'verified': True}
+exit 0
+
+$ python -m scripts.restore <backup> --target-url <new database p3_restored>
+{
+  "ok": true,
+  "schema_revision": {
+    "backup": "0007_manual_work_lock",
+    "restored": "0007_manual_work_lock"
+  },
+  "tables_checked": 14,
+  "rows_restored": 2599,
+  "differences": {},
+  "media_files_present": "76 of 76"
+}
+exit 0
+
+$ python -m scripts.restore <backup> --target-url <the same database again>
+restore refused or failed: database 'p3_restored' already has tables; restore only into a new or empty database
+exit 1
+
+$ python -m scripts.restore <backup> --target-url <the live copy itself>
+restore refused or failed: database 'p3_mig' already has tables; restore only into a new or empty database
+exit 1

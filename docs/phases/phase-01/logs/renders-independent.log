@@ -1,0 +1,16 @@
+== originals
+./multi/02_Raw_Footage/clip1.mp4: OK
+./multi/02_Raw_Footage/clip2.mp4: OK
+./multi/02_Raw_Footage/clip3-nosound.mp4: OK
+./nosound/02_Raw_Footage/nosound.mp4: OK
+./quiet/02_Raw_Footage/quiet.mp4: OK
+./silent/02_Raw_Footage/silent.mp4: OK
+./uncleared/02_Raw_Footage/found-online.mp4: OK
+== renders
+./multi/09_Exports/live-auto-022759/live-auto-022759_v01_youtube_16x9.mp4 | h264,1920,1080,30/1 aac,2,0/0 19.000000  |  I: -15.0 LUFS Peak: -10.4 dBFS 
+./multi/09_Exports/live-changes-022253/live-changes-022253_v01_youtube_16x9.mp4 | h264,1920,1080,30/1 aac,2,0/0 19.000000  |  I: -15.0 LUFS Peak: -10.4 dBFS 
+./multi/09_Exports/live-multi-022253/live-multi-022253_v01_youtube_16x9.mp4 | h264,1920,1080,30/1 aac,2,0/0 19.000000  |  I: -15.0 LUFS Peak: -10.4 dBFS 
+./nosound/09_Exports/live-nosound-021740/live-nosound-021740_v01_youtube_16x9.mp4 | h264,1920,1080,30/1 aac,2,0/0 7.000000  |  I: -70.0 LUFS Peak: -inf dBFS 
+./quiet/09_Exports/live-quiet-021740/live-quiet-021740_v01_youtube_16x9.mp4 | h264,1920,1080,30/1 aac,2,0/0 7.000000  |  I: -15.0 LUFS Peak: -2.0 dBFS 
+./silent/09_Exports/live-silent-021740/live-silent-021740_v01_youtube_16x9.mp4 | h264,1920,1080,30/1 aac,2,0/0 7.000000  |  I: -70.0 LUFS Peak: -inf dBFS 
+./uncleared/09_Exports/live-uncleared-022253/live-uncleared-022253_v01_youtube_16x9.mp4 | h264,1920,1080,30/1 aac,2,0/0 7.000000  |  I: -15.0 LUFS Peak: -10.5 dBFS 

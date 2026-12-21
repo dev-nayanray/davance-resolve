@@ -1,0 +1,6 @@
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] app\tests\test_phase7.py:290: PostgreSQL backup/restore is covered by test_postgres_integration
+462 passed, 1 skipped, 8 deselected, 84 warnings in 984.57s (0:16:24)

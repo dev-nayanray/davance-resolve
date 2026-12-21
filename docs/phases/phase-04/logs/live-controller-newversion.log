@@ -1,0 +1,6 @@
+[32m2026-12-21 23:42:25.346 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m144[0m - [1mResolve Controller editing-computer-standin starting (backend=http://127.0.0.1:8000)[0m
+[32m2026-12-21 23:42:25.346 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m145[0m - [1mverified path: <scratch>/p4/probe_live/RESOLVE_API_VERIFIED.json[0m
+[32m2026-12-21 23:42:25.346 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m146[0m - [1marchive folder: <scratch>/p4/archive[0m
+[32m2026-12-21 23:42:25.347 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_load_verified[0m:[36m213[0m - [1mprobe report accepted for Resolve 20.2.3[0m
+[32m2026-12-21 23:42:25.348 +06:00[0m | [31m[1mERROR   [0m | [36mcontroller.adapter[0m:[36m_connect_failed[0m:[36m253[0m - [31m[1mResolve 20.3.0 is running but the probe passed on 20.2.3; run the probe again after a Resolve update[0m
+[32m2026-12-21 23:42:25.348 +06:00[0m | [31m[1mERROR   [0m | [36m__main__[0m:[36mmain[0m:[36m171[0m - [31m[1mcannot use Resolve yet; commands will be refused until it is reachable[0m

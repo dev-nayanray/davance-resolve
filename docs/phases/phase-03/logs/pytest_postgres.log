@@ -1,0 +1,35 @@
+## CI sequence on PostgreSQL 16 (portable); DATABASE_URL and TEST_DATABASE_URL both point at it, as in CI
+$ alembic upgrade head
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_initial, Initial migration: create all 11 core tables.
+INFO  [alembic.runtime.migration] Running upgrade 0001_initial -> 0002_add_project_paths, Add root_path + folder_paths to projects table.
+INFO  [alembic.runtime.migration] Running upgrade 0002_add_project_paths -> 0003_task10_reliability, Task 10 production integration reliability.
+INFO  [alembic.runtime.migration] Running upgrade 0003_task10_reliability -> 0004_schema_consistency, Align migrated schema with SQLAlchemy model indexes/constraints.
+INFO  [alembic.runtime.migration] Running upgrade 0004_schema_consistency -> 0005_agent_settings_and_modes, Operating modes, owner-started tasks and per-agent owner settings.
+INFO  [alembic.runtime.migration] Running upgrade 0005_agent_settings_and_modes -> 0006_pause_and_assignment, Pausing a project and assigning a task to a person.
+INFO  [alembic.runtime.migration] Running upgrade 0006_pause_and_assignment -> 0007_manual_work_lock, A lock on a step while someone works on it by hand.
+$ alembic check
+No new upgrade operations detected.
+$ alembic heads
+0007_manual_work_lock (head)
+$ alembic downgrade base
+INFO  [alembic.runtime.migration] Running downgrade 0007_manual_work_lock -> 0006_pause_and_assignment, A lock on a step while someone works on it by hand.
+INFO  [alembic.runtime.migration] Running downgrade 0006_pause_and_assignment -> 0005_agent_settings_and_modes, Pausing a project and assigning a task to a person.
+INFO  [alembic.runtime.migration] Running downgrade 0005_agent_settings_and_modes -> 0004_schema_consistency, Operating modes, owner-started tasks and per-agent owner settings.
+INFO  [alembic.runtime.migration] Running downgrade 0004_schema_consistency -> 0003_task10_reliability, Align migrated schema with SQLAlchemy model indexes/constraints.
+INFO  [alembic.runtime.migration] Running downgrade 0003_task10_reliability -> 0002_add_project_paths, Task 10 production integration reliability.
+INFO  [alembic.runtime.migration] Running downgrade 0002_add_project_paths -> 0001_initial, Add root_path + folder_paths to projects table.
+INFO  [alembic.runtime.migration] Running downgrade 0001_initial -> , Initial migration: create all 11 core tables.
+$ alembic upgrade head
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_initial, Initial migration: create all 11 core tables.
+INFO  [alembic.runtime.migration] Running upgrade 0001_initial -> 0002_add_project_paths, Add root_path + folder_paths to projects table.
+INFO  [alembic.runtime.migration] Running upgrade 0002_add_project_paths -> 0003_task10_reliability, Task 10 production integration reliability.
+INFO  [alembic.runtime.migration] Running upgrade 0003_task10_reliability -> 0004_schema_consistency, Align migrated schema with SQLAlchemy model indexes/constraints.
+INFO  [alembic.runtime.migration] Running upgrade 0004_schema_consistency -> 0005_agent_settings_and_modes, Operating modes, owner-started tasks and per-agent owner settings.
+INFO  [alembic.runtime.migration] Running upgrade 0005_agent_settings_and_modes -> 0006_pause_and_assignment, Pausing a project and assigning a task to a person.
+INFO  [alembic.runtime.migration] Running upgrade 0006_pause_and_assignment -> 0007_manual_work_lock, A lock on a step while someone works on it by hand.
+$ alembic check
+No new upgrade operations detected.
+$ pytest -m postgres
+9 passed, 1 warning in 3.53s
+$ pytest -m 'not postgres' (on PostgreSQL)
+496 passed, 1 skipped, 9 deselected, 152 warnings in 264.82s (0:04:24)

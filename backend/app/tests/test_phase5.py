@@ -64,11 +64,9 @@ def test_make_filename_is_versioned_and_sanitized():
 def test_render_settings_has_expected_keys():
     """render_settings returns a dict with the keys the controller expects."""
     s = render_settings(PRESETS["youtube_16x9"])
-    assert s["VideoCodec"] == "h264"
-    assert s["Width"] == 1920
-    assert s["Height"] == 1080
-    assert s["FrameRate"] == 30.0
-    assert s["PresetName"] == "youtube_16x9"
+    assert s == {"VideoCodec": "h264", "FormatWidth": 1920, "FormatHeight": 1080, "FrameRate": 30.0}
+    # Keys Resolve's SetRenderSettings does not accept are never sent.
+    assert not {"Width", "Height", "Filename", "VideoBitrate", "AudioBitrate", "PresetName", "OutputPath"} & set(s)
 
 
 # ─── Mock renderer ─────────────────────────────────────────────────────────

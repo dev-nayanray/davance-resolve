@@ -1,0 +1,5 @@
+render task: NEEDS_REVIEW
+render_error: Manual steps needed in Resolve before this render:
+1. Edit page: add the lower third 'LowerThird02-Underline' at 12.359 s (Fusion templates are not inserted automatically yet).
+2. Edit page: add the end card 'Outro01-EndCard' over the last seconds.
+Do them in Resolve, then press Try again on the Render step; nothing was rendered.

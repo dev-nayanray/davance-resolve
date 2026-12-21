@@ -18,14 +18,7 @@ from typing import Any, Dict, List, Optional
 import requests
 from loguru import logger
 
-READ_ONLY_COMMANDS = {"ping", "render_status", "validate_template"}
-ALLOWED_COMMANDS = {
-    "ping", "open_project", "create_project", "save_project", "export_drp",
-    "import_media", "create_bin", "import_otio", "create_timeline_from_clips",
-    "add_marker", "apply_lut", "render_add_job", "render_start",
-    "render_status", "render_cancel", "close_project", "audio_cleanup",
-    "render_proxy", "validate_template", "insert_title", "apply_cdl",
-}
+from controller.adapter import ALLOWED_COMMANDS, READ_ONLY_COMMANDS  # one allow-list for the controller
 
 
 def _load_dotenv() -> None:
@@ -82,11 +75,13 @@ def _fetch_pending(cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
     return resp.json().get("commands", [])
 
 
-def _heartbeat(cfg: Dict[str, Any]) -> bool:
+def _heartbeat(cfg: Dict[str, Any], status: Optional[Dict[str, Any]] = None) -> bool:
+    """Tell the server this controller is alive and what the probe verified on this workstation."""
     try:
-        resp = requests.get(
+        resp = requests.post(
             f"{cfg['backend_url']}/controller/heartbeat",
             headers=_headers(cfg),
+            json={"status": status or {}},
             timeout=10,
         )
         resp.raise_for_status()
@@ -151,20 +146,29 @@ def main() -> int:
     logger.info(f"archive folder: {cfg['archive_folder']}")
 
     from controller.adapter import ResolveAdapter
+    from controller.paths import PathMap
 
+    try:
+        path_map = PathMap.from_env()
+    except ValueError as exc:
+        logger.error(f"PATH_MAP is not valid: {exc}")
+        return 1
+    if path_map.pairs:
+        logger.info(f"path map: {len(path_map.pairs)} shared folder(s)")
     adapter = ResolveAdapter(
         verified_json_path=cfg["verified_path"],
         archive_folder=cfg["archive_folder"],
+        path_map=path_map,
     )
     if not adapter.is_verified:
         logger.error(
             "Resolve API NOT verified. Run the workstation acceptance probe first:\n"
-            "    python -m probe.verify_api --test-clip /path/to/clip.mp4 --test-otio /path/to/timeline.otio\n"
+            "    python -m probe.verify_api --test-clip /path/to/clip.mov\n"
             "The controller remains fail-closed until a passing report exists."
         )
     elif not adapter.connect():
-        logger.error("cannot connect to Resolve Studio 20 — is Resolve running?")
-        return 1
+        # Stay up: the heartbeat tells the dashboard why nothing runs, and each command tries again.
+        logger.error("cannot use Resolve yet; commands will be refused until it is reachable")
     else:
         logger.info(f"connected to Resolve {adapter.resolve_version}")
 
@@ -174,7 +178,7 @@ def main() -> int:
     while not stop.is_set():
         try:
             if time.monotonic() - last_heartbeat >= cfg["heartbeat_interval"]:
-                _heartbeat(cfg)
+                _heartbeat(cfg, adapter.status_summary())
                 last_heartbeat = time.monotonic()
 
             # Never execute another command while a previous result is

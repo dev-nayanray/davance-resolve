@@ -1,0 +1,7 @@
+6. Resolve updated after the probe: controller refuses and says why
+   banner: The controller is connected to the test stand-in, not DaVinci Resolve. Nothing here says anything about a real Resolve.  The probe passed, but the controller cannot use Resolve right now, so commands wait. � Resolve 20.3
+  ok   banner names the running and probed versions
+  ok   banner says to run the probe again
+
+problems: none
+RESULT: PASS

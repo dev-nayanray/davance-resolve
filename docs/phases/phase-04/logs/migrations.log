@@ -1,0 +1,76 @@
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_initial, Initial migration: create all 11 core tables.
+INFO  [alembic.runtime.migration] Running upgrade 0001_initial -> 0002_add_project_paths, Add root_path + folder_paths to projects table.
+INFO  [alembic.runtime.migration] Running upgrade 0002_add_project_paths -> 0003_task10_reliability, Task 10 production integration reliability.
+INFO  [alembic.runtime.migration] Running upgrade 0003_task10_reliability -> 0004_schema_consistency, Align migrated schema with SQLAlchemy model indexes/constraints.
+INFO  [alembic.runtime.migration] Running upgrade 0004_schema_consistency -> 0005_agent_settings_and_modes, Operating modes, owner-started tasks and per-agent owner settings.
+INFO  [alembic.runtime.migration] Running upgrade 0005_agent_settings_and_modes -> 0006_pause_and_assignment, Pausing a project and assigning a task to a person.
+INFO  [alembic.runtime.migration] Running upgrade 0006_pause_and_assignment -> 0007_manual_work_lock, A lock on a step while someone works on it by hand.
+INFO  [alembic.runtime.migration] Running upgrade 0007_manual_work_lock -> 0008_controller_heartbeats, What each Resolve controller last reported: when, and what its probe verified.
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.schemas
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.tables
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.types
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.constraints
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.defaults
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.comments
+INFO  [alembic.ddl.postgresql] Detected sequence named 'agent_outputs_id_seq' as owned by integer column 'agent_outputs(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'project_assets_id_seq' as owned by integer column 'project_assets(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'agent_configs_id_seq' as owned by integer column 'agent_configs(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'approvals_id_seq' as owned by integer column 'approvals(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'users_id_seq' as owned by integer column 'users(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'errors_id_seq' as owned by integer column 'errors(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'events_id_seq' as owned by integer column 'events(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'publications_id_seq' as owned by integer column 'publications(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'renders_id_seq' as owned by integer column 'renders(id)', assuming SERIAL and omitting
+No new upgrade operations detected.
+0008_controller_heartbeats (head)
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 0008_controller_heartbeats -> 0007_manual_work_lock, What each Resolve controller last reported: when, and what its probe verified.
+INFO  [alembic.runtime.migration] Running downgrade 0007_manual_work_lock -> 0006_pause_and_assignment, A lock on a step while someone works on it by hand.
+INFO  [alembic.runtime.migration] Running downgrade 0006_pause_and_assignment -> 0005_agent_settings_and_modes, Pausing a project and assigning a task to a person.
+INFO  [alembic.runtime.migration] Running downgrade 0005_agent_settings_and_modes -> 0004_schema_consistency, Operating modes, owner-started tasks and per-agent owner settings.
+INFO  [alembic.runtime.migration] Running downgrade 0004_schema_consistency -> 0003_task10_reliability, Align migrated schema with SQLAlchemy model indexes/constraints.
+INFO  [alembic.runtime.migration] Running downgrade 0003_task10_reliability -> 0002_add_project_paths, Task 10 production integration reliability.
+INFO  [alembic.runtime.migration] Running downgrade 0002_add_project_paths -> 0001_initial, Add root_path + folder_paths to projects table.
+INFO  [alembic.runtime.migration] Running downgrade 0001_initial -> , Initial migration: create all 11 core tables.
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_initial, Initial migration: create all 11 core tables.
+INFO  [alembic.runtime.migration] Running upgrade 0001_initial -> 0002_add_project_paths, Add root_path + folder_paths to projects table.
+INFO  [alembic.runtime.migration] Running upgrade 0002_add_project_paths -> 0003_task10_reliability, Task 10 production integration reliability.
+INFO  [alembic.runtime.migration] Running upgrade 0003_task10_reliability -> 0004_schema_consistency, Align migrated schema with SQLAlchemy model indexes/constraints.
+INFO  [alembic.runtime.migration] Running upgrade 0004_schema_consistency -> 0005_agent_settings_and_modes, Operating modes, owner-started tasks and per-agent owner settings.
+INFO  [alembic.runtime.migration] Running upgrade 0005_agent_settings_and_modes -> 0006_pause_and_assignment, Pausing a project and assigning a task to a person.
+INFO  [alembic.runtime.migration] Running upgrade 0006_pause_and_assignment -> 0007_manual_work_lock, A lock on a step while someone works on it by hand.
+INFO  [alembic.runtime.migration] Running upgrade 0007_manual_work_lock -> 0008_controller_heartbeats, What each Resolve controller last reported: when, and what its probe verified.
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.schemas
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.tables
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.types
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.constraints
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.defaults
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.comments
+INFO  [alembic.ddl.postgresql] Detected sequence named 'approvals_id_seq' as owned by integer column 'approvals(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'agent_outputs_id_seq' as owned by integer column 'agent_outputs(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'users_id_seq' as owned by integer column 'users(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'renders_id_seq' as owned by integer column 'renders(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'publications_id_seq' as owned by integer column 'publications(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'project_assets_id_seq' as owned by integer column 'project_assets(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'events_id_seq' as owned by integer column 'events(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'errors_id_seq' as owned by integer column 'errors(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'agent_configs_id_seq' as owned by integer column 'agent_configs(id)', assuming SERIAL and omitting
+No new upgrade operations detected.
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 0008_controller_heartbeats -> 0007_manual_work_lock, What each Resolve controller last reported: when, and what its probe verified.
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade 0007_manual_work_lock -> 0008_controller_heartbeats, What each Resolve controller last reported: when, and what its probe verified.
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+0008_controller_heartbeats (head)

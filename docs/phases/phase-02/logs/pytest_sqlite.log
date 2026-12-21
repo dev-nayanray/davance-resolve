@@ -1,0 +1,2 @@
+$ pytest app/tests -m 'not postgres'   (SQLite)
+480 passed, 8 deselected, 150 warnings in 138.84s (0:02:18)

@@ -1,0 +1,19 @@
+1. Resolve page with the controller on the stand-in
+  ok   banner says it is the stand-in: 'The controller is connected to the test stand-in, not DaVinci Resolve. Nothing here says a'
+  ok   controller last heard is a time, not 'never'
+  ok   running and probed versions shown
+  ok   9 required checks and 4 features show PASS (13 of 13)
+  ok   safety rules state 24 commands
+2. A render stopped for steps by hand
+  ok   manual steps listed one per line with what to do next
+3. Resolve quit during the render
+  ok   crash review message says nothing was re-queued
+4. Finished conform run waits for the owner's final approval
+  ok   final render approval is listed and waiting
+5. Viewer and phone
+  ok   viewer can read the Resolve page
+  ok   phone: no sideways scrolling (page width 390)
+  ok   phone: result cells stay on one line (0 wrapped)
+
+problems: none
+RESULT: PASS

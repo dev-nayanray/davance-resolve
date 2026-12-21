@@ -1,0 +1,49 @@
+project f9e3c607-5ee3-4b30-a6b7-f6e6af71f998
+media_intake 200
+  state: READY_FOR_APPROVAL | latest: EDITING_PLAN_APPROVAL WAITING_APPROVAL | stopped: []
+APPROVE editing_plan 201 
+  state: READY_FOR_APPROVAL | latest: COLOR_APPROVAL WAITING_APPROVAL | stopped: []
+-- Resolve commands for the timeline stage:
+   open_project     COMPLETED critical=True  
+   import_media     COMPLETED critical=True  
+   import_otio      COMPLETED critical=True  
+   save_project     COMPLETED critical=True  
+APPROVE color_grade 201 
+  state: READY_FOR_APPROVAL | latest: FINAL_RIGHTS_REVIEW PENDING | stopped: []
+APPROVE audio_mix 201 
+  state: RIGHTS_REVIEW | latest: PRE_RENDER_QC PENDING | stopped: []
+APPROVE final_rights_review 201 
+  state: NEEDS_REVIEW | latest: RENDER NEEDS_REVIEW | stopped: [('RENDER', "render_error: Manual steps needed in Resolve before this render:\n1. Edit page: add the lower third 'LowerThird02-Underline' at 12.359 s (Fusion templates are not inserted automatically yet).\n2. Edit page: add the end card 'Outro01-EndCard' over the last seconds.\nDo them in Resolve, then press Try again on the Render step; nothing was rendered.")]
+-- Resolve commands for the render (first attempt):
+   apply_grade      COMPLETED critical=True  
+   insert_title     COMPLETED critical=True  
+   place_audio      COMPLETED critical=True  
+   add_markers      COMPLETED critical=True  
+RENDER task: NEEDS_REVIEW
+render_error: Manual steps needed in Resolve before this render:
+1. Edit page: add the lower third 'LowerThird02-Underline' at 12.359 s (Fusion templates are not inserted automatically yet).
+2. Edit page: add the end card 'Outro01-EndCard' over the last seconds.
+Do them in Resolve, then press Try again on the Render step; nothing was rendered.
+manual-step events: 1
+
+== owner does the steps in Resolve, then presses Retry on the Render step
+retry 200
+  state: READY_FOR_APPROVAL | latest: FINAL_RENDER_APPROVAL WAITING_APPROVAL | stopped: []
+-- Resolve commands for the render (retry):
+   apply_grade      COMPLETED critical=True  
+   insert_title     COMPLETED critical=True  
+   place_audio      COMPLETED critical=True  
+   add_markers      COMPLETED critical=True  
+   render_add_job   COMPLETED critical=True  
+   render_start     COMPLETED critical=True  
+   render_status    COMPLETED critical=False 
+   render_status    COMPLETED critical=False 
+RENDER 19 phase-4-conform-233902_v02_youtube_16x9.mp4 COMPLETED 19.0 1920 1080 30.0 
+RENDER 18 phase-4-conform-233902_v01_youtube_16x9.mp4 FAILED None None None None Manual steps needed in Resolve before this render: / 1. Edit page: add the lower third 'LowerThird02-Underline' at 12.359 
+conform summary: {"steps": {"audio": "done", "grade": "done", "title": "done", "markers": "done"}, "manual_steps": ["Edit page: add the lower third 'LowerThird02-Underline' at 12.359 s (Fusion templates are not inserted automatically yet).", "Edit page: add the end card 'Outro01-EndCard' over the last seconds."], "confirmed_by_retry": true}
+stream|codec_name=h264|codec_type=video|width=1920|height=1080|r_frame_rate=30/1
+stream|codec_name=aac|codec_type=audio|r_frame_rate=0/0
+format|duration=19.000000
+
+tasks now: [('FINAL_RIGHTS_REVIEW', 'APPROVED'), ('PRE_RENDER_QC', 'SUCCEEDED'), ('RENDER', 'SUCCEEDED'), ('POST_RENDER_QC', 'SUCCEEDED'), ('FINAL_RENDER_APPROVAL', 'WAITING_APPROVAL')]
+dashboard/resolve: verified= False stand_in= True features= {'cdl': 'PASS', 'lut': 'PASS', 'fusion_title': 'PASS', 'audio_placement': 'PASS'} running= 20.2.3

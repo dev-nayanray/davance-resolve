@@ -1,0 +1,18 @@
+== AUTO, MANUAL and CUSTOM
+  intake: 3 files found, 3 new
+  licence: Licence saved for 3 files. The next rights check uses it.
+  ok   AUTO asks the owner when the color agent reports a mismatch
+  intake: 1 file found, 1 new
+  licence: Licence saved for 1 file. The next rights check uses it.
+   ['final_rights_review']
+  ok   AUTO reaches the rights decision alone and stops there
+   ['final_rights_review', 'final_render', 'package', 'publish', 'COMPLETED']
+  ok   AUTO still asks for rights, render, package and publish
+  intake: 3 files found, 3 new
+  ok   MANUAL waits for Start (1 button)
+  ok   MANUAL reaches the first decision after 5 starts
+  ok   approvals fits a phone (overflow 0px)
+  ok   agents fits a phone (overflow 0px)
+  ok   no server errors or page crashes
+browser errors: none
+RESULT: PASS

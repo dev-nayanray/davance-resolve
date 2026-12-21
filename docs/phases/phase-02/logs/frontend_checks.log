@@ -1,0 +1,41 @@
+$ eslint .
+no problems
+$ tsc --noEmit
+no errors
+$ next build
+▲ Next.js 16.5.0 (Turbopack)
+✓ Running next.config.ts took 35ms
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 564ms
+  Running TypeScript ...
+  Finished TypeScript in 1863ms ...
+  Collecting page data using 15 workers ...
+  Finalizing page optimization ...
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├ ○ /agents
+├ ƒ /agents/[id]
+├ ○ /approvals
+├ ○ /costs
+├ ○ /dashboard
+├ ○ /errors
+├ ○ /icon.svg
+├ ○ /login
+├ ƒ /projects/[id]
+├ ƒ /projects/[id]/assets
+├ ƒ /projects/[id]/publishing
+├ ƒ /projects/[id]/qc
+├ ƒ /projects/[id]/resolve
+├ ƒ /projects/[id]/workspace
+├ ○ /projects/new
+├ ○ /settings
+├ ○ /tasks
+└ ƒ /tasks/[id]
+
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+

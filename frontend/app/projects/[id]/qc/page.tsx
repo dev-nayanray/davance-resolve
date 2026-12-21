@@ -280,7 +280,7 @@ function QCCard({
       </div>
       <p style={{ fontSize: "0.8rem", color: "var(--muted)", marginBottom: "0.5rem" }}>{description}</p>
       {task?.error && (
-        <div style={{ fontSize: "0.8rem", color: "#fca5a5", padding: "0.5rem", background: "var(--background)", borderRadius: "0.4rem" }}>
+        <div style={{ fontSize: "0.8rem", color: "#fca5a5", padding: "0.5rem", background: "var(--background)", borderRadius: "0.4rem", whiteSpace: "pre-line" }}>
           {task.error}
         </div>
       )}

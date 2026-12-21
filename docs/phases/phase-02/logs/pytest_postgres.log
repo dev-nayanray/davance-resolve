@@ -1,0 +1,18 @@
+## CI sequence on PostgreSQL 16 (portable)
+$ alembic upgrade head
+INFO  [alembic.runtime.migration] Running upgrade 0005_agent_settings_and_modes -> 0006_pause_and_assignment, Pausing a project and assigning a task to a person.
+$ alembic check
+INFO  [alembic.ddl.postgresql] Detected sequence named 'errors_id_seq' as owned by integer column 'errors(id)', assuming SERIAL and omitting
+No new upgrade operations detected.
+$ alembic heads
+0006_pause_and_assignment (head)
+$ alembic downgrade base
+$ alembic upgrade head
+INFO  [alembic.runtime.migration] Running upgrade 0005_agent_settings_and_modes -> 0006_pause_and_assignment, Pausing a project and assigning a task to a person.
+$ alembic check
+INFO  [alembic.ddl.postgresql] Detected sequence named 'errors_id_seq' as owned by integer column 'errors(id)', assuming SERIAL and omitting
+No new upgrade operations detected.
+$ pytest -m postgres
+8 passed, 1 warning in 2.67s
+$ pytest -m 'not postgres' (on PostgreSQL)
+479 passed, 1 skipped, 8 deselected, 150 warnings in 210.72s (0:03:30)

@@ -254,12 +254,29 @@ export interface Costs {
   caps: { agent_id: string; cost_cap_per_project_usd: number }[];
 }
 
+export interface ControllerReport {
+  controller_id: string;
+  last_seen_at: string;
+  verified: boolean;
+  stand_in: boolean;
+  problems: string[];
+  verified_version: string | null;
+  running_version: string | null;
+  edition: string | null;
+  connected: boolean;
+  probe_generated_at: string | null;
+  checks: Record<string, string>;
+  features: Record<string, string>;
+  path_map: boolean;
+}
+
 export interface ResolveStatus {
   commands: Record<string, number>;
   last_claimed_at: string | null;
   last_finished_at: string | null;
   last_error: string | null;
   resolve_api_verified: boolean;
+  controllers: ControllerReport[];
 }
 
 export interface CompareResult {

@@ -1,0 +1,9 @@
+render task after manual-step stop: NEEDS_REVIEW
+render before the crash: QUEUED_IN_RESOLVE
+23:40:34 Resolve 'quits' (stand-in closed)
+render while Resolve is gone: [('FAILED', 'resolve-not-connected (reconnect failed; is Resolve running?)')]
+23:40:40 Resolve started again (no project open)
+RENDER phase-4-crash-234001_v02_youtube_16x9.mp4 FAILED resolve-not-connected (reconnect failed; is Resolve running?)
+RENDER phase-4-crash-234001_v01_youtube_16x9.mp4 FAILED Manual steps needed in Resolve before this render: / 1. Edit page: add the lower third 'LowerThird02-Underline' at 12.359 s (Fusion templates are not inserted automatically yet). / 2. Edit page: add the end card 'Outro01-EndCard' over the last seconds. / Do them in Resolve, then press Try again on t
+render_add_job commands for this project: 1
+tasks: [('RENDER', 'NEEDS_REVIEW')]

@@ -1,0 +1,42 @@
+== empty database: upgrade, check, downgrade to base, upgrade
+$ alembic upgrade head
+INFO  [alembic.runtime.migration] Running upgrade 0002_add_project_paths -> 0003_task10_reliability, Task 10 production integration reliability.
+INFO  [alembic.runtime.migration] Running upgrade 0003_task10_reliability -> 0004_schema_consistency, Align migrated schema with SQLAlchemy model indexes/constraints.
+INFO  [alembic.runtime.migration] Running upgrade 0004_schema_consistency -> 0005_agent_settings_and_modes, Operating modes, owner-started tasks and per-agent owner settings.
+$ alembic check
+INFO  [alembic.ddl.postgresql] Detected sequence named 'publications_id_seq' as owned by integer column 'publications(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'project_assets_id_seq' as owned by integer column 'project_assets(id)', assuming SERIAL and omitting
+No new upgrade operations detected.
+$ alembic downgrade base
+INFO  [alembic.runtime.migration] Running downgrade 0003_task10_reliability -> 0002_add_project_paths, Task 10 production integration reliability.
+INFO  [alembic.runtime.migration] Running downgrade 0002_add_project_paths -> 0001_initial, Add root_path + folder_paths to projects table.
+INFO  [alembic.runtime.migration] Running downgrade 0001_initial -> , Initial migration: create all 11 core tables.
+$ alembic upgrade head
+INFO  [alembic.runtime.migration] Running upgrade 0002_add_project_paths -> 0003_task10_reliability, Task 10 production integration reliability.
+INFO  [alembic.runtime.migration] Running upgrade 0003_task10_reliability -> 0004_schema_consistency, Align migrated schema with SQLAlchemy model indexes/constraints.
+INFO  [alembic.runtime.migration] Running upgrade 0004_schema_consistency -> 0005_agent_settings_and_modes, Operating modes, owner-started tasks and per-agent owner settings.
+$ alembic check
+INFO  [alembic.ddl.postgresql] Detected sequence named 'events_id_seq' as owned by integer column 'events(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'users_id_seq' as owned by integer column 'users(id)', assuming SERIAL and omitting
+No new upgrade operations detected.
+== copy of a database with real old projects
+psql: warning: extra command-line argument "-c" ignored
+psql: warning: extra command-line argument "select (select version_num from alembic_version) v,(select count(*) from projects) p,(select count(*) from tasks) t,(select count(*) from agent_outputs) o,(select count(*) from approvals) a, (select md5(string_agg(id||status::text,',' order by id)) from tasks) tasks_md5" ignored
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade 0004_schema_consistency -> 0005_agent_settings_and_modes, Operating modes, owner-started tasks and per-agent owner settings.
+psql: warning: extra command-line argument "-c" ignored
+psql: warning: extra command-line argument "select (select version_num from alembic_version) v,(select count(*) from projects) p,(select count(*) from tasks) t,(select count(*) from agent_outputs) o,(select count(*) from approvals) a, (select md5(string_agg(id||status::text,',' order by id)) from tasks) tasks_md5" ignored
+psql: warning: extra command-line argument "-c" ignored
+psql: warning: extra command-line argument "select operating_mode,count(*) from projects group by 1" ignored
+No new upgrade operations detected.
+== roll the schema back one step
+INFO  [alembic.runtime.migration] Running downgrade 0005_agent_settings_and_modes -> 0004_schema_consistency, Operating modes, owner-started tasks and per-agent owner settings.
+psql: warning: extra command-line argument "-c" ignored
+psql: warning: extra command-line argument "select (select version_num from alembic_version) v,(select count(*) from projects) p,(select count(*) from tasks) t,(select count(*) from agent_outputs) o,(select count(*) from approvals) a, (select md5(string_agg(id||status::text,',' order by id)) from tasks) tasks_md5" ignored
+INFO  [alembic.runtime.migration] Running upgrade 0004_schema_consistency -> 0005_agent_settings_and_modes, Operating modes, owner-started tasks and per-agent owner settings.
+== copy of a database with real old projects
+before   0004_schema_consistency|7|102|75|23|3623ee6491645216cf73d835cc91c237
+upgraded 0005_agent_settings_and_modes|7|102|75|23|3623ee6491645216cf73d835cc91c237
+HYBRID|7
+rolled back 0004_schema_consistency|7|102|75|23|3623ee6491645216cf73d835cc91c237
+upgraded 0005_agent_settings_and_modes|7|102|75|23|3623ee6491645216cf73d835cc91c237

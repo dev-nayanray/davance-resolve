@@ -25,7 +25,7 @@ export function TaskTable({ tasks, showProject = true }: { tasks: TaskListItem[]
                   {t.stage}. {STAGE_LABELS[t.stage] || t.stage_name}
                 </Link>
                 <div className="muted">{t.responsible}</div>
-                {(t.error || (t.hold_reason && !t.lock)) && <div className={t.error ? "error-text" : "hold"}>{t.error || `On hold: ${t.hold_reason}`}</div>}
+                {(t.error || (t.hold_reason && !t.lock)) && <div className={t.error ? "error-text" : "hold"} style={{ whiteSpace: "pre-line" }}>{t.error || `On hold: ${t.hold_reason}`}</div>}
                 <LockNote lock={t.lock} />
               </td>
               {showProject && (

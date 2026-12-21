@@ -1,38 +1,41 @@
-"""Resolve Studio 20 workstation acceptance probe.
+"""Resolve workstation probe.
 
-This probe produces a structured acceptance report. It writes
-RESOLVE_API_VERIFIED.json only when every required check passes. A skipped
-or failed disposable-project/media/OTIO/marker/save/DRP/render step is not
-verification.
+Runs the controller's own command handlers on a throwaway project, so a pass
+proves the code the controller will run, on this Resolve. It writes
+RESOLVE_API_VERIFIED.json only when every required check passes. Optional
+features (CDL, LUT, title, audio placement) are recorded as PASS or FAIL; the
+controller turns a feature that did not pass into a manual step.
 
-Example:
-    python -m probe.verify_api \
-      --test-clip /path/to/short-clip.mp4 \
-      --test-otio /path/to/timeline.otio \
-      --archive-folder /path/to/project/14_Archive
+The probe never deletes anything. It leaves the throwaway project in Resolve's
+project list (delete it by hand) and reopens the project that was open before.
+
+Example (clip of at least 5 seconds, any common camera format):
+    python -m probe.verify_api --test-clip /Volumes/Studio/probe/clip.mov --work-dir /Volumes/Studio/probe
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import platform
-import re
-import socket
+import struct
 import sys
 import time
+import wave
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-try:
-    from controller.adapter import REQUIRED_CAPABILITIES, REQUIRED_CHECKS, validate_verified_report
-except Exception:  # pragma: no cover - probe diagnostics should still run
-    REQUIRED_CAPABILITIES = {}
-    REQUIRED_CHECKS = set()
-    validate_verified_report = lambda report: ["adapter validation unavailable"]  # noqa: E731
+from controller import adapter as ad  # noqa: E402
+from probe.matrix import render_matrix  # noqa: E402
+
+CORE_ORDER = [
+    "disposable_project", "project_settings", "media_import", "otio_timeline_import", "marker",
+    "project_save", "drp_backup", "render_queue", "render_cancel",
+]
 
 
 def _now() -> str:
@@ -41,441 +44,312 @@ def _now() -> str:
 
 def _check(report: Dict[str, Any], name: str, status: str, detail: str = "", evidence: Any = None) -> None:
     checks = report.setdefault("checks", [])
-    existing = next((item for item in checks if item.get("name") == name), None)
-    payload = {"name": name, "status": status.upper(), "detail": detail, "evidence": evidence}
+    entry = {"name": name, "status": status.upper(), "detail": detail, "evidence": evidence}
+    existing = next((c for c in checks if c.get("name") == name), None)
     if existing is None:
-        checks.append(payload)
+        checks.append(entry)
     else:
-        existing.update(payload)
+        existing.update(entry)
 
 
-def _major_version(value: Any) -> Optional[int]:
-    if isinstance(value, (list, tuple)) and value:
+def _feature(report: Dict[str, Any], name: str, status: str, detail: str = "") -> None:
+    report.setdefault("features", {})[name] = {"status": status.upper(), "detail": detail}
+
+
+class ProbeFailure(Exception):
+    def __init__(self, check: str, detail: str):
+        super().__init__(f"{check}: {detail}")
+        self.check, self.detail = check, detail
+
+
+def _write_otio(path: Path, clip: str, fps: int, cut_seconds: int = 2) -> None:
+    """Two cuts from the test clip on V1 and its sound on A1, written as plain OTIO JSON."""
+    def rt(value: int) -> Dict[str, Any]:
+        return {"OTIO_SCHEMA": "RationalTime.1", "rate": float(fps), "value": float(value)}
+
+    def clip_entry(name: str, start: int, with_media: bool) -> Dict[str, Any]:
+        entry: Dict[str, Any] = {
+            "OTIO_SCHEMA": "Clip.1", "name": name, "metadata": {}, "effects": [], "markers": [], "enabled": True,
+            "source_range": {"OTIO_SCHEMA": "TimeRange.1", "start_time": rt(start), "duration": rt(cut_seconds * fps)},
+        }
+        if with_media:  # Clip.1 layout: every OTIO reader accepts it and upgrades it itself
+            entry["media_reference"] = {"OTIO_SCHEMA": "ExternalReference.1", "target_url": clip,
+                                        "available_range": None, "metadata": {}, "name": ""}
+        return entry
+
+    def track(name: str, kind: str, audio: bool) -> Dict[str, Any]:
+        children = [clip_entry(f"shot{i + 1}{'_audio' if audio else ''}", i * cut_seconds * fps, not audio) for i in range(2)]
+        return {"OTIO_SCHEMA": "Track.1", "name": name, "kind": kind, "children": children, "metadata": {},
+                "effects": [], "markers": [], "enabled": True, "source_range": None}
+
+    data = {"OTIO_SCHEMA": "Timeline.1", "name": "probe", "metadata": {}, "global_start_time": None,
+            "tracks": {"OTIO_SCHEMA": "Stack.1", "name": "tracks", "metadata": {}, "effects": [], "markers": [],
+                       "enabled": True, "source_range": None,
+                       "children": [track("V1", "Video", False), track("A1", "Audio", True)]}}
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def _write_identity_lut(path: Path, size: int = 2) -> None:
+    lines = ['TITLE "davance probe identity"', f"LUT_3D_SIZE {size}"]
+    for b in range(size):
+        for g in range(size):
+            for r in range(size):
+                lines.append(f"{r / (size - 1):.6f} {g / (size - 1):.6f} {b / (size - 1):.6f}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _write_tone(path: Path, seconds: float) -> None:
+    rate = 48000
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(2)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        frames = bytearray()
+        for i in range(int(rate * seconds)):
+            sample = int(3000 * math.sin(2 * math.pi * 440 * i / rate))
+            frames += struct.pack("<hh", sample, sample)
+        out.writeframes(bytes(frames))
+
+
+class Probe:
+    def __init__(self, args: argparse.Namespace):
+        self.args = args
+        self.work = Path(args.work_dir).expanduser().resolve()
+        self.report: Dict[str, Any] = {
+            "schema_version": ad.REPORT_SCHEMA_VERSION,
+            "status": "FAIL",
+            "generated_at": _now(),
+            "workstation": {"platform": platform.platform(), "python_version": platform.python_version()},
+            "resolve": {"version": None, "version_fields": None, "edition": None, "studio": False},
+            "checks": [],
+            "features": {},
+        }
+        for name in sorted(ad.REQUIRED_CHECKS):
+            _check(self.report, name, "NOT_RUN", "not reached")
+        for name in sorted(ad.OPTIONAL_FEATURES):
+            _feature(self.report, name, "NOT_TESTED", "not reached")
+        # The adapter whose handlers the probe runs. It is not "verified"; the probe calls handlers directly.
+        self.adapter = ad.ResolveAdapter(str(self.work / "no-report.json"), str(self.work / "archive"))
+
+    def run(self, handler: str, payload: Dict[str, Any]) -> Tuple[bool, Any, Optional[str]]:
         try:
-            return int(value[0])
-        except (TypeError, ValueError):
-            return None
-    match = re.search(r"\b(\d+)(?:\.\d+)?\b", str(value or ""))
-    return int(match.group(1)) if match else None
-
-
-def _methods(obj: Any) -> Dict[str, Any]:
-    result: Dict[str, Any] = {}
-    if obj is None:
-        return result
-    for attr in dir(obj):
-        if attr.startswith("_"):
-            continue
-        try:
-            member = getattr(obj, attr)
-            if callable(member):
-                result[attr] = {"present": True}
+            ok, value, error, _ = ad._HANDLERS[handler](self.adapter, payload)
         except Exception as exc:  # noqa: BLE001
-            result[attr] = {"present": False, "error": str(exc)}
-    return result
+            return False, None, f"exception: {exc!r}"
+        return ok, value, error
 
+    def must(self, check: str, handler: str, payload: Dict[str, Any]) -> Any:
+        ok, value, error = self.run(handler, payload)
+        if not ok:
+            raise ProbeFailure(check, error or "failed")
+        return value
 
-def _object_name(obj: Any) -> Optional[str]:
-    if obj is None or not hasattr(obj, "GetName"):
-        return None
-    try:
-        name = obj.GetName()
-    except Exception:
-        return None
-    return str(name) if name else None
-
-
-def _normalize_status(raw: Any) -> str:
-    if isinstance(raw, dict):
-        raw = raw.get("JobStatus") or raw.get("status") or raw.get("state") or ""
-    value = str(raw or "").strip().lower().replace(" ", "_")
-    aliases = {
-        "complete": "completed", "done": "completed", "success": "completed",
-        "succeeded": "completed", "finished": "completed",
-        "in_progress": "rendering", "running": "rendering",
-        "pending": "queued", "waiting": "queued",
-        "failure": "failed", "error": "failed",
-        "canceled": "cancelled", "stopped": "cancelled",
-    }
-    return aliases.get(value, value or "unknown")
-
-
-def _start_render(project: Any, job_id: str, report: Dict[str, Any]) -> bool:
-    """Start a job, recording whether StartRendering accepts a job ID."""
-    try:
-        ok = project.StartRendering(str(job_id))
-        if ok:
-            report.setdefault("capabilities", {})["render_start_accepts_job_id"] = True
-            return True
-    except TypeError:
-        pass
-    # If the job-specific call was rejected by signature, use the no-arg
-    # form only in the disposable probe project.
-    try:
-        ok = project.StartRendering()
-    except Exception:
-        return False
-    if ok:
-        report.setdefault("capabilities", {})["render_start_accepts_job_id"] = False
-    return bool(ok)
-
-
-def _poll_render(project: Any, job_id: str, timeout: float) -> tuple[str, Any]:
-    deadline = time.monotonic() + timeout
-    last_raw: Any = None
-    while time.monotonic() < deadline:
-        last_raw = project.GetRenderJobStatus(str(job_id))
-        status = _normalize_status(last_raw)
-        if status in {"completed", "failed", "cancelled"}:
-            return status, last_raw
-        time.sleep(1.0)
-    return "timeout", last_raw
-
-
-def run_probe(args: argparse.Namespace) -> tuple[Dict[str, Any], int]:
-    report: Dict[str, Any] = {
-        "schema_version": 1,
-        "status": "FAIL",
-        "generated_at": _now(),
-        "workstation": {
-            "hostname": socket.gethostname(),
-            "platform": platform.platform(),
-            "python_version": platform.python_version(),
-            "python_executable": sys.executable,
-        },
-        "environment": {
-            "RESOLVE_SCRIPT_API": os.environ.get("RESOLVE_SCRIPT_API"),
-            "RESOLVE_SCRIPT_LIB": os.environ.get("RESOLVE_SCRIPT_LIB"),
-            "PYTHONPATH": os.environ.get("PYTHONPATH"),
-        },
-        "resolve": {"version": None, "major_version": None, "edition": None, "studio": False},
-        "capabilities": {},
-        "objects": {},
-        "checks": [],
-    }
-    for name in sorted(REQUIRED_CHECKS):
-        _check(report, name, "SKIPPED", "not run")
-
-    python_ok = (3, 10) <= sys.version_info[:2] < (3, 13)
-    _check(
-        report,
-        "python_compatibility",
-        "PASS" if python_ok else "FAIL",
-        f"Python {platform.python_version()} ({sys.executable})",
-    )
-
-    try:
-        import DaVinciResolveScript as dvr
-
-        _check(report, "resolve_import", "PASS", "DaVinciResolveScript imported")
-    except Exception as exc:  # noqa: BLE001
-        _check(
-            report,
-            "resolve_import",
-            "FAIL",
-            f"cannot import DaVinciResolveScript: {exc!r}; check RESOLVE_SCRIPT_API, RESOLVE_SCRIPT_LIB, PYTHONPATH",
-        )
-        return _finish(report, args)
-
-    try:
+    # ── connection ──────────────────────────────────────────────────────
+    def connect(self) -> bool:
+        python_ok = sys.version_info[:2] >= (3, 9)
+        _check(self.report, "python_compatibility", "PASS" if python_ok else "FAIL", f"Python {platform.python_version()}")
+        try:
+            import DaVinciResolveScript as dvr
+        except Exception as exc:  # noqa: BLE001
+            _check(self.report, "resolve_import", "FAIL",
+                   f"cannot import DaVinciResolveScript ({exc!r}); set RESOLVE_SCRIPT_API, RESOLVE_SCRIPT_LIB and PYTHONPATH")
+            return False
+        _check(self.report, "resolve_import", "PASS", "DaVinciResolveScript imported")
         resolve = dvr.scriptapp("Resolve")
-    except Exception as exc:  # noqa: BLE001
-        resolve = None
-        _check(report, "resolve_connection", "FAIL", f"scriptapp('Resolve') failed: {exc!r}")
-    if resolve is None:
-        if next((c for c in report["checks"] if c["name"] == "resolve_connection"), {}).get("status") == "SKIPPED":
-            _check(report, "resolve_connection", "FAIL", "Resolve is not running or external scripting is unavailable")
-        return _finish(report, args)
-    _check(report, "resolve_connection", "PASS", "connected to Resolve")
+        if resolve is None:
+            _check(self.report, "resolve_connection", "FAIL",
+                   "Resolve is not running, or Preferences > System > General > External scripting is not set to Local")
+            return False
+        _check(self.report, "resolve_connection", "PASS", "connected")
+        raw_version = resolve.GetVersion()
+        fields = ad._version_fields(raw_version)
+        text = resolve.GetVersionString() or ad.version_text(fields)
+        self.report["resolve"].update({"version": text, "version_fields": fields})
+        version_ok = bool(fields) and fields[0] >= ad.MIN_MAJOR_VERSION
+        _check(self.report, "resolve_version", "PASS" if version_ok else "FAIL", f"{text} (needs {ad.MIN_MAJOR_VERSION} or later)")
+        product = resolve.GetProductName()
+        studio = bool(product and "studio" in str(product).lower())
+        self.report["resolve"].update({"edition": product, "studio": studio})
+        _check(self.report, "resolve_studio", "PASS" if studio else "FAIL", f"{product!r}")
+        pm = resolve.GetProjectManager()
+        if pm is None or not version_ok or not studio:
+            return False
+        self.adapter._resolve, self.adapter._pm = resolve, pm
+        self.adapter.running_version = fields
+        return True
 
-    version = None
-    for method in ("GetVersionString", "GetVersion"):
-        if hasattr(resolve, method):
-            try:
-                version = getattr(resolve, method)()
-                break
-            except Exception:
-                continue
-    major = _major_version(version)
-    report["resolve"]["version"] = str(version) if version is not None else None
-    report["resolve"]["major_version"] = major
-    _check(
-        report,
-        "resolve_version",
-        "PASS" if major == 20 else "FAIL",
-        f"Resolve version={version!r}, major={major}",
-    )
+    # ── core checks ─────────────────────────────────────────────────────
+    def core(self) -> None:
+        args, pm = self.args, self.adapter._pm
+        fps = int(args.fps)
+        name = f"DavanceProbe_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        self.report["disposable_project"] = name
+        project = pm.CreateProject(name)
+        if project is None or ad.ResolveAdapter._object_name(project) != name:
+            raise ProbeFailure("disposable_project", "CreateProject did not create and open the throwaway project")
+        _check(self.report, "disposable_project", "PASS", name)
 
-    product = None
-    for method in ("GetProductName", "GetProduct"):
-        if hasattr(resolve, method):
-            try:
-                product = getattr(resolve, method)()
-                break
-            except Exception:
-                continue
-    studio = bool(product and "studio" in str(product).lower())
-    report["resolve"]["edition"] = str(product) if product else None
-    report["resolve"]["studio"] = studio
-    _check(
-        report,
-        "resolve_studio",
-        "PASS" if studio else "FAIL",
-        f"product={product!r}; Studio edition must be positively identified",
-    )
+        settings = {"timelineFrameRate": str(fps), "timelineResolutionWidth": "1280", "timelineResolutionHeight": "720"}
+        for key, value in settings.items():
+            if not project.SetSetting(key, value) or str(project.GetSetting(key)) != value:
+                raise ProbeFailure("project_settings", f"{key}={value} was not accepted")
+        _check(self.report, "project_settings", "PASS", ", ".join(f"{k}={v}" for k, v in settings.items()))
 
-    pm = resolve.GetProjectManager() if hasattr(resolve, "GetProjectManager") else None
-    if pm is None:
-        _check(report, "disposable_project", "FAIL", "GetProjectManager returned None")
-        return _finish(report, args)
-    previous_project = pm.GetCurrentProject() if hasattr(pm, "GetCurrentProject") else None
-    previous_name = _object_name(previous_project)
-    report["previous_project"] = previous_name
+        value = self.must("media_import", "import_media", {"files": [args.test_clip]})
+        _check(self.report, "media_import", "PASS", f"{value.get('imported')} clip(s)")
 
-    project = previous_project
-    media_pool = project.GetMediaPool() if project and hasattr(project, "GetMediaPool") else None
-    timeline = project.GetCurrentTimeline() if project and hasattr(project, "GetCurrentTimeline") else None
-    report["objects"] = {
-        "Resolve": _methods(resolve),
-        "ProjectManager": _methods(pm),
-        "Project": _methods(project),
-        "MediaPool": _methods(media_pool),
-        "Timeline": _methods(timeline),
-    }
-    report["capabilities"] = {
-        object_name: sorted(
-            method for method, detail in methods.items()
-            if isinstance(detail, dict) and detail.get("present")
-        )
-        for object_name, methods in report["objects"].items()
-    }
+        otio = self.work / f"{name}.otio"
+        _write_otio(otio, args.test_clip, fps)
+        timeline_name = f"{name} timeline"
+        value = self.must("otio_timeline_import", "import_otio", {"otio_path": str(otio), "timeline_name": timeline_name})
+        timeline = project.GetCurrentTimeline()
+        clips = timeline.GetItemListInTrack("video", 1) or [] if timeline is not None else []
+        audio = timeline.GetItemListInTrack("audio", 1) or [] if timeline is not None else []
+        if ad.ResolveAdapter._object_name(timeline) != timeline_name or len(clips) != 2:
+            raise ProbeFailure("otio_timeline_import", f"expected 2 cuts on V1 of {timeline_name!r}, got {len(clips)}")
+        starts = [int(c.GetStart()) - int(timeline.GetStartFrame()) for c in clips]
+        if starts != [0, 2 * fps] or [int(c.GetDuration()) for c in clips] != [2 * fps, 2 * fps]:
+            raise ProbeFailure("otio_timeline_import", f"cuts landed at {starts}, expected [0, {2 * fps}] each {2 * fps} frames")
+        if ad._source_start(clips[1]) != 2 * fps:
+            raise ProbeFailure("otio_timeline_import", f"second cut starts {ad._source_start(clips[1])} frames into the clip, expected {2 * fps}")
+        _check(self.report, "otio_timeline_import", "PASS", f"2 cuts on V1, {len(audio)} on A1, source in-points read back")
+        self.timeline_name = timeline_name
 
-    if args.skip_test_project:
-        for name in [
-            "disposable_project", "media_import", "otio_timeline_import", "marker",
-            "project_save", "drp_backup", "render_queue", "render_cancel",
-        ]:
-            _check(report, name, "SKIPPED", "disposable project step skipped by operator")
-        return _finish(report, args)
-    if not args.test_clip or not os.path.isfile(args.test_clip):
-        _check(report, "disposable_project", "FAIL", "--test-clip is required and must exist")
-        return _finish(report, args)
-    if not args.test_otio or not os.path.isfile(args.test_otio):
-        _check(report, "otio_timeline_import", "FAIL", "--test-otio is required and must exist")
-        return _finish(report, args)
+        marker = {"frame": fps, "color": "Blue", "name": "Davance probe", "note": "probe", "duration": 1, "custom_data": "davance:probe"}
+        self.must("marker", "add_markers", {"markers": [marker]})
+        self.must("marker", "add_markers", {"markers": [marker]})  # a repeat must not fail or duplicate
+        if len(timeline.GetMarkers() or {}) != 1:
+            raise ProbeFailure("marker", "repeating the marker command added a second marker")
+        _check(self.report, "marker", "PASS", "added, read back, and a repeat left one marker")
 
-    disposable_name = f"DavanceProbeTest_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-    report["disposable_project"] = disposable_name
-    try:
-        if not hasattr(pm, "CreateProject"):
-            raise RuntimeError("ProjectManager.CreateProject not available")
-        project = pm.CreateProject(disposable_name)
-        if project is None or _object_name(project) != disposable_name:
-            raise RuntimeError("CreateProject did not create/activate the disposable project")
-        _check(report, "disposable_project", "PASS", disposable_name)
+        if not pm.SaveProject():
+            raise ProbeFailure("project_save", "SaveProject returned False")
+        _check(self.report, "project_save", "PASS", "saved")
 
-        media_pool = project.GetMediaPool() if hasattr(project, "GetMediaPool") else None
-        if media_pool is None or not hasattr(media_pool, "AddClipsToMediaPool"):
-            raise RuntimeError("MediaPool.AddClipsToMediaPool not available")
-        clips = media_pool.AddClipsToMediaPool([args.test_clip])
-        if not clips:
-            raise RuntimeError("AddClipsToMediaPool returned no clips")
-        clip_count = len(clips) if isinstance(clips, (list, tuple)) else 1
-        _check(report, "media_import", "PASS", f"imported {clip_count} clip(s)", {"clip_count": clip_count})
+        drp = self.adapter._backup("probe0001", str(self.work / "archive"))
+        if not drp:
+            raise ProbeFailure("drp_backup", "ExportProject did not write a non-empty .drp")
+        _check(self.report, "drp_backup", "PASS", Path(drp).name, {"size": os.path.getsize(drp)})
 
-        if not hasattr(project, "ImportOTIO"):
-            raise RuntimeError("Project.ImportOTIO not available")
-        timeline_name = f"{disposable_name}_timeline"
-        timeline = project.ImportOTIO(args.test_otio, timeline_name)
-        if timeline is None:
-            raise RuntimeError("ImportOTIO returned None")
-        current_timeline = project.GetCurrentTimeline() if hasattr(project, "GetCurrentTimeline") else timeline
-        actual_timeline = _object_name(current_timeline) or _object_name(timeline)
-        if actual_timeline != timeline_name:
-            raise RuntimeError(f"OTIO timeline identity mismatch: {actual_timeline!r} != {timeline_name!r}")
-        _check(report, "otio_timeline_import", "PASS", timeline_name)
-        timeline = current_timeline or timeline
+    def features(self) -> None:
+        args = self.args
+        cdl = {"slope": [1.05, 1.0, 0.95], "offset": [0.0, 0.0, 0.01], "power": [1.0, 1.0, 1.0], "saturation": 1.1}
+        self._try_feature("cdl", "apply_grade", {"grades": [{"source_path": args.test_clip, "cdl": cdl}]},
+                          lambda v: f"CDL set on {v.get('clips')} cut(s)")
+        lut = self.work / "davance_probe_identity.cube"
+        _write_identity_lut(lut)
+        self._try_feature("lut", "apply_grade", {"grades": [{"source_path": args.test_clip, "cdl": cdl, "lut_path": str(lut)}]},
+                          lambda v: f"LUT set on {v.get('clips')} cut(s)")
+        title = {"title_name": "Text+", "text": "Davance probe", "record_frame": 0}
+        if self._try_feature("fusion_title", "insert_title", title, lambda v: f"Text+ at the start reads {v.get('text')!r}"):
+            ok, value, _ = self.run("insert_title", title)  # a repeat must not add a second title
+            if not ok or not value.get("already_inserted"):
+                _feature(self.report, "fusion_title", "FAIL", "repeating the title command added a second title")
+        tone = self.work / "davance_probe_clean.wav"
+        _write_tone(tone, 5.0)
+        place = {"placements": [{"source_path": args.test_clip, "cleaned_path": str(tone)}]}
+        if self._try_feature("audio_placement", "place_audio", place, lambda v: f"{len(v.get('placed', []))} cut(s) on A{v.get('track')}"):
+            ok, value, _ = self.run("place_audio", place)
+            if not ok or not all(p.get("already_placed") for p in value.get("placed", [])):
+                _feature(self.report, "audio_placement", "FAIL", "repeating the audio command placed the sound twice")
 
-        # Refresh capability inventory from disposable project objects.
-        report["objects"]["Project"] = _methods(project)
-        report["objects"]["MediaPool"] = _methods(media_pool)
-        report["objects"]["Timeline"] = _methods(timeline)
-        for object_name in ("Project", "MediaPool", "Timeline"):
-            report["capabilities"][object_name] = sorted(
-                method for method, detail in report["objects"][object_name].items()
-                if isinstance(detail, dict) and detail.get("present")
-            )
+    def _try_feature(self, name: str, handler: str, payload: Dict[str, Any], describe: Callable[[Any], str]) -> bool:
+        ok, value, error = self.run(handler, payload)
+        _feature(self.report, name, "PASS" if ok else "FAIL", describe(value) if ok else (error or "failed"))
+        return ok
 
-        if not hasattr(timeline, "AddMarker") or not timeline.AddMarker(0, "Blue", "DavanceProbeMarker", "acceptance probe", 1):
-            raise RuntimeError("Timeline.AddMarker failed")
-        markers = timeline.GetMarkers() if hasattr(timeline, "GetMarkers") else None
-        marker_found = False
-        if isinstance(markers, dict):
-            marker_found = any(
-                isinstance(marker, dict) and marker.get("name") == "DavanceProbeMarker"
-                for marker in markers.values()
-            )
-        if not marker_found:
-            raise RuntimeError("marker read-back verification failed")
-        _check(report, "marker", "PASS", "DavanceProbeMarker read back")
+    def render(self) -> None:
+        out_dir = self.work / "render"
+        stamp = datetime.now().strftime("%H%M%S")
+        output = out_dir / f"probe_{stamp}.mp4"
+        settings = {"VideoCodec": "h264", "FormatWidth": 1280, "FormatHeight": 720, "FrameRate": int(self.args.fps)}
+        job = self.must("render_queue", "render_add_job", {"output_path": str(output), "settings": settings})["job_id"]
+        self.must("render_queue", "render_start", {"job_id": job})
+        status = self._wait(job, self.args.render_timeout)
+        if status.get("status") != "completed" or not output.is_file() or output.stat().st_size <= 0:
+            raise ProbeFailure("render_queue", f"job {job} ended {status.get('status')!r}; output exists: {output.is_file()}")
+        _check(self.report, "render_queue", "PASS", f"job finished, {output.stat().st_size} bytes",
+               {"output": output.name, "size": output.stat().st_size})
 
-        if not hasattr(pm, "SaveProject") or not pm.SaveProject():
-            raise RuntimeError("SaveProject failed")
-        _check(report, "project_save", "PASS", "disposable project saved")
+        cancel_out = out_dir / f"probe_{stamp}_cancel.mp4"
+        job = self.must("render_cancel", "render_add_job", {"output_path": str(cancel_out), "settings": settings})["job_id"]
+        self.must("render_cancel", "render_start", {"job_id": job})
+        value = self.must("render_cancel", "render_cancel", {"job_id": job, "wait_seconds": 30})
+        final = (value.get("status") or {}).get("status")
+        if final == "completed":
+            raise ProbeFailure("render_cancel", "the job finished before it could be stopped; use a longer test clip")
+        _check(self.report, "render_cancel", "PASS", f"stopped; Resolve reports {final!r}")
 
-        archive_folder = Path(args.archive_folder or ".").expanduser()
-        archive_folder.mkdir(parents=True, exist_ok=True)
-        drp_path = archive_folder / f"{disposable_name}.drp"
-        if not hasattr(project, "ExportProject") or not project.ExportProject(str(drp_path), withMedia=False):
-            raise RuntimeError("ExportProject failed")
-        if not drp_path.is_file() or drp_path.stat().st_size <= 0:
-            raise RuntimeError("exported .drp is missing or empty")
-        _check(report, "drp_backup", "PASS", str(drp_path), {"size": drp_path.stat().st_size})
+    def _wait(self, job: str, timeout: float) -> Dict[str, Any]:
+        deadline = time.monotonic() + timeout
+        value: Dict[str, Any] = {}
+        while time.monotonic() < deadline:
+            ok, value, _ = self.run("render_status", {"job_id": job})
+            if ok and value.get("status") in {"completed", "failed", "cancelled"}:
+                return value
+            time.sleep(0.5)
+        return {"status": "timeout", **(value or {})}
 
-        _run_render_checks(report, project, args, disposable_name)
-    except Exception as exc:  # noqa: BLE001
-        # Mark the first still-skipped required disposable check as failed;
-        # later checks remain skipped and therefore cannot pass acceptance.
-        for name in [
-            "disposable_project", "media_import", "otio_timeline_import", "marker",
-            "project_save", "drp_backup", "render_queue", "render_cancel",
-        ]:
-            check = next((item for item in report["checks"] if item["name"] == name), None)
-            if check and check["status"] == "SKIPPED":
-                _check(report, name, "FAIL", repr(exc))
-                break
-    finally:
-        # Restore the operator's previous project where possible. The
-        # disposable project is intentionally not deleted.
+    # ── run ─────────────────────────────────────────────────────────────
+    def execute(self) -> Dict[str, Any]:
+        self.work.mkdir(parents=True, exist_ok=True)
+        if not self.args.test_clip or not os.path.isfile(self.args.test_clip):
+            _check(self.report, "disposable_project", "FAIL", "--test-clip must name an existing clip of at least 5 seconds")
+            return self.report
+        self.args.test_clip = str(Path(self.args.test_clip).resolve())
+        if not self.connect():
+            return self.report
+        pm = self.adapter._pm
+        previous = ad.ResolveAdapter._object_name(pm.GetCurrentProject())
+        self.report["previous_project_was_open"] = previous is not None
         try:
-            if previous_name and previous_name != disposable_name and hasattr(pm, "OpenProject"):
-                restored = bool(pm.OpenProject(previous_name))
-                report["previous_project_restored"] = restored
-            else:
-                report["previous_project_restored"] = previous_name is None
+            self.core()
+            self.features()
+            self.render()
+            pm.SaveProject()
+        except ProbeFailure as failure:
+            _check(self.report, failure.check, "FAIL", failure.detail)
         except Exception as exc:  # noqa: BLE001
-            report["previous_project_restored"] = False
-            report["restore_error"] = repr(exc)
-    return _finish(report, args)
+            reached = next((n for n in CORE_ORDER if self._status(n) == "NOT_RUN"), "disposable_project")
+            _check(self.report, reached, "FAIL", f"exception: {exc!r}")
+        finally:
+            if previous and previous != self.report.get("disposable_project"):
+                self.report["previous_project_reopened"] = pm.LoadProject(previous) is not None
+        return self.report
+
+    def _status(self, name: str) -> str:
+        return next((c["status"] for c in self.report["checks"] if c["name"] == name), "NOT_RUN")
 
 
-def _run_render_checks(
-    report: Dict[str, Any],
-    project: Any,
-    args: argparse.Namespace,
-    disposable_name: str,
-) -> None:
-    render_dir = Path(args.render_dir or ".").expanduser() / "davance_probe_render"
-    render_dir.mkdir(parents=True, exist_ok=True)
-    settings: Dict[str, Any] = {
-        "MarkIn": 0,
-        "MarkOut": 0,
-        "TargetDir": str(render_dir),
-        "CustomName": "davance_probe_render",
-        "VideoCodec": "H.264",
-        "AudioCodec": "AAC",
-        "FormatWidth": 640,
-        "FormatHeight": 360,
-        "FrameRate": 30,
-    }
-    if args.render_settings_json:
-        settings.update(json.loads(Path(args.render_settings_json).read_text(encoding="utf-8")))
-        settings["TargetDir"] = str(render_dir)
-        settings["CustomName"] = "davance_probe_render"
-    if not hasattr(project, "AddRenderJob"):
-        raise RuntimeError("Project.AddRenderJob not available")
-    job_id = project.AddRenderJob(settings)
-    if job_id in (None, "", False):
-        raise RuntimeError("AddRenderJob returned no job ID")
-    if not _start_render(project, str(job_id), report):
-        raise RuntimeError("StartRendering failed")
-    status, raw = _poll_render(project, str(job_id), args.render_timeout)
-    outputs = [path for path in render_dir.glob("davance_probe_render*") if path.is_file() and path.stat().st_size > 0]
-    if status != "completed" or not outputs:
-        raise RuntimeError(f"render queue verification failed: status={status}, raw={raw!r}, outputs={outputs}")
-    _check(
-        report,
-        "render_queue",
-        "PASS",
-        f"job {job_id} completed",
-        {"job_id": str(job_id), "output": str(outputs[0]), "size": outputs[0].stat().st_size},
-    )
-
-    # Cancellation check on a second disposable job.
-    cancel_settings = dict(settings)
-    cancel_settings["CustomName"] = "davance_probe_cancel"
-    cancel_job = project.AddRenderJob(cancel_settings)
-    if cancel_job in (None, "", False):
-        raise RuntimeError("AddRenderJob for cancellation returned no job ID")
-    if not _start_render(project, str(cancel_job), report):
-        raise RuntimeError("StartRendering for cancellation failed")
-    if not hasattr(project, "StopRendering") or not project.StopRendering():
-        raise RuntimeError("StopRendering failed")
-    cancel_status, cancel_raw = _poll_render(project, str(cancel_job), min(args.render_timeout, 30.0))
-    if cancel_status not in {"cancelled", "failed"}:
-        # Some Resolve builds report a stopped job as completed if it was
-        # already finished; that does not prove cancellation.
-        raise RuntimeError(f"render cancellation not confirmed: status={cancel_status}, raw={cancel_raw!r}")
-    _check(report, "render_cancel", "PASS", f"job {cancel_job} stopped", {"job_id": str(cancel_job)})
-
-
-def _finish(report: Dict[str, Any], args: argparse.Namespace) -> tuple[Dict[str, Any], int]:
-    errors = validate_verified_report({**report, "status": "PASS"})
-    # validate_verified_report checks status separately; use check/capability
-    # errors to decide the real status.
+def finish(report: Dict[str, Any], args: argparse.Namespace) -> int:
+    errors = ad.validate_verified_report({**report, "status": "PASS"})
     report["validation_errors"] = errors
     report["status"] = "PASS" if not errors else "FAIL"
-    report_path = Path(args.report).expanduser()
-    report_path.parent.mkdir(parents=True, exist_ok=True)
-    report_path.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
-    if args.summary:
-        summary_path = Path(args.summary).expanduser()
-        summary_path.parent.mkdir(parents=True, exist_ok=True)
-        lines = [
-            "# DAVANCE Resolve Workstation Acceptance",
-            "",
-            f"Status: **{report['status']}**",
-            f"Generated: {report['generated_at']}",
-            f"Resolve: {report['resolve'].get('version')} ({report['resolve'].get('edition')})",
-            "",
-            "## Checks",
-            "",
-        ]
-        for check in report["checks"]:
-            lines.append(f"- {check['name']}: **{check['status']}** — {check.get('detail', '')}")
-        if errors:
-            lines.extend(["", "## Validation errors", ""] + [f"- {error}" for error in errors])
-        summary_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    work = Path(args.work_dir).expanduser()
+    work.mkdir(parents=True, exist_ok=True)
+    (work / "RESOLVE_ACCEPTANCE_REPORT.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+    (work / "RESOLVE_CAPABILITY_MATRIX.md").write_text(render_matrix(report), encoding="utf-8")
+    print(render_matrix(report))
     if report["status"] == "PASS":
-        output_path = Path(args.output).expanduser()
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
-        print(f"PASS: wrote verified report to {output_path}")
-        print(f"Acceptance report: {report_path}")
-        return report, 0
-    print("FAIL: Resolve workstation acceptance did not pass; verified file was not written.", file=sys.stderr)
-    for error in errors:
-        print(f"  - {error}", file=sys.stderr)
-    print(f"Acceptance report: {report_path}", file=sys.stderr)
-    return report, 2
+        output = Path(args.output).expanduser()
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+        print(f"PASS: the controller may now run on this Resolve. Verified report: {output}")
+        return 0
+    print("FAIL: the verified report was not written; the controller stays switched off.", file=sys.stderr)
+    return 2
 
 
-def main(argv: Optional[list[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Verify Resolve Studio 20 workstation acceptance.")
-    parser.add_argument("--test-clip", default=None, help="Short disposable test clip.")
-    parser.add_argument("--test-otio", default=None, help="OTIO timeline referencing the test clip.")
-    parser.add_argument("--skip-test-project", action="store_true", help="Diagnostics only; cannot pass acceptance.")
-    parser.add_argument("--output", default="RESOLVE_API_VERIFIED.json", help="Verified report path, written only on PASS.")
-    parser.add_argument("--report", default="RESOLVE_ACCEPTANCE_REPORT.json", help="Structured acceptance report path.")
-    parser.add_argument("--summary", default="RESOLVE_ACCEPTANCE_REPORT.md", help="Human-readable summary path.")
-    parser.add_argument("--archive-folder", default="14_Archive", help="Folder for disposable .drp export.")
-    parser.add_argument("--render-dir", default=".", help="Parent folder for disposable render output.")
-    parser.add_argument("--render-settings-json", default=None, help="Optional JSON file with Resolve render settings.")
-    parser.add_argument("--render-timeout", type=float, default=300.0, help="Seconds to wait for disposable render.")
+def main(argv: Optional[list] = None) -> int:
+    parser = argparse.ArgumentParser(description="Check that the controller works with this Resolve.")
+    parser.add_argument("--test-clip", required=True, help="A clip of at least 5 seconds (it is only read).")
+    parser.add_argument("--work-dir", default="davance_probe", help="Folder for the probe's files, backup and test renders.")
+    parser.add_argument("--fps", type=int, default=24, help="Timeline frame rate for the throwaway project.")
+    parser.add_argument("--output", default="RESOLVE_API_VERIFIED.json", help="Written only when every required check passes.")
+    parser.add_argument("--render-timeout", type=float, default=300.0, help="Seconds to wait for the test render.")
     args = parser.parse_args(argv)
-    print("=== DAVANCE Resolve Studio 20 workstation acceptance ===")
-    _, code = run_probe(args)
-    return code
+    print("=== DAVANCE Resolve workstation probe ===")
+    return finish(Probe(args).execute(), args)
 
 
 if __name__ == "__main__":
