@@ -173,9 +173,8 @@ def recommend_lut_for_analysis(analysis: ColorAnalysis, project_type: str = "you
     recommendations = []
     # Always recommend Rec709 as a base (standard display).
     recommendations.append("Rec709")
-    # If the footage is dark (mean luma < 80), suggest a log conversion for recovery.
-    if analysis.mean_luminance < 80.0:
-        recommendations.append("Rec709-Log")
+    # A log conversion is not chosen here: dark footage is not log footage. The color
+    # step adds the right conversion when the camera metadata shows a log curve.
     # For documentary-style projects, prefer a natural look.
     if project_type in {"documentary", "tutorial"}:
         recommendations.append("Documentary-Natural")

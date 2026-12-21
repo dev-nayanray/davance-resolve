@@ -22,6 +22,7 @@ from typing import Any, Dict, List
 
 from app.agents.base import BaseAgent
 from app.agents.schemas import A04Output
+from app.media import camera as camera_profiles
 from app.media import color as color_engine
 
 
@@ -74,6 +75,8 @@ class A04Real(BaseAgent):
                     "shot_ref": m.get("sha256", ""),
                     "file_path": file_path,
                     "analysis": analysis.to_sourced(),
+                    # Log, HDR or Rec.709, from the file's own metadata (never guessed from brightness).
+                    "camera_profile": camera_profiles.detect_file(file_path),
                 }
             )
 
@@ -117,6 +120,8 @@ class A04Real(BaseAgent):
             pass
         if not lut_recs:
             lut_recs = color_engine.recommend_lut_for_analysis(first_analysis, project_type)
+        # A log-to-Rec.709 LUT only for footage the metadata shows is in that log curve.
+        lut_recs = camera_profiles.filter_luts(lut_recs, [p["camera_profile"] for p in per_shot])
 
         # Shot-matching: compute the spread of mean luminance; if the spread
         # is small (< 20), shots match well. If > 30, they need correction.
@@ -147,6 +152,7 @@ class A04Real(BaseAgent):
             "summary": summary,
             "warnings": [
                 f"shot-matching: {mismatches} mismatch(es) detected" if mismatches > 0 else "",
+                *_profile_warnings(per_shot),
             ],
             "color_correction_plan": {
                 "per_shot": per_shot,
@@ -192,3 +198,15 @@ class A04Real(BaseAgent):
                 "balanced": bool(avg_shadow is not None and avg_highlight is not None and abs(avg_shadow - avg_highlight) < 0.2),
             },
         }
+
+
+def _profile_warnings(per_shot: List[Dict[str, Any]]) -> List[str]:
+    """Footage the owner should check before grading: mixed log curves, or HDR delivered as Rec.709."""
+    profiles = [p["camera_profile"] for p in per_shot]
+    logs = sorted({p["profile"] for p in profiles if p.get("log")})
+    out = []
+    if len(logs) > 1 or (logs and any(p.get("log") is False for p in profiles)):
+        out.append(f"mixed picture profiles ({', '.join(logs)} and others): set the conversion per clip in Resolve")
+    if any(p.get("hdr") for p in profiles):
+        out.append("HDR footage: it needs an HDR-to-Rec.709 conversion, which is not in the LUT list")
+    return out

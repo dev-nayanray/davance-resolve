@@ -264,6 +264,13 @@ class Task(Base):
     assigned_to: Mapped[Optional[int]] = mapped_column(
         ForeignKey("users.id", name="fk_tasks_assigned_to_users", ondelete="SET NULL"), nullable=True
     )
+    # Someone is working on this step by hand: no agent runs it until the lock is released or expires.
+    locked_by: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id", name="fk_tasks_locked_by_users", ondelete="SET NULL"), nullable=True
+    )
+    locked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    lock_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    lock_note: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False

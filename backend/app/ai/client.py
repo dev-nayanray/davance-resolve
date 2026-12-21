@@ -306,9 +306,7 @@ class MockLLMProvider(LLMProvider):
         mean_lum = facts.get("mean_luminance", 128)
         # Creative: pick a LUT based on the project type + exposure.
         lut = "Rec709"
-        if mean_lum < 80:
-            lut = "Rec709-Log"
-        elif project_type == "youtube_essay":
+        if project_type == "youtube_essay":
             lut = "Cinematic-Teal-Orange"
         elif project_type in {"documentary", "tutorial"}:
             lut = "Documentary-Natural"

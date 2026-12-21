@@ -89,6 +89,7 @@ class TaskSummary(BaseModel):
     can_start: bool = False
     can_stop: bool = False
     assigned_to: Optional[int] = None
+    lock: Optional[Dict[str, Any]] = None
     input_version: Optional[str] = None
 
 
@@ -184,6 +185,7 @@ def get_project(
                 can_start=t.status == TaskStatus.PENDING and t.hold_reason == machine.HOLD_OWNER_START,
                 can_stop=t.status in machine.STOPPABLE_STATES,
                 assigned_to=t.assigned_to,
+                lock=machine.lock_info(db, t),
                 input_version=t.input_version,
             )
             for t in tasks
