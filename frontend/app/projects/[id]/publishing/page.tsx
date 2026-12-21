@@ -4,15 +4,16 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { api, type Project } from "../../../../lib/api";
+import { currentTask } from "../../../../lib/workflow";
 
 /**
- * Publishing page — Phase 6.
+ * Publishing page.
  *
  * Shows the prepared platform packages (A09 thumbnails, A10 SEO package,
  * A11 platform packages) and the publishing workflow:
  *
- *   Package Approval (stage 18) → Publish Approval (stage 19) →
- *   Publishing / Manual Delivery (stage 20)
+ *   Package Approval (stage 21) → Publish Approval (stage 22) →
+ *   Publishing / Manual Delivery (stage 23)
  *
  * Two SEPARATE approval gates:
  *   1. Package Approval: owner reviews the 3 thumbnails + SEO + platform packages.
@@ -67,12 +68,11 @@ export default function ProjectPublishingPage() {
   }
 
   if (loading) return <p style={{ color: "var(--muted)" }}>Loading…</p>;
-  if (error) return <p style={{ color: "#f87171" }}>Error: {error}</p>;
-  if (!project) return <p>Project not found.</p>;
+  if (!project) return <p className="error-text">{error || "Project not found."}</p>;
 
-  const packageApprovalTask = project.tasks?.find((t) => t.stage === 21);
-  const publishApprovalTask = project.tasks?.find((t) => t.stage === 22);
-  const publishingTask = project.tasks?.find((t) => t.stage === 23);
+  const packageApprovalTask = currentTask(project, 21);
+  const publishApprovalTask = currentTask(project, 22);
+  const publishingTask = currentTask(project, 23);
 
   const badge = (status: string) => {
     const map: Record<string, string> = {
@@ -106,9 +106,11 @@ export default function ProjectPublishingPage() {
         Publishing — {project.name}
       </h1>
       <p style={{ fontSize: "0.85rem", color: "var(--muted)", marginBottom: "1.5rem" }}>
-        Package Approval (stage 18) → Publish Approval (stage 19) → Publishing / Manual Delivery (stage 20).
+        Package Approval (step 21) → Publish Approval (step 22) → Publishing / Manual Delivery (step 23).
         Two SEPARATE approval gates; only the owner can approve or publish.
       </p>
+
+      {error && <p role="alert" className="error-text" style={{ marginBottom: "1rem" }}>{error}</p>}
 
       <div style={{ display: "grid", gap: "1rem" }}>
         {/* ─── Thumbnails (A09) ─────────────────────────────────────────────── */}
@@ -196,9 +198,9 @@ export default function ProjectPublishingPage() {
         <div className="card">
           <h2 style={{ fontSize: "1rem", fontWeight: 600, marginBottom: "0.5rem" }}>Approval Gates</h2>
           <div style={{ display: "grid", gap: "0.4rem" }}>
-            <ApprovalRow label="Package Approval" stage={18} task={packageApprovalTask} badge={badge} />
-            <ApprovalRow label="Publish Approval" stage={19} task={publishApprovalTask} badge={badge} />
-            <ApprovalRow label="Publishing / Manual Delivery" stage={20} task={publishingTask} badge={badge} />
+            <ApprovalRow label="Package Approval" stage={21} task={packageApprovalTask} badge={badge} />
+            <ApprovalRow label="Publish Approval" stage={22} task={publishApprovalTask} badge={badge} />
+            <ApprovalRow label="Publishing / Manual Delivery" stage={23} task={publishingTask} badge={badge} />
           </div>
           <p style={{ fontSize: "0.75rem", color: "var(--muted)", marginTop: "0.5rem" }}>
             Approvals are recorded via the <Link href="/approvals">Approvals</Link> page (owner-only).
@@ -217,12 +219,12 @@ export default function ProjectPublishingPage() {
           </p>
           <div style={{ display: "flex", gap: "0.5rem" }}>
             {packages?.manual_delivery_path && (
-              <a
+              <button
                 className="btn"
-                href={`/api/projects/${projectId}/publishing/manual_delivery/download`}
+                onClick={() => api.downloadManualDelivery(projectId).catch((e) => setError(e.message))}
               >
                 Download manual delivery zip
-              </a>
+              </button>
             )}
             <button className="btn btn-primary" onClick={markManualDelivery} disabled={markingManual}>
               {markingManual ? "Marking…" : "Mark as manually delivered"}
@@ -278,7 +280,7 @@ export default function ProjectPublishingPage() {
 function ApprovalRow({ label, stage, task, badge }: { label: string; stage: number; task: any; badge: (s: string) => string }) {
   return (
     <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", fontSize: "0.85rem" }}>
-      <span style={{ width: 220 }}>{label} <span style={{ color: "var(--muted)" }}>(stage {stage})</span></span>
+      <span style={{ width: 220 }}>{label} <span style={{ color: "var(--muted)" }}>(step {stage})</span></span>
       <span className={`status-badge ${task ? badge(task.status) : "status-PENDING"}`}>
         {task ? task.status : "NOT_STARTED"}
       </span>

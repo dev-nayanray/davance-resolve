@@ -17,7 +17,6 @@ from __future__ import annotations
 import os
 
 import pytest
-from fastapi.routing import APIRoute
 
 # (method, path, json body, query, auth). Paths use the app's own parameter
 # names; `completed_project` below fills them from a project driven to
@@ -31,7 +30,19 @@ SMOKE_ROUTES = [
     ("POST", "/auth/login", {"email": "owner@example.com", "password": "test1234"}, None, ANON),
     ("POST", "/auth/refresh", {"refresh_token": "{refresh_token}"}, None, ANON),
     ("GET", "/auth/me", None, None, OWNER),
+    ("POST", "/auth/logout", None, None, ANON),
+    ("GET", "/media/preview", None, {"p": "eA==", "e": 0, "s": "0"}, ANON),
+    ("GET", "/dashboard/costs", None, None, OWNER),
+    ("GET", "/dashboard/resolve", None, None, OWNER),
+    ("GET", "/users", None, None, OWNER),
+    ("GET", "/tasks", None, None, OWNER),
+    ("GET", "/tasks/{task_id}", None, None, OWNER),
+    ("POST", P + "/pause", {"reason": "smoke"}, None, OWNER),
+    ("POST", P + "/resume", None, None, OWNER),
+    ("PATCH", "/tasks/{task_id}/assign", {"user_id": None}, None, OWNER),
+    ("POST", "/tasks/{task_id}/stop", {"reason": "smoke"}, None, OWNER),
     ("GET", "/dashboard/stats", None, None, OWNER),
+    ("GET", "/dashboard/licences", None, None, OWNER),
     ("POST", "/projects", {"name": "Routes", "type": "youtube_essay"}, None, OWNER),
     ("GET", "/projects", None, None, OWNER),
     ("GET", P, None, None, OWNER),
@@ -54,12 +65,20 @@ SMOKE_ROUTES = [
     ("GET", P + "/publishing/pending", None, None, SERVICE),
     ("POST", P + "/publishing/result", {"publication_id": "{publication_id}", "ok": False, "error": "smoke"}, None, SERVICE),
     ("POST", "/approvals", {"project_id": "{project_id}", "approval_type": "editing_plan", "artifact_ref": "agent_outputs:{output_id}", "artifact_version": "v1", "decision": "APPROVE"}, None, OWNER),
+    ("GET", "/approvals/pending", None, {"project_id": "{project_id}"}, OWNER),
     ("GET", "/approvals", None, {"project_id": "{project_id}"}, OWNER),
     ("GET", "/workers/claim", None, {"agent_id": "A01"}, SERVICE),
     ("POST", "/workers/{task_id}/heartbeat", {"claim_token": "not-the-claim"}, None, SERVICE),
     ("POST", "/workers/{task_id}/complete", {"agent_id": "A01", "claim_token": "not-the-claim"}, None, SERVICE),
     ("POST", "/workers/{task_id}/fail", {"error_type": "smoke", "message": "smoke", "claim_token": "not-the-claim"}, None, SERVICE),
     ("GET", "/agents", None, None, OWNER),
+    ("GET", "/agents/catalog", None, None, OWNER),
+    ("PATCH", "/agents/catalog/{catalog_id}", {"enabled": True}, None, OWNER),
+    ("PATCH", P + "/mode", {"mode": "HYBRID"}, None, OWNER),
+    ("POST", P + "/restart", {"stage": 18, "reason": "smoke"}, None, OWNER),
+    ("POST", "/tasks/{task_id}/start", None, None, OWNER),
+    ("POST", "/tasks/{task_id}/retry", None, None, OWNER),
+    ("PATCH", "/tasks/{task_id}/mode", {"mode": None}, None, OWNER),
     ("GET", "/errors", None, {"project_id": "{project_id}"}, OWNER),
     ("GET", "/events", None, {"project_id": "{project_id}"}, OWNER),
     ("GET", "/controller/heartbeat", None, None, SERVICE),
@@ -68,7 +87,10 @@ SMOKE_ROUTES = [
 ]
 
 # Reachable without credentials by design.
-PUBLIC_ROUTES = {("GET", "/health"), ("GET", "/health/ready"), ("POST", "/auth/login"), ("POST", "/auth/refresh")}
+PUBLIC_ROUTES = {
+    ("GET", "/health"), ("GET", "/health/ready"), ("POST", "/auth/login"), ("POST", "/auth/refresh"), ("POST", "/auth/logout"),
+    ("GET", "/media/preview"),  # the signed link is the permission
+}
 
 # Routes that take an id which may not exist, with the body each needs.
 UNKNOWN_ID_ROUTES = {
@@ -89,6 +111,17 @@ UNKNOWN_ID_ROUTES = {
     "GET " + P + "/publishing": None,
     "POST " + P + "/publishing/manual_delivery": {"platform": "manual"},
     "GET " + P + "/publishing/manual_delivery/download": None,
+    "PATCH /agents/catalog/{catalog_id}": {"enabled": True},
+    "PATCH " + P + "/mode": {"mode": "AUTO"},
+    "POST " + P + "/restart": {"stage": 5, "reason": "smoke"},
+    "POST /tasks/{task_id}/start": None,
+    "POST /tasks/{task_id}/retry": None,
+    "PATCH /tasks/{task_id}/mode": {"mode": "AUTO"},
+    "GET /tasks/{task_id}": None,
+    "POST /tasks/{task_id}/stop": {"reason": "smoke"},
+    "PATCH /tasks/{task_id}/assign": {"user_id": None},
+    "POST " + P + "/pause": {"reason": "smoke"},
+    "POST " + P + "/resume": None,
     "POST " + P + "/publishing/result": {"publication_id": 0, "ok": True},
     "POST /workers/{task_id}/heartbeat": {"claim_token": "x"},
     "POST /workers/{task_id}/complete": {"agent_id": "A01", "claim_token": "x"},
@@ -156,6 +189,7 @@ def completed_project(db, owner_token, tmp_path):
         "render_id": db.query(Render).filter(Render.project_id == project_id).first().id,
         "publication_id": db.query(Publication).filter(Publication.project_id == project_id).first().id,
         "output_id": editing_output_id,
+        "catalog_id": "agent-04",
         "evidence": os.path.join(project_root, "12_License_Evidence", "owner-owned.txt"),
         "_status": db.get(Project, project_id).status.value,
     }
@@ -165,11 +199,12 @@ def test_smoke_list_matches_the_app_routes(client):
     """The smoke list covers every declared route, so a new route cannot ship unexercised."""
     from app.main import app
 
+    # The OpenAPI document is FastAPI's public description of its routes. The
+    # internal `app.routes` list changed shape between releases.
     declared = {
-        (method.upper(), route.path)
-        for route in app.routes
-        if isinstance(route, APIRoute)
-        for method in route.methods
+        (method.upper(), path)
+        for path, operations in app.openapi()["paths"].items()
+        for method in operations
     }
     covered = {(method, path) for method, path, _, _, _ in SMOKE_ROUTES}
     assert covered == declared, (
@@ -211,6 +246,7 @@ def test_unknown_ids_are_a_client_error_not_a_crash(client, completed_project, o
         "render_id": 0,
         "asset_id": 0,
         "task_id": "unknown",
+        "catalog_id": "agent-99",
     }
     routes = []
     for key, body in UNKNOWN_ID_ROUTES.items():

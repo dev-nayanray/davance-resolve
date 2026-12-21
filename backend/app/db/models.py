@@ -31,6 +31,8 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -173,6 +175,9 @@ class Project(Base):
     brief: Mapped[Optional[Dict[str, Any]]] = mapped_column(JsonBIfPostgresElseJson, nullable=True)
     root_path: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)  # Task 03
     folder_paths: Mapped[Optional[Dict[str, Any]]] = mapped_column(JsonBIfPostgresElseJson, nullable=True)  # Task 03
+    # AUTO | MANUAL | HYBRID | CUSTOM — see app/workflow/modes.py
+    operating_mode: Mapped[str] = mapped_column(String(16), default="HYBRID", server_default="HYBRID", nullable=False)
+    paused_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
@@ -250,6 +255,15 @@ class Task(Base):
     heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Overrides the project's operating mode for this task only.
+    mode_override: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    # Set when the owner starts a task that was held (MANUAL mode).
+    owner_started: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    # Why a ready task is not being run, e.g. "waiting for the owner to start it".
+    hold_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    assigned_to: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id", name="fk_tasks_assigned_to_users", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
@@ -292,6 +306,28 @@ class AgentConfig(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     __table_args__ = (UniqueConstraint("agent_id", "version", name="uq_agent_config_version"),)
+
+
+class AgentSetting(Base):
+    """Owner settings for one main agent or sub-agent of the catalogue.
+
+    The catalogue itself (names, responsibilities, permissions) is code, in
+    app/agents/catalog.py. Only what the owner may change is stored here; an
+    agent without a row uses the defaults.
+    """
+
+    __tablename__ = "agent_settings"
+
+    catalog_id: Mapped[str] = mapped_column(String(96), primary_key=True)  # "agent-05" or "agent-05/white-balance"
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true(), nullable=False)
+    mode: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    # OWNER APPROVED or NEEDS REVISION; every other status comes from evidence.
+    owner_verdict: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    updated_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+    )
 
 
 # ─── 6. agent_outputs ──────────────────────────────────────────────────────

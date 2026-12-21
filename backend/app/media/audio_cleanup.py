@@ -23,6 +23,10 @@ from typing import Optional
 from loguru import logger
 
 
+# Long interviews take minutes to process; a short limit failed them.
+CLEANUP_TIMEOUT_SECONDS = 30 * 60
+
+
 @dataclass
 class CleanupResult:
     """The result of an audio clean-up."""
@@ -31,6 +35,7 @@ class CleanupResult:
     output_path: str
     target_lufs: float
     measured_lufs: Optional[float] = None
+    noise_reduction_applied: bool = True
     error: Optional[str] = None
 
 
@@ -62,35 +67,49 @@ def cleanup_audio(
     # Build the ffmpeg command:
     #   afftdn=nf=-25  → noise reduction
     #   loudnorm=I=-16:TP=-1.5:LRA=11  → EBU R128 loudness normalization
-    af = f"afftdn=nf=-{abs(noise_reduction_db):.1f},loudnorm=I={target_lufs}:TP={true_peak}:LRA=11"
-    cmd = [
-        "ffmpeg", "-y", "-v", "error",
-        "-i", input_path,
-        "-af", af,
-        "-ar", "48000",  # 48kHz for video production
-        "-ac", "2",       # stereo
-        "-c:a", "pcm_s16le",  # 16-bit PCM (for Resolve import)
-        output_path,
-    ]
-    try:
-        subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120)
-    except subprocess.CalledProcessError as exc:
-        return CleanupResult(
-            input_path=input_path, output_path=output_path, target_lufs=target_lufs,
-            error=f"ffmpeg failed: {exc.stderr[:200]}",
-        )
-    except subprocess.TimeoutExpired:
-        return CleanupResult(
-            input_path=input_path, output_path=output_path, target_lufs=target_lufs,
-            error="ffmpeg timed out",
-        )
-
-    # Measure the output loudness (to verify the clean-up worked).
     from app.media.audio import measure_loudness
-    measurement = measure_loudness(output_path)
-    return CleanupResult(
-        input_path=input_path,
-        output_path=output_path,
-        target_lufs=target_lufs,
-        measured_lufs=measurement.lufs,
-    )
+
+    def _result(**values) -> CleanupResult:
+        return CleanupResult(input_path=input_path, output_path=output_path, target_lufs=target_lufs, **values)
+
+    def _process(filters: str) -> Optional[str]:
+        """Run ffmpeg with the given filters. Returns an error message or None."""
+        cmd = [
+            "ffmpeg", "-y", "-v", "error",
+            "-i", input_path,
+            "-vn", "-af", filters,
+            "-ar", "48000",  # 48kHz for video production
+            "-ac", "2",       # stereo
+            "-c:a", "pcm_s16le",  # 16-bit PCM (for Resolve import)
+            output_path,
+        ]
+        try:
+            subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=CLEANUP_TIMEOUT_SECONDS)
+        except subprocess.CalledProcessError as exc:
+            return f"ffmpeg failed: {exc.stderr[:200]}"
+        except subprocess.TimeoutExpired:
+            return "ffmpeg timed out"
+        return None
+
+    before = measure_loudness(input_path)
+    if before.silent:
+        return _result(noise_reduction_applied=False, error="the recording is silent; nothing to clean up")
+
+    # afftdn's noise floor is an absolute level. On a quiet recording the
+    # voice itself sits below it and would be removed as noise, so the
+    # recording is lifted towards the target first.
+    gain = target_lufs - before.lufs if before.lufs is not None else 0.0
+    lift = f"volume={gain:.2f}dB," if gain > 6.0 else ""
+    denoise = f"afftdn=nf=-{abs(noise_reduction_db):.1f},"
+    loudnorm = f"loudnorm=I={target_lufs}:TP={true_peak}:LRA=11"
+
+    for applied, filters in ((True, lift + denoise + loudnorm), (False, lift + loudnorm)):
+        error = _process(filters)
+        if error:
+            return _result(noise_reduction_applied=applied, error=error)
+        # Measure the output to verify the clean-up did not remove the recording.
+        after = measure_loudness(output_path)
+        if after.lufs is not None:
+            return _result(measured_lufs=after.lufs, noise_reduction_applied=applied)
+        logger.warning(f"clean-up left no audible sound in {input_path}; noise reduction applied={applied}")
+    return _result(noise_reduction_applied=False, error="clean-up left no audible sound; use the original audio")

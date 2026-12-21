@@ -45,6 +45,10 @@ def _qc(name: str, tool: str, measured: Any, threshold: Any, passed: bool, detai
     }
 
 
+# A failed check in this set is reported but does not stop the render.
+WARNING_ONLY_CHECKS = {"audio_tracks_present"}
+
+
 class A07Real(BaseAgent):
     AGENT_ID = "A07"
     OUTPUT_MODEL = A07Output
@@ -102,7 +106,11 @@ class A07Real(BaseAgent):
                 if not ok:
                     res_pass = False
                     technical_errors.append(f"{m.get('file_path')} is {w}x{h}, expected {tw}x{th}")
-            checks.append(_qc("resolution", "ffprobe", f"{tw}x{th}", f"{tw}x{th}", res_pass, "all assets match target resolution"))
+            sizes = sorted({f"{(m.get('width') or {}).get('value', 0)}x{(m.get('height') or {}).get('value', 0)}" for m in usable})
+            checks.append(_qc(
+                "resolution", "ffprobe", ", ".join(sizes), f"{tw}x{th}", res_pass,
+                "all assets match target resolution" if res_pass else "one or more clips do not match the project resolution",
+            ))
 
             # Frame rate check (per file).
             fps_pass = True
@@ -111,7 +119,8 @@ class A07Real(BaseAgent):
                 if abs(fps - target_fps) > 0.5:
                     fps_pass = False
                     technical_errors.append(f"{m.get('file_path')} is {fps}fps, expected {target_fps}fps")
-            checks.append(_qc("frame_rate", "ffprobe", target_fps, f"{target_fps}±0.5", fps_pass))
+            rates = sorted({(m.get("frame_rate") or {}).get("value", 0.0) for m in usable})
+            checks.append(_qc("frame_rate", "ffprobe", rates[0] if len(rates) == 1 else rates, f"{target_fps}±0.5", fps_pass))
 
             # Aspect ratio check (per file).
             ar_pass = True
@@ -144,14 +153,16 @@ class A07Real(BaseAgent):
                     technical_errors.append(f"missing file: {fpath}")
             checks.append(_qc("missing_media", "existence", len(missing), 0, len(missing) == 0))
 
-            # Audio track presence.
-            audio_pass = True
-            for m in usable:
-                tracks = (m.get("audio_tracks") or {}).get("value", 0)
-                if tracks == 0:
-                    audio_pass = False
-                    technical_errors.append(f"{m.get('file_path')} has no audio track")
-            checks.append(_qc("audio_tracks_present", "ffprobe", ">=1 per file", ">=1", audio_pass))
+            # Audio track presence. A clip without sound (B-roll, drone) is a
+            # warning: the owner confirms the sound plan at the audio gate.
+            without_audio = [m for m in usable if (m.get("audio_tracks") or {}).get("value", 0) == 0]
+            for m in without_audio:
+                technical_errors.append(f"{m.get('file_path')} has no audio track")
+            checks.append(_qc(
+                "audio_tracks_present", "ffprobe", f"{len(usable) - len(without_audio)} of {len(usable)} clips",
+                "every clip", not without_audio,
+                "clips without sound are rendered with silence" if without_audio else "",
+            ))
 
             # Codec consistency.
             codecs = {(m.get("video_codec") or {}).get("value") for m in usable if (m.get("video_codec") or {}).get("value")}
@@ -187,7 +198,8 @@ class A07Real(BaseAgent):
             delivery_readiness = "READY" if not pending else "READY (with rights pending)"
         else:
             qc_status = "FAIL" if any(c["name"] in {"resolution", "frame_rate", "missing_media", "rights_cleared"} and not c["passed"] for c in checks) else "PASS_WITH_WARNINGS"
-            delivery_readiness = "NOT_READY"
+            only_warnings = all(c["name"] in WARNING_ONLY_CHECKS for c in failed)
+            delivery_readiness = "READY (with warnings)" if only_warnings and not pending else "NOT_READY"
 
         summary = (
             f"Pre-render QC complete: {len(checks)} checks, "

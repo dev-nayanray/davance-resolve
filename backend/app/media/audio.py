@@ -15,6 +15,7 @@ Hard rules:
 """
 from __future__ import annotations
 
+import math
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -31,6 +32,7 @@ class LoudnessMeasurement:
     true_peak_dbtp: Optional[float]  # true peak (dBTP)
     sample_rate: int
     error: Optional[str] = None
+    silent: bool = False        # measured successfully, but nothing audible
 
     def to_sourced(self) -> Dict[str, Any]:
         """Return as SourcedValue dicts for the agent output schema."""
@@ -38,7 +40,9 @@ class LoudnessMeasurement:
             "loudness_lufs": {
                 "value": self.lufs,
                 "source": "pyloudnorm",
-                "detail": f"ITU-R BS.1770-4 integrated; sr={self.sample_rate}" + (f"; error={self.error}" if self.error else ""),
+                "detail": f"ITU-R BS.1770-4 integrated; sr={self.sample_rate}"
+                + ("; silent — no measurable loudness" if self.silent else "")
+                + (f"; error={self.error}" if self.error else ""),
             },
             "true_peak_dbtp": {
                 "value": self.true_peak_dbtp,
@@ -48,14 +52,17 @@ class LoudnessMeasurement:
         }
 
 
-def _extract_audio_mono(file_path: str, target_sr: int = 16000) -> Optional[str]:
-    """Extract mono audio at target_sr to a temp .wav file for analysis."""
+def _extract_audio(file_path: str, target_sr: int, channels: Optional[int] = 1) -> Optional[str]:
+    """Extract audio at target_sr to a temp .wav file for analysis.
+
+    `channels=None` keeps mono and stereo sources as they are.
+    """
     tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
     tmp.close()
     cmd = [
         "ffmpeg", "-y", "-v", "error",
         "-i", file_path,
-        "-ac", "1",            # mono
+        *(["-ac", str(channels)] if channels else ["-af", "aformat=channel_layouts=mono|stereo"]),
         "-ar", str(target_sr), # resample
         "-t", "300",           # cap at 5 min for analysis speed
         tmp.name,
@@ -68,12 +75,15 @@ def _extract_audio_mono(file_path: str, target_sr: int = 16000) -> Optional[str]
         return None
 
 
-def measure_loudness(file_path: str, target_sr: int = 16000) -> LoudnessMeasurement:
+def measure_loudness(file_path: str, target_sr: int = 48000) -> LoudnessMeasurement:
     """Measure integrated loudness (LUFS) + true peak (dBTP) with pyloudnorm.
 
     This is the SOLE source of loudness values for the system. The LLM cannot
     invent these numbers — A06/A07 must call this function and the result
     carries `source: "pyloudnorm"` for the source-of-truth validator.
+
+    Stereo stays stereo: BS.1770 sums the channels, so measuring a mono
+    downmix reads about 3 LU too low and delivers files 3 dB too loud.
     """
     try:
         import soundfile as sf
@@ -82,7 +92,7 @@ def measure_loudness(file_path: str, target_sr: int = 16000) -> LoudnessMeasurem
     except ImportError as exc:
         return LoudnessMeasurement(lufs=None, true_peak_dbtp=None, sample_rate=target_sr, error=f"missing dep: {exc}")
 
-    wav_path = _extract_audio_mono(file_path, target_sr)
+    wav_path = _extract_audio(file_path, target_sr, channels=None)
     if wav_path is None:
         return LoudnessMeasurement(lufs=None, true_peak_dbtp=None, sample_rate=target_sr, error="audio extraction failed")
 
@@ -101,10 +111,14 @@ def measure_loudness(file_path: str, target_sr: int = 16000) -> LoudnessMeasurem
         # ebur128 for the rendered file). Mark the source accordingly.
         peak = float(np.max(np.abs(data))) if len(data) > 0 else 0.0
         true_peak = 20.0 * float(np.log10(peak)) if peak > 0 else -float("inf")
+        # Silence measures as -inf. That is "no loudness value", not a number:
+        # PostgreSQL JSON rejects it and it breaks later arithmetic.
+        lufs = float(lufs)
         return LoudnessMeasurement(
-            lufs=float(lufs) if lufs and lufs == lufs else None,  # NaN check
-            true_peak_dbtp=float(true_peak) if peak > 0 else None,
+            lufs=lufs if math.isfinite(lufs) else None,
+            true_peak_dbtp=true_peak if math.isfinite(true_peak) else None,
             sample_rate=sr,
+            silent=not math.isfinite(lufs),
         )
     except Exception as exc:  # noqa: BLE001
         return LoudnessMeasurement(lufs=None, true_peak_dbtp=None, sample_rate=target_sr, error=f"{exc!r}")
@@ -147,7 +161,7 @@ def analyze_audio_features(file_path: str, target_sr: int = 22050) -> AudioFeatu
     except ImportError as exc:
         return AudioFeatures(rms=None, spectral_centroid=None, onset_count=None, duration_seconds=None, error=f"missing dep: {exc}")
 
-    wav_path = _extract_audio_mono(file_path, target_sr)
+    wav_path = _extract_audio(file_path, target_sr)
     if wav_path is None:
         return AudioFeatures(rms=None, spectral_centroid=None, onset_count=None, duration_seconds=None, error="audio extraction failed")
 

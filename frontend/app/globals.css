@@ -20,3 +20,93 @@ body {
 ::-webkit-scrollbar-track { background: var(--bg); }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+
+
+/* Shared classes used by the pages. In the components layer, so a utility class still wins. */
+@layer components {
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    padding: 1rem;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.4rem 0.8rem;
+    border-radius: 0.5rem;
+    border: 1px solid #475569;
+    background: #334155;
+    color: var(--fg);
+    font-size: 0.875rem;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .btn:hover { background: #475569; }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+  .btn-primary:hover { background: #1d4ed8; }
+  .btn-success { background: #15803d; border-color: #15803d; color: #fff; }
+  .btn-success:hover { background: #166534; }
+  .btn-danger { background: transparent; border-color: #b91c1c; color: #fca5a5; }
+  .btn-danger:hover { background: #7f1d1d; }
+  :is(.btn, a, summary, input, select, textarea):focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
+
+  label { display: block; font-size: 0.8rem; color: #94a3b8; margin-bottom: 0.25rem; }
+  label.check { display: flex; align-items: center; gap: 0.5rem; color: var(--fg); }
+  input:not([type="checkbox"]), select, textarea {
+    width: 100%;
+    padding: 0.45rem 0.65rem;
+    border-radius: 0.5rem;
+    border: 1px solid #475569;
+    background: var(--bg);
+    color: var(--fg);
+    font-size: 0.875rem;
+  }
+  input[type="date"] { color-scheme: dark; }
+
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+  .form-grid { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+  .muted { color: #94a3b8; font-size: 0.8rem; }
+  .hint { color: #94a3b8; font-size: 0.75rem; margin-top: 0.35rem; }
+  .error-text { color: #fca5a5; font-size: 0.85rem; overflow-wrap: anywhere; }
+  .notice { border-radius: 0.5rem; padding: 0.6rem 0.9rem; background: #14532d; color: #dcfce7; font-size: 0.875rem; }
+  .hold { color: #fcd34d; font-size: 0.8rem; margin-top: 0.2rem; overflow-wrap: anywhere; }
+  .warnings { color: #fcd34d; font-size: 0.8rem; list-style: disc; padding-left: 1.2rem; margin-bottom: 0.5rem; overflow-wrap: anywhere; }
+  .result { max-height: 24rem; overflow: auto; font-size: 0.75rem; background: var(--bg); border-radius: 0.5rem; padding: 0.75rem; margin-top: 0.5rem; }
+
+  .preview-grid { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); margin: 0.75rem 0; }
+  .preview-pairs { display: grid; gap: 0.75rem; margin: 0.75rem 0; }
+  .preview-pair { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+  .preview { margin: 0; }
+  .preview :is(img, video) { width: 100%; border-radius: 0.5rem; background: #000; aspect-ratio: 16 / 9; object-fit: contain; }
+  .preview audio { width: 100%; }
+  .preview figcaption { font-size: 0.75rem; color: #94a3b8; margin-top: 0.25rem; overflow-wrap: anywhere; }
+  .table-wrap { overflow-x: auto; margin: 0.75rem 0; }
+  table.facts { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+  table.facts :is(th, td) { text-align: left; padding: 0.35rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
+  table.facts th { color: #94a3b8; font-weight: 500; }
+  table.facts td.num, table.facts th.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+  .status-badge {
+    display: inline-block;
+    padding: 0.1rem 0.6rem;
+    border-radius: 999px;
+    font-size: 0.7rem;
+    font-weight: 600;
+    white-space: nowrap;
+    background: #334155;
+    color: #e2e8f0;
+  }
+  .status-badge:is(.status-QUEUED, .status-RUNNING, .status-ANALYZING, .status-PLANNING, .status-EDITING, .status-COLOR, .status-FUSION,
+    .status-AUDIO, .status-QC, .status-EXPORTING, .status-IN-PROGRESS, .status-TESTING) { background: #1e3a8a; color: #dbeafe; }
+  .status-badge:is(.status-SUCCEEDED, .status-APPROVED, .status-COMPLETED, .status-PUBLISHED, .status-VERIFIED, .status-OWNER-APPROVED) {
+    background: #14532d; color: #dcfce7;
+  }
+  .status-badge:is(.status-WAITING_APPROVAL, .status-CHANGES_REQUESTED, .status-READY_FOR_APPROVAL, .status-RIGHTS_REVIEW,
+    .status-COMPLETED-NOT-VERIFIED, .status-NEEDS-REVISION) { background: #78350f; color: #fef3c7; }
+  .status-badge:is(.status-FAILED, .status-BLOCKED, .status-REJECTED, .status-NEEDS_REVIEW) { background: #7f1d1d; color: #fee2e2; }
+}

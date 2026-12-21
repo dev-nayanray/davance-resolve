@@ -14,11 +14,16 @@ or the Resolve Controller); after 2 failed correction rounds → NEEDS_REVIEW.
 """
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from app.agents.base import BaseAgent
 from app.agents.schemas import A07Output
 from app.render.post_render_qc import post_render_qc
+
+
+def is_silent_plan(audio_plan: Optional[Dict[str, Any]]) -> bool:
+    """True when the approved A06 plan says the video is delivered without sound."""
+    return bool(((audio_plan or {}).get("audio_editing_plan") or {}).get("silent"))
 
 
 class A07PostRenderReal(BaseAgent):
@@ -66,6 +71,7 @@ class A07PostRenderReal(BaseAgent):
             preset_name=preset_name,
             expected_duration=expected_duration,
             loudness_target_preset=loudness_target,
+            expect_silent=is_silent_plan(input_data.get("audio_plan")),
         )
 
         summary = (

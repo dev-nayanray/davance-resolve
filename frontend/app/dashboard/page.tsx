@@ -7,12 +7,16 @@ import { Badge, Card, Spinner, EmptyState, ErrorState, StatCard, SectionHeader, 
 
 export default function DashboardPage() {
   const [projects, setProjects] = useState<Project[]>([]);
+  const [stats, setStats] = useState<Awaited<ReturnType<typeof api.dashboardStats>> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.listProjects()
-      .then(setProjects)
+    Promise.all([api.listProjects(), api.dashboardStats()])
+      .then(([p, s]) => {
+        setProjects(p);
+        setStats(s);
+      })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   }, []);
@@ -24,9 +28,6 @@ export default function DashboardPage() {
   const failed = projects.filter((p) => p.status === "FAILED" || p.status === "NEEDS_REVIEW");
   const waitingApproval = projects.filter((p) => p.status === "READY_FOR_APPROVAL");
 
-  // Count total tasks across all projects.
-  const totalTasks = projects.reduce((sum, p) => sum + (p.tasks?.length || 0), 0);
-  const runningTasks = projects.reduce((sum, p) => sum + (p.tasks?.filter((t) => t.status === "RUNNING").length || 0), 0);
 
   return (
     <div className="space-y-6">
@@ -44,8 +45,8 @@ export default function DashboardPage() {
       {/* Stats grid */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard label="Active Projects" value={active.length} icon="🎬" accent="blue" />
-        <StatCard label="Running Tasks" value={runningTasks} icon="⚡" accent="amber" />
-        <StatCard label="Pending Approvals" value={waitingApproval.length} icon="✋" accent="purple" />
+        <StatCard label="Running Tasks" value={stats?.running_tasks ?? 0} icon="⚡" accent="amber" />
+        <StatCard label="Pending Approvals" value={stats?.pending_approvals ?? 0} icon="✋" accent="purple" />
         <StatCard label="Failed / Needs Review" value={failed.length} icon="⚠️" accent="red" />
       </div>
 

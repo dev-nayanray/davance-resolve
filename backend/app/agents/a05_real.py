@@ -23,21 +23,21 @@ from app.agents.base import BaseAgent
 from app.agents.schemas import A05Output
 
 
-# Built-in Fusion template allow-list. Each template is either built into
-# Resolve's Fusion macro library (verified on-station) or owner-supplied
+# Fusion template allow-list. "origin" is where the template is expected to
+# come from; none has been checked in Resolve yet. Templates are built in or owner-supplied
 # (in 06_AI_AsSETS/templates/). The LLM cannot invent template names that
 # aren't in this list.
 KNOWN_FUSION_TEMPLATES = {
-    "Title01-FadeIn": {"type": "title", "duration_frames": 60, "verified": "built-in"},
-    "Title02-SlideLeft": {"type": "title", "duration_frames": 90, "verified": "built-in"},
-    "LowerThird01-LeftBar": {"type": "lower_third", "duration_frames": 120, "verified": "built-in"},
-    "LowerThird02-Underline": {"type": "lower_third", "duration_frames": 120, "verified": "built-in"},
-    "Logo01-SpinIn": {"type": "logo", "duration_frames": 90, "verified": "built-in"},
-    "Logo02-FadeScale": {"type": "logo", "duration_frames": 60, "verified": "built-in"},
-    "Intro01-TitleCard": {"type": "intro", "duration_frames": 120, "verified": "built-in"},
-    "Outro01-EndCard": {"type": "outro", "duration_frames": 120, "verified": "built-in"},
-    "Map01-PinDrop": {"type": "map", "duration_frames": 90, "verified": "owner-supplied"},
-    "TextAnimation01-TypeWriter": {"type": "text_animation", "duration_frames": 180, "verified": "built-in"},
+    "Title01-FadeIn": {"type": "title", "duration_frames": 60, "origin": "built-in"},
+    "Title02-SlideLeft": {"type": "title", "duration_frames": 90, "origin": "built-in"},
+    "LowerThird01-LeftBar": {"type": "lower_third", "duration_frames": 120, "origin": "built-in"},
+    "LowerThird02-Underline": {"type": "lower_third", "duration_frames": 120, "origin": "built-in"},
+    "Logo01-SpinIn": {"type": "logo", "duration_frames": 90, "origin": "built-in"},
+    "Logo02-FadeScale": {"type": "logo", "duration_frames": 60, "origin": "built-in"},
+    "Intro01-TitleCard": {"type": "intro", "duration_frames": 120, "origin": "built-in"},
+    "Outro01-EndCard": {"type": "outro", "duration_frames": 120, "origin": "built-in"},
+    "Map01-PinDrop": {"type": "map", "duration_frames": 90, "origin": "owner-supplied"},
+    "TextAnimation01-TypeWriter": {"type": "text_animation", "duration_frames": 180, "origin": "built-in"},
 }
 
 
@@ -94,7 +94,8 @@ class A05Real(BaseAgent):
                     "template_id": name,
                     "type": info["type"],
                     "duration_frames": info["duration_frames"],
-                    "verified": info["verified"],
+                    "origin": info["origin"],
+                    "verified": False,  # not yet checked in Resolve (Phase 4)
                     "purpose": "primary",
                 }
             )
@@ -108,7 +109,8 @@ class A05Real(BaseAgent):
                     "template_id": alt,
                     "type": info["type"],
                     "duration_frames": info["duration_frames"],
-                    "verified": info["verified"],
+                    "origin": info["origin"],
+                    "verified": False,  # not yet checked in Resolve (Phase 4)
                     "purpose": "alternate",
                 }
             )
@@ -144,14 +146,14 @@ class A05Real(BaseAgent):
             "agent_id": "A05",
             "schema_version": "0.1.0",
             "summary": summary,
-            "warnings": [],
+            "warnings": ["Fusion templates have not been verified in DaVinci Resolve; check them before the final render."],
             "fusion_workflow": {
                 "intro_template": intro_template,
                 "outro_template": outro_template,
                 "title_template": title_template,
                 "lower_third_template": lower_third_template,
                 "node_count": len(chosen),
-                "templates_verified": all(KNOWN_FUSION_TEMPLATES[t]["verified"] != "unverified" for t in chosen),
+                "templates_verified": False,
             },
             "motion_graphics_plan": mg_plan,
             "title_design": title_design,

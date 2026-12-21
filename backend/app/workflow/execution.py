@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, Optional
 
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.agents import permissions
 from app.agents.a07_post_render import A07PostRenderReal
 from app.agents.base import AgentRunResult
 from app.agents.input_builder import AgentInputValidationError, build_agent_input
@@ -31,6 +32,7 @@ from app.render.dispatcher import (
     dispatch_render,
     render_mode,
 )
+from app.workflow import machine
 from app.workflow.stages import WorkflowStage
 
 
@@ -90,13 +92,14 @@ def _agent_result(result: AgentRunResult) -> ExecutionResult:
             cost_usd=result.cost_usd,
         )
     error = result.error or "agent failed"
-    non_retryable = error.startswith(("schema_error", "source_of_truth"))
+    misconfigured = error.startswith("ai_configuration")
+    non_retryable = misconfigured or error.startswith(("schema_error", "source_of_truth"))
     return ExecutionResult(
         ok=False,
         output_json=result.output_json,
         validation_status=result.validation_status,
         error=error,
-        error_type="schema_error" if non_retryable else "agent_error",
+        error_type="ai_configuration" if misconfigured else "schema_error" if non_retryable else "agent_error",
         retryable=not non_retryable,
         prompt_tokens=result.prompt_tokens,
         completion_tokens=result.completion_tokens,
@@ -482,44 +485,33 @@ def execute_task(
     """Execute one claimed task using shared inputs and stage dispatch."""
     factory = session_factory or _session_factory_for(db)
     try:
-        input_data = build_agent_input(db, task)
         stage = WorkflowStage(task.stage)
-        if stage == WorkflowStage.RESOLVE_TIMELINE:
-            return _execute_resolve_timeline(
-                db,
-                task,
-                input_data,
-                session_factory=factory,
-                controller_client=controller_client,
-            )
-        if stage == WorkflowStage.RENDER:
-            return _execute_render(
-                db,
-                task,
-                input_data,
-                session_factory=factory,
-                controller_client=controller_client,
-            )
-        if stage == WorkflowStage.POST_RENDER_QC:
-            return _agent_result(A07PostRenderReal().run(input_data))
-        if stage == WorkflowStage.PUBLISHING_OR_MANUAL:
-            return _execute_publishing(db, task, input_data)
-        if stage == WorkflowStage.FINAL_DELIVERY:
-            return _execute_final_delivery(db, task, input_data)
-        if not task.agent_id:
-            return ExecutionResult(
-                ok=False,
-                error=f"stage {stage.name} has no executable agent",
-                error_type="input_validation",
-                retryable=False,
-            )
-        return _agent_result(get_agent(task.agent_id).run(input_data))
-    except AgentInputValidationError as exc:
+        component = permissions.check_before(db, task)
+        originals = permissions.originals_fingerprint(db, task.project_id)
+        input_data = build_agent_input(db, task)
+        result = _run_stage(db, task, stage, input_data, factory, controller_client)
+        # Checked even when the task failed: a failure must not hide a damaged original.
+        permissions.check_originals_unchanged(
+            component, originals, permissions.originals_fingerprint(db, task.project_id)
+        )
+        if result.ok:
+            permissions.check_created_files(component, result.output_json, input_data.get("project_root"))
+        return result
+    except permissions.PermissionDenied as exc:
         db.rollback()
         return ExecutionResult(
             ok=False,
             error=str(exc),
-            error_type="input_validation",
+            error_type="permission_denied",
+            retryable=False,
+        )
+    except AgentInputValidationError as exc:
+        db.rollback()
+        no_media = stage in {WorkflowStage.MEDIA_SCAN, WorkflowStage.RIGHTS_INTAKE} and not machine.has_media(db, task.project_id)
+        return ExecutionResult(
+            ok=False,
+            error=machine.HOLD_NO_MEDIA if no_media else str(exc),
+            error_type="waiting_for_media" if no_media else "input_validation",
             retryable=False,
             validation_status="INVALID",
         )
@@ -555,3 +547,44 @@ def execute_task(
             error_type="execution_error",
             retryable=True,
         )
+
+
+def _run_stage(
+    db: Session,
+    task: Task,
+    stage: WorkflowStage,
+    input_data: Dict[str, Any],
+    factory: Callable[[], Session],
+    controller_client: Any,
+) -> ExecutionResult:
+    """Run the work for one stage."""
+    if stage == WorkflowStage.RESOLVE_TIMELINE:
+        return _execute_resolve_timeline(
+            db,
+            task,
+            input_data,
+            session_factory=factory,
+            controller_client=controller_client,
+        )
+    if stage == WorkflowStage.RENDER:
+        return _execute_render(
+            db,
+            task,
+            input_data,
+            session_factory=factory,
+            controller_client=controller_client,
+        )
+    if stage == WorkflowStage.POST_RENDER_QC:
+        return _agent_result(A07PostRenderReal().run(input_data))
+    if stage == WorkflowStage.PUBLISHING_OR_MANUAL:
+        return _execute_publishing(db, task, input_data)
+    if stage == WorkflowStage.FINAL_DELIVERY:
+        return _execute_final_delivery(db, task, input_data)
+    if not task.agent_id:
+        return ExecutionResult(
+            ok=False,
+            error=f"stage {stage.name} has no executable agent",
+            error_type="input_validation",
+            retryable=False,
+        )
+    return _agent_result(get_agent(task.agent_id).run(input_data))

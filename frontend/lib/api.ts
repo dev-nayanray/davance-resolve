@@ -2,67 +2,96 @@
 
 const API_BASE = "/api";
 
-function getToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem("access_token");
-}
+/**
+ * The sign-in lives in two places, neither readable by page scripts:
+ * the access token in this tab's memory, and the refresh token in an
+ * httpOnly cookie set by the API. Reloading a page asks the API for a new
+ * access token with that cookie.
+ */
+export type SessionState = {
+  status: "unknown" | "signed-in" | "signed-out";
+  token: string | null;
+  role: string | null;
+  userId: number | null;
+};
 
-export function setTokens(access: string, refresh: string) {
-  if (typeof window === "undefined") return;
-  localStorage.setItem("access_token", access);
-  localStorage.setItem("refresh_token", refresh);
-}
+let session: SessionState = { status: "unknown", token: null, role: null, userId: null };
+const listeners = new Set<() => void>();
+let refreshing: Promise<boolean> | null = null;
 
-export function clearTokens() {
-  if (typeof window === "undefined") return;
-  localStorage.removeItem("access_token");
-  localStorage.removeItem("refresh_token");
-}
-
-export function getRole(): string | null {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem("role");
-}
-
-async function refreshAccessToken(): Promise<boolean> {
-  if (typeof window === "undefined") return false;
-  const refresh = localStorage.getItem("refresh_token");
-  if (!refresh) return false;
+/** The user id inside an access token. Used only to show or hide buttons; the API checks again. */
+function userIdOf(token: string | null): number | null {
   try {
-    const resp = await fetch(`${API_BASE}/auth/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: refresh }),
-    });
-    if (!resp.ok) return false;
-    const data = await resp.json();
-    setTokens(data.access_token, data.refresh_token);
-    return true;
+    const part = token!.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const id = Number(JSON.parse(atob(part)).sub);
+    return Number.isFinite(id) ? id : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-export async function apiFetch<T = any>(
-  path: string,
-  options: RequestInit = {},
-): Promise<T> {
-  const token = getToken();
+function setSession(next: Omit<SessionState, "userId">) {
+  session = { ...next, userId: userIdOf(next.token) };
+  listeners.forEach((listener) => listener());
+}
+
+export const getSession = () => session;
+export const SERVER_SESSION: SessionState = { status: "unknown", token: null, role: null, userId: null };
+
+export function subscribeSession(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function getRole(): string | null {
+  return session.role;
+}
+
+/** Ask for a new access token with the refresh cookie. Concurrent callers share one request. */
+export function refreshSession(): Promise<boolean> {
+  if (typeof window === "undefined") return Promise.resolve(false);
+  // Older sign-ins kept tokens in localStorage; remove them.
+  ["access_token", "refresh_token", "role"].forEach((key) => localStorage.removeItem(key));
+  refreshing ||= fetch(`${API_BASE}/auth/refresh`, { method: "POST", credentials: "same-origin" })
+    .then(async (resp) => {
+      if (!resp.ok) {
+        setSession({ status: "signed-out", token: null, role: null });
+        return false;
+      }
+      const data = await resp.json();
+      setSession({ status: "signed-in", token: data.access_token, role: data.role });
+      return true;
+    })
+    .catch(() => {
+      setSession({ status: "signed-out", token: null, role: null });
+      return false;
+    })
+    .finally(() => {
+      refreshing = null;
+    });
+  return refreshing;
+}
+
+export async function logout() {
+  await fetch(`${API_BASE}/auth/logout`, { method: "POST", credentials: "same-origin" }).catch(() => undefined);
+  setSession({ status: "signed-out", token: null, role: null });
+}
+
+async function request(path: string, options: RequestInit = {}): Promise<Response> {
+  if (session.status === "unknown") await refreshSession();
+  // Signed out: do not send a request that can only fail. The navigation sends the user to sign in.
+  if (session.status === "signed-out" && !path.startsWith("/auth/")) throw new Error("Please sign in again.");
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(options.headers as Record<string, string>),
   };
-  if (token) headers["Authorization"] = `Bearer ${token}`;
+  if (session.token) headers["Authorization"] = `Bearer ${session.token}`;
 
   let resp = await fetch(`${API_BASE}${path}`, { ...options, headers });
 
-  if (resp.status === 401 && token) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) {
-      const newToken = getToken();
-      if (newToken) headers["Authorization"] = `Bearer ${newToken}`;
-      resp = await fetch(`${API_BASE}${path}`, { ...options, headers });
-    }
+  if (resp.status === 401 && !path.startsWith("/auth/") && (await refreshSession())) {
+    headers["Authorization"] = `Bearer ${session.token}`;
+    resp = await fetch(`${API_BASE}${path}`, { ...options, headers });
   }
 
   if (!resp.ok) {
@@ -77,9 +106,25 @@ export async function apiFetch<T = any>(
     }
     throw new Error(message);
   }
+  return resp;
+}
 
+export async function apiFetch<T = any>(path: string, options: RequestInit = {}): Promise<T> {
+  const resp = await request(path, options);
   if (resp.status === 204) return undefined as T;
   return resp.json();
+}
+
+/** Save a protected file. A plain link cannot send the login token. */
+async function download(path: string, fallbackName: string): Promise<void> {
+  const resp = await request(path);
+  const name = /filename="?([^";]+)"?/.exec(resp.headers.get("content-disposition") || "")?.[1];
+  const url = URL.createObjectURL(await resp.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name || fallbackName;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 export async function login(email: string, password: string) {
@@ -87,8 +132,7 @@ export async function login(email: string, password: string) {
     "/auth/login",
     { method: "POST", body: JSON.stringify({ email, password }) },
   );
-  setTokens(resp.access_token, resp.refresh_token);
-  if (typeof window !== "undefined") localStorage.setItem("role", resp.role);
+  setSession({ status: "signed-in", token: resp.access_token, role: resp.role });
   return resp;
 }
 
@@ -107,6 +151,9 @@ export interface Project {
   resolution: string | null;
   created_at: string;
   updated_at: string;
+  operating_mode: Mode;
+  root_path: string | null;
+  paused_at: string | null;
   tasks?: Task[];
 }
 
@@ -120,6 +167,158 @@ export interface Task {
   cost_usd: number;
   error: string | null;
   heartbeat_at: string | null;
+  /** One of the eight owner-facing statuses, or SUPERSEDED / CANCELLED. */
+  work_status: string;
+  responsible: string | null;
+  mode_override: Mode | null;
+  hold_reason: string | null;
+  can_retry: boolean;
+  can_start: boolean;
+  input_version: string | null;
+  can_stop: boolean;
+  assigned_to: number | null;
+}
+
+export interface Preview {
+  kind: "image" | "audio" | "video";
+  url: string;
+  label: string;
+  caption: string;
+  group: string;
+}
+
+export interface TaskListItem {
+  id: string;
+  project_id: string;
+  project_name: string;
+  stage: number;
+  stage_name: string;
+  responsible: string | null;
+  status: string;
+  work_status: string;
+  assigned_to: number | null;
+  cost_usd: number;
+  error: string | null;
+  hold_reason: string | null;
+  updated_at: string;
+}
+
+export interface HistoryItem {
+  event_type: string;
+  from_state: string | null;
+  to_state: string | null;
+  by: string | null;
+  reason: string | null;
+  created_at: string;
+}
+
+export interface TaskDetail extends TaskListItem {
+  agent_id: string | null;
+  input_version: string | null;
+  retry_count: number;
+  attempt_count: number;
+  mode_override: Mode | null;
+  created_at: string;
+  output: Record<string, any> | null;
+  events: HistoryItem[];
+  errors: HistoryItem[];
+  versions: { id: string; status: string; input_version: string | null; created_at: string }[];
+}
+
+export interface CostLine {
+  key: string;
+  label: string;
+  cost_usd: number;
+  calls: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+}
+
+export interface Costs {
+  total_usd: number;
+  ai_calls: number;
+  providers: string[];
+  by_project: CostLine[];
+  by_agent: CostLine[];
+  by_model: CostLine[];
+  caps: { agent_id: string; cost_cap_per_project_usd: number }[];
+}
+
+export interface ResolveStatus {
+  commands: Record<string, number>;
+  last_claimed_at: string | null;
+  last_finished_at: string | null;
+  last_error: string | null;
+  resolve_api_verified: boolean;
+}
+
+export interface UserItem {
+  id: number;
+  email: string;
+  role: string;
+  display_name: string | null;
+}
+
+export interface AgentChange {
+  enabled?: boolean;
+  mode?: Mode | null;
+  owner_verdict?: string | null;
+}
+
+export type Mode = "AUTO" | "MANUAL" | "HYBRID" | "CUSTOM";
+export type Decision = "APPROVE" | "REQUEST_CHANGES" | "REJECT";
+
+export interface PendingApproval {
+  project_id: string;
+  project_name: string;
+  task_id: string;
+  stage: number;
+  stage_name: string;
+  approval_type: string;
+  artifact_ref: string;
+  artifact_version: string;
+  summary: string;
+  warnings: string[];
+  details: Record<string, any>;
+  previews: Preview[];
+  waiting_since: string;
+}
+
+export interface Asset {
+  id: number;
+  folder: string;
+  file_path: string;
+  sha256: string | null;
+  size: number | null;
+  rights_state: string;
+  evidence_pointer: string | null;
+  attribution: string | null;
+  license_type: string | null;
+  commercial_use: boolean;
+  expires_at: string | null;
+}
+
+export interface Licence {
+  id: string;
+  needs_attribution: boolean;
+  non_commercial: boolean;
+}
+
+export interface CatalogEntry {
+  id: string;
+  name: string;
+  group: string;
+  role: string;
+  status: string;
+  note: string | null;
+  enabled: boolean;
+  can_disable: boolean;
+  mode: Mode | null;
+  stages: string[];
+  may_write_to: string[];
+  uses_ai: boolean;
+  legacy_ids: string[];
+  sub_agents: { id: string; name: string; status: string; evidence: string | null; note: string | null }[];
 }
 
 export interface Approval {
@@ -159,9 +358,39 @@ export const api = {
     aspect_ratio?: string;
     frame_rate?: number;
     resolution?: string;
+    operating_mode?: Mode;
   }) => apiFetch<Project>("/projects", { method: "POST", body: JSON.stringify(data) }),
   advanceProject: (id: string) =>
     apiFetch<{ advanced: number; waiting: string[] }>(`/projects/${id}/advance`, { method: "POST" }),
+  setProjectMode: (id: string, mode: Mode) =>
+    apiFetch<Project>(`/projects/${id}/mode`, { method: "PATCH", body: JSON.stringify({ mode }) }),
+  restartProject: (id: string, stage: number, reason: string) =>
+    apiFetch<Project>(`/projects/${id}/restart`, { method: "POST", body: JSON.stringify({ stage, reason }) }),
+  pauseProject: (id: string, reason = "") =>
+    apiFetch<Project>(`/projects/${id}/pause`, { method: "POST", body: JSON.stringify({ reason }) }),
+  resumeProject: (id: string) => apiFetch<Project>(`/projects/${id}/resume`, { method: "POST" }),
+  stopTask: (id: string, reason: string) =>
+    apiFetch(`/tasks/${id}/stop`, { method: "POST", body: JSON.stringify({ reason }) }),
+  assignTask: (id: string, userId: number | null) =>
+    apiFetch(`/tasks/${id}/assign`, { method: "PATCH", body: JSON.stringify({ user_id: userId }) }),
+  listTasks: (filters: { component?: string; status?: string; assigned_to_me?: boolean; limit?: number } = {}) =>
+    apiFetch<TaskListItem[]>(
+      `/tasks?${new URLSearchParams(Object.entries(filters).filter(([, v]) => v !== undefined && v !== "" && v !== false).map(([k, v]) => [k, String(v)]))}`,
+    ),
+  getTask: (id: string) => apiFetch<TaskDetail>(`/tasks/${id}`),
+  listUsers: () => apiFetch<UserItem[]>("/users"),
+  costs: () => apiFetch<Costs>("/dashboard/costs"),
+  resolveStatus: () => apiFetch<ResolveStatus>("/dashboard/resolve"),
+  startTask: (id: string) => apiFetch(`/tasks/${id}/start`, { method: "POST" }),
+  retryTask: (id: string) => apiFetch(`/tasks/${id}/retry`, { method: "POST" }),
+  setTaskMode: (id: string, mode: Mode | null) =>
+    apiFetch(`/tasks/${id}/mode`, { method: "PATCH", body: JSON.stringify({ mode }) }),
+  pendingApprovals: (projectId?: string) =>
+    apiFetch<PendingApproval[]>(`/approvals/pending${projectId ? `?project_id=${projectId}` : ""}`),
+  agentCatalog: () => apiFetch<CatalogEntry[]>("/agents/catalog"),
+  updateAgent: (id: string, data: AgentChange) =>
+    apiFetch<CatalogEntry>(`/agents/catalog/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  listLicences: () => apiFetch<Licence[]>("/dashboard/licences"),
   listApprovals: (projectId?: string) =>
     apiFetch<Approval[]>(`/approvals${projectId ? `?project_id=${projectId}` : ""}`),
   recordApproval: (data: {
@@ -169,14 +398,14 @@ export const api = {
     approval_type: string;
     artifact_ref: string;
     artifact_version: string;
-    decision: string;
+    decision: Decision;
     comments?: string;
   }) => apiFetch<Approval>("/approvals", { method: "POST", body: JSON.stringify(data) }),
   listErrors: (projectId?: string) =>
     apiFetch<ErrorRow[]>(`/errors${projectId ? `?project_id=${projectId}` : ""}`),
   listAgentConfigs: () => apiFetch<any[]>("/agents"),
-  // ─── Phase 3: Media Engine ───────────────────────────────────────────────
-  listAssets: (projectId: string) => apiFetch<any[]>(`/projects/${projectId}/assets`),
+  // ─── Media ───────────────────────────────────────────────
+  listAssets: (projectId: string) => apiFetch<Asset[]>(`/projects/${projectId}/assets`),
   mediaIntake: (projectId: string, projectRoot: string) =>
     apiFetch<any>(`/projects/${projectId}/media_intake`, {
       method: "POST",
@@ -191,7 +420,7 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(data),
     }),
-  // ─── Phase 5: Renders + delivery ────────────────────────────────────────
+  // ─── Renders + delivery ────────────────────────────────────────
   listRenders: (projectId: string) => apiFetch<any[]>(`/projects/${projectId}/renders`),
   dispatchRender: (projectId: string, data: { preset: string; source_clip_path?: string; exports_root?: string; produce_corrupt?: boolean; produce_zero_frames?: boolean }) =>
     apiFetch<any>(`/projects/${projectId}/renders/dispatch`, { method: "POST", body: JSON.stringify(data) }),
@@ -202,13 +431,13 @@ export const api = {
     }),
   generateDeliveryReport: (projectId: string) =>
     apiFetch<{ report_path: string; render_count: number; approval_count: number }>(`/projects/${projectId}/renders/delivery_report`, { method: "POST" }),
-  renderDownloadUrl: (projectId: string, renderId: number) =>
-    `/api/projects/${projectId}/renders/${renderId}/download`,
+  downloadRender: (projectId: string, renderId: number) =>
+    download(`/projects/${projectId}/renders/${renderId}/download`, `render-${renderId}.mp4`),
   renderProgress: (projectId: string, renderId: number) =>
     apiFetch<any>(`/projects/${projectId}/renders/${renderId}/progress`),
   cancelRender: (projectId: string, renderId: number) =>
     apiFetch<any>(`/projects/${projectId}/renders/${renderId}/cancel`, { method: "POST" }),
-  // ─── Phase 6: Publishing ────────────────────────────────────────────────
+  // ─── Publishing ────────────────────────────────────────────────
   getPackages: (projectId: string) =>
     apiFetch<any>(`/projects/${projectId}/publishing/packages`),
   listPublications: (projectId: string) =>
@@ -218,8 +447,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ platform }),
     }),
-  manualDeliveryDownloadUrl: (projectId: string) =>
-    `/api/projects/${projectId}/publishing/manual_delivery/download`,
+  downloadManualDelivery: (projectId: string) =>
+    download(`/projects/${projectId}/publishing/manual_delivery/download`, "manual-delivery.zip"),
   // ─── Task 08: Dashboard stats ──────────────────────────────────────────
   dashboardStats: () =>
     apiFetch<{

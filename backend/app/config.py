@@ -6,6 +6,8 @@ the `settings` singleton for the lifetime of the process.
 """
 from __future__ import annotations
 
+from typing import Optional
+
 from functools import lru_cache
 from typing import List
 
@@ -38,6 +40,14 @@ class Settings(BaseSettings):
     JWT_SECRET: str = "change-me-to-a-long-random-string"
     JWT_ACCESS_TTL_MINUTES: int = 30
     JWT_REFRESH_TTL_DAYS: int = 7
+    # The dashboard keeps its refresh token in an httpOnly cookie. Secure
+    # cookies need HTTPS (or localhost). None: secure when APP_ENV=production.
+    AUTH_COOKIE_SECURE: Optional[bool] = None
+    # Requests per minute for one signed-in person; unsigned requests count per address.
+    RATE_LIMIT_PER_USER: int = 600
+    RATE_LIMIT_PER_ADDRESS: int = 300
+    # Failed sign-ins per account within 15 minutes before that account is paused.
+    LOGIN_FAILURES_PER_ACCOUNT: int = 5
 
     # ── LLM (shared AI client) ──────────────────────────────────────────
     # Phase 2 uses the mock provider; Phase 3 configures a real provider.

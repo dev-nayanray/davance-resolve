@@ -13,9 +13,11 @@ import subprocess
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from urllib.parse import urlparse, urlunparse
 
 import pytest
+from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
@@ -55,6 +57,11 @@ def pg_db():
         session.close()
 
 
+def _migration_head() -> str:
+    backend = Path(__file__).resolve().parents[2]
+    return ScriptDirectory(str(backend / "alembic")).get_current_head()
+
+
 def _owner(db):
     owner = User(email="owner@example.com", role=UserRole.OWNER, hashed_password="x")
     db.add(owner)
@@ -65,7 +72,7 @@ def _owner(db):
 
 def test_postgres_migration_head_and_jsonb_columns(pg_db):
     version = pg_db.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-    assert version == "0004_schema_consistency"
+    assert version == _migration_head()
     rows = pg_db.execute(
         text(
             """
@@ -389,7 +396,7 @@ def test_postgres_backup_and_restore(pg_db, tmp_path):
         try:
             with restore_engine.connect() as connection:
                 version = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-                assert version == "0004_schema_consistency"
+                assert version == _migration_head()
                 restored_id = connection.execute(
                     text("SELECT id FROM projects WHERE brief @> CAST(:brief AS jsonb)"),
                     {"brief": '{"restore_check": true}'},

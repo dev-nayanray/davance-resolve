@@ -35,6 +35,7 @@ from app.ai.client import get_llm
 
 class A03Real(BaseAgent):
     AGENT_ID = "A03"
+    USES_AI = True
     OUTPUT_MODEL = A03Output
 
     def produce_output(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -73,7 +74,7 @@ class A03Real(BaseAgent):
         # Try the LLM first; fall back to the deterministic heuristic.
         try:
             llm = get_llm()
-            if llm.name != "mock" or True:  # use the LLM even if it's the mock (it produces a creative blueprint)
+            if llm is not None:
                 result = llm.structured(
                     system_prompt=(
                         "You are the Editing & Storytelling Agent. Build an editing blueprint "
@@ -113,9 +114,6 @@ class A03Real(BaseAgent):
                             f"shot(s) with unknown sha256; filtering to valid shots only"
                         )
                         output_dict["shots"] = valid_shots
-                    # Attach the LLM cost to the output for tracking.
-                    output_dict["_llm_cost"] = result.cost_usd
-                    output_dict["_llm_tokens"] = result.prompt_tokens + result.completion_tokens
                     return output_dict
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"A03 LLM call failed: {exc!r}; falling back to deterministic heuristic")

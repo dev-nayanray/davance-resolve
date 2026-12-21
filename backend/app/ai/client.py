@@ -39,13 +39,50 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Type
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from typing import Any, Dict, Iterator, List, Optional, Type
 
 from loguru import logger
 from pydantic import BaseModel, ValidationError
 
 from app.config import get_settings
+
+
+class LLMConfigurationError(RuntimeError):
+    """The AI provider settings are incomplete or unknown.
+
+    Raised instead of quietly switching to the mock provider: placeholder text
+    must never be mistaken for the output of the provider the owner chose.
+    """
+
+
+@dataclass
+class AIUsage:
+    """What the AI calls of one agent run used."""
+
+    calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cost_usd: float = 0.0
+    provider: str = ""
+    model: str = ""
+    errors: List[str] = field(default_factory=list)
+
+
+_usage: ContextVar[Optional[AIUsage]] = ContextVar("ai_usage", default=None)
+
+
+@contextmanager
+def track_usage() -> Iterator[AIUsage]:
+    """Collect the tokens, cost and errors of every AI call made inside the block."""
+    usage = AIUsage()
+    token = _usage.set(usage)
+    try:
+        yield usage
+    finally:
+        _usage.reset(token)
 
 
 @dataclass
@@ -547,20 +584,53 @@ def _get_provider() -> LLMProvider:
         return MockLLMProvider()
     elif settings.LLM_PROVIDER == "openai":
         if not settings.LLM_API_KEY:
-            logger.warning("LLM_PROVIDER=openai but no LLM_API_KEY set; falling back to mock")
-            return MockLLMProvider()
+            raise LLMConfigurationError(
+                "LLM_PROVIDER is 'openai' but LLM_API_KEY is empty. Set the key, or set LLM_PROVIDER=mock."
+            )
         return OpenAILLMProvider(api_key=settings.LLM_API_KEY, model=settings.LLM_MODEL)
     else:
-        logger.warning(f"unknown LLM_PROVIDER {settings.LLM_PROVIDER!r}; falling back to mock")
-        return MockLLMProvider()
+        raise LLMConfigurationError(
+            f"LLM_PROVIDER {settings.LLM_PROVIDER!r} is not supported. Use 'openai' or 'mock'."
+        )
+
+
+class _RecordingProvider(LLMProvider):
+    """Forwards to the configured provider and adds each call to the current `track_usage` block."""
+
+    def __init__(self, inner: LLMProvider, usage: AIUsage):
+        self._inner, self._usage_record, self.name = inner, usage, inner.name
+
+    def __getattr__(self, attribute: str) -> Any:
+        return getattr(self._inner, attribute)
+
+    def structured(self, *args: Any, **kwargs: Any) -> LLMResult:
+        usage = self._usage_record
+        usage.calls += 1
+        usage.provider = self.name
+        try:
+            result = self._inner.structured(*args, **kwargs)
+        except Exception as exc:
+            usage.errors.append(repr(exc))
+            raise
+        usage.model = result.model
+        usage.prompt_tokens += result.prompt_tokens
+        usage.completion_tokens += result.completion_tokens
+        usage.cost_usd += result.cost_usd
+        if not result.ok:
+            usage.errors.append(result.error or "the AI call returned no result")
+        return result
 
 
 def get_llm() -> LLMProvider:
-    """Return the cached LLM provider singleton."""
+    """Return the cached LLM provider singleton.
+
+    Raises LLMConfigurationError when the settings do not describe a usable provider.
+    """
     global _client
     if _client is None:
         _client = _get_provider()
-    return _client
+    usage = _usage.get()
+    return _RecordingProvider(_client, usage) if usage is not None else _client
 
 
 def reset_llm() -> None:

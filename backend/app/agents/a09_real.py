@@ -54,6 +54,7 @@ VARIATIONS = [
 
 class A09Real(BaseAgent):
     AGENT_ID = "A09"
+    USES_AI = True
     OUTPUT_MODEL = A09Output
 
     def produce_output(self, input_data: Dict[str, Any]) -> Dict[str, Any]:

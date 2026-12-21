@@ -27,7 +27,7 @@ export default function LoginPage() {
 
   return (
     <div style={{ maxWidth: 400, margin: "4rem auto" }}>
-      <h1 style={{ fontSize: "1.5rem", fontWeight: 700, marginBottom: "1.5rem" }}>Login</h1>
+      <h1 style={{ fontSize: "1.5rem", fontWeight: 700, marginBottom: "1.5rem" }}>Sign in</h1>
       <form onSubmit={submit} style={{ display: "grid", gap: "1rem" }}>
         <div>
           <label htmlFor="email">Email</label>
@@ -52,11 +52,11 @@ export default function LoginPage() {
         </div>
         {error && <p style={{ color: "#f87171", fontSize: "0.85rem" }}>{error}</p>}
         <button type="submit" className="btn btn-primary" disabled={loading}>
-          {loading ? "Logging in…" : "Login"}
+          {loading ? "Signing in…" : "Sign in"}
         </button>
       </form>
       <p style={{ marginTop: "1rem", fontSize: "0.8rem", color: "var(--muted)" }}>
-        Phase 2 dev: create a user via the backend seed script, then log in here.
+        No account yet? The owner creates accounts on the server; see the deployment guide.
       </p>
     </div>
   );

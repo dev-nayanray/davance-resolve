@@ -10,8 +10,9 @@ env) — the dispatcher checks `APP_ENV != 'production'` and uses the mock
 renderer instead of enqueuing a command to the controller.
 
 The mock renderer:
-  1. Takes the first usable clip from the media inventory as the source.
-  2. Transcodes it to the preset's resolution + codec + container.
+  1. Takes the approved shots (or one source clip for a manual test render).
+  2. Joins them in order at the preset's resolution + codec + container,
+     using the cleaned audio where the audio plan produced it.
   3. Writes the file to `09_Exports/<project-slug>/<filename>`.
   4. Returns the file path + the FFprobe metadata for the renders table.
 
@@ -54,6 +55,94 @@ def _ffprobe_rendered(file_path: str) -> Dict[str, Any]:
     return _run_ffprobe(file_path)
 
 
+@dataclass
+class Segment:
+    """One planned shot. `end=None` means the whole clip."""
+
+    path: str
+    start: float = 0.0
+    end: Optional[float] = None
+    audio_path: Optional[str] = None  # cleaned audio, same timing as `path`
+
+
+RENDER_TIMEOUT_SECONDS = 60 * 60
+
+
+def _run_ffmpeg(args: List[str]) -> None:
+    subprocess.run(["ffmpeg", "-v", "error", *args], capture_output=True, text=True, check=True, timeout=RENDER_TIMEOUT_SECONDS)
+
+
+def _has_audio(path: str) -> bool:
+    return any(s.get("codec_type") == "audio" for s in _ffprobe_rendered(path).get("streams", []))
+
+
+def _segment_length(segment: Segment) -> float:
+    if segment.end is not None:
+        return max(0.0, segment.end - segment.start)
+    return max(0.0, float(_ffprobe_rendered(segment.path).get("format", {}).get("duration") or 0.0) - segment.start)
+
+
+def _join_segments(segments: List[Segment], preset: RenderPreset, output_path: str) -> None:
+    """Join the shots in order and bring the mix to the preset's loudness."""
+    from app.media.audio import LOUDNESS_TARGETS, measure_loudness
+
+    lengths = [_segment_length(s) for s in segments]
+    if not segments or min(lengths) <= 0:
+        raise RuntimeError("a planned shot has no duration")
+
+    with tempfile.TemporaryDirectory(prefix="davance_mix_") as tmp:
+        # Audio first: the gain must come from a measurement of the whole mix.
+        mix_path = os.path.join(tmp, "mix.wav")
+        args: List[str] = []
+        for segment, length in zip(segments, lengths):
+            source = segment.audio_path or segment.path
+            if _has_audio(source):
+                args += ["-ss", f"{segment.start:.3f}", "-t", f"{length:.3f}", "-i", source]
+            else:
+                args += ["-f", "lavfi", "-t", f"{length:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
+        # apad + atrim keeps every shot's audio exactly as long as its picture.
+        chains = [
+            f"[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:{length:.3f},asetpts=PTS-STARTPTS[a{i}]"
+            for i, length in enumerate(lengths)
+        ]
+        joined = "".join(f"[a{i}]" for i in range(len(segments)))
+        chains.append(f"{joined}concat=n={len(segments)}:v=0:a=1[mix]")
+        _run_ffmpeg(["-y", *args, "-filter_complex", ";".join(chains), "-map", "[mix]", "-c:a", "pcm_s16le", mix_path])
+
+        audio_filters: List[str] = []
+        low, high = LOUDNESS_TARGETS.get(preset.name, (-16.0, -14.0))
+        measured = measure_loudness(mix_path)
+        if measured.lufs is not None:
+            gain_db = (low + high) / 2.0 - measured.lufs
+            audio_filters = ["-af", f"volume={gain_db:.2f}dB,alimiter=limit=0.84:level=disabled"]
+
+        pixel_format = "yuv422p10le" if preset.video_codec == "prores" else "yuv420p"
+        args = []
+        for segment, length in zip(segments, lengths):
+            args += ["-ss", f"{segment.start:.3f}", "-t", f"{length:.3f}", "-i", segment.path]
+        chains = [
+            f"[{i}:v:0]scale={preset.width}:{preset.height}:force_original_aspect_ratio=decrease,"
+            f"pad={preset.width}:{preset.height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={preset.fps},format={pixel_format},"
+            f"setpts=PTS-STARTPTS[v{i}]"
+            for i in range(len(segments))
+        ]
+        joined = "".join(f"[v{i}]" for i in range(len(segments)))
+        chains.append(f"{joined}concat=n={len(segments)}:v=1:a=0[video]")
+
+        if preset.video_codec == "prores":
+            video_codec = ["-c:v", "prores_ks", "-profile:v", "3"]  # ProRes 422 HQ
+        else:
+            video_codec = ["-c:v", "libx264", "-preset", "ultrafast", "-b:v", preset.video_bitrate or "10M"]
+        audio_codec = ["-c:a", preset.audio_codec]
+        if preset.audio_codec == "aac":
+            audio_codec += ["-b:a", preset.audio_bitrate]
+        _run_ffmpeg([
+            "-n", *args, "-i", mix_path,
+            "-filter_complex", ";".join(chains), "-map", "[video]", "-map", f"{len(segments)}:a:0",
+            *video_codec, *audio_filters, *audio_codec, output_path,
+        ])
+
+
 def mock_render(
     source_clip_path: str,
     output_dir: str,
@@ -61,11 +150,12 @@ def mock_render(
     preset_name: str,
     produce_corrupt: bool = False,
     produce_zero_frames: bool = False,
+    segments: Optional[List[Segment]] = None,
 ) -> MockRenderResult:
     """Render a file with ffmpeg (dev/test path).
 
     Args:
-      source_clip_path: the source clip to transcode (from the media inventory).
+      source_clip_path: the clip to render when there is no shot list.
       output_dir: the 09_Exports/<project-slug>/ directory.
       filename: the versioned filename ({slug}_v{NN}_{preset}.mp4).
       preset_name: youtube_16x9 / shorts_9x16 / master.
@@ -73,6 +163,7 @@ def mock_render(
       produce_zero_frames: if True, produce a 1-frame all-black file
         (to test zero-frame detection — simulates the publicly-reported
         AddRenderJob HEVC bug).
+      segments: the approved shots, in timeline order.
 
     Returns a MockRenderResult. Raises RuntimeError on ffmpeg failure.
     """
@@ -106,59 +197,10 @@ def mock_render(
         ]
         subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=60)
     else:
-        # Normal mock render: transcode the source clip to the preset's format.
-        vf = f"scale={preset.width}:{preset.height}:force_original_aspect_ratio=decrease,pad={preset.width}:{preset.height}:(ow-iw)/2:(oh-ih)/2"
-        if preset.video_codec == "h264":
-            vcodec_args = ["-c:v", "libx264", "-preset", "ultrafast", "-b:v", preset.video_bitrate or "10M"]
-        elif preset.video_codec == "prores":
-            vcodec_args = ["-c:v", "prores_ks", "-profile:v", "3"]  # ProRes 422 HQ
-        else:
-            vcodec_args = ["-c:v", "libx264", "-preset", "ultrafast"]
-
-        # Simulate the approved audio mix loudness target. Without this,
-        # a quiet source clip produces a technically valid mock export that
-        # correctly fails post-render loudness QC.
-        loudness_target = -23.0 if preset.name == "master" else -14.0
-        audio_filter_args = []
         try:
-            from app.media.audio import measure_loudness
-
-            measured = measure_loudness(source_clip_path)
-            if measured.lufs is not None:
-                gain_db = loudness_target - measured.lufs
-                if measured.true_peak_dbtp is not None:
-                    gain_db = min(gain_db, -1.5 - measured.true_peak_dbtp)
-                gain_db = max(-12.0, min(12.0, gain_db))
-                if abs(gain_db) > 0.1:
-                    audio_filter_args = ["-af", f"volume={gain_db:.2f}dB"]
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(f"mock render loudness measurement failed: {exc!r}")
-        if preset.audio_codec == "aac":
-            acodec_args = [*audio_filter_args, "-c:a", "aac", "-b:a", preset.audio_bitrate]
-        else:
-            acodec_args = [*audio_filter_args, "-c:a", preset.audio_codec]
-
-        cmd = [
-            "ffmpeg", "-n", "-v", "error",
-            "-i", source_clip_path,
-            "-vf", vf,
-            "-r", str(preset.fps),
-            *vcodec_args,
-            *acodec_args,
-            "-movflags", "+faststart" if preset.container == "mp4" else "-f", preset.container,
-            output_path,
-        ]
-        # The "-movflags +faststart" / "-f mov" placement is tricky; simplify.
-        cmd = [
-            "ffmpeg", "-n", "-v", "error",
-            "-i", source_clip_path,
-            "-vf", vf,
-            "-r", str(preset.fps),
-            *vcodec_args,
-            *acodec_args,
-            output_path,
-        ]
-        subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120)
+            _join_segments(segments or [Segment(path=source_clip_path)], preset, output_path)
+        except subprocess.CalledProcessError as exc:
+            raise RuntimeError(f"ffmpeg render failed: {(exc.stderr or '').strip()[-400:]}") from exc
 
     # Probe the rendered file.
     try:

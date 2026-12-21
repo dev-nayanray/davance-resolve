@@ -68,7 +68,7 @@ services:
       - "8000:8000"
     command: >
       sh -c "alembic upgrade head &&
-             uvicorn app.main:app --host 0.0.0.0 --port 8000"
+             uvicorn app.main:app --host 0.0.0.0 --port 8000 --timeout-keep-alive 75"
     healthcheck:
       test: ["CMD", "python", "-c", "import httpx; r=httpx.get('http://localhost:8000/health'); exit(0 if r.status_code==200 else 1)"]
       interval: 15s
@@ -118,6 +118,7 @@ services:
     restart: unless-stopped
     networks:
       - internal
+      - default  # the AI provider is on the internet; "internal" has no way out
 
   reaper:
     build:

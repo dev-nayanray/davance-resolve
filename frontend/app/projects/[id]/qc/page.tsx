@@ -4,16 +4,14 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { api, type Project } from "../../../../lib/api";
+import { currentTask } from "../../../../lib/workflow";
 
 /**
- * QC Reports page — Phase 4 + Phase 5.
- *
- * Phase 4: pre-render QC (stage 12) runs A07 on the timeline metadata.
- * Phase 5: the render pipeline (stage 13), post-render QC (stage 14), and
- * the delivery report. The owner dispatches a render, runs post-render QC,
+ * QC Reports page: pre-render QC (stage 14), the render (stage 15),
+ * post-render QC (stage 16) and the delivery report. The owner dispatches a render, runs post-render QC,
  * and downloads the delivery report (PDF in 13_Reports/).
  *
- * The Final Render Approval (workflow stage 15) is recorded via the Approvals
+ * The Final Render Approval (stage 17) is recorded via the Approvals
  * page; the owner approves the exact render version.
  */
 export default function ProjectQCPage() {
@@ -86,12 +84,11 @@ export default function ProjectQCPage() {
   }
 
   if (loading) return <p style={{ color: "var(--muted)" }}>Loading…</p>;
-  if (error) return <p style={{ color: "#f87171" }}>Error: {error}</p>;
-  if (!project) return <p>Project not found.</p>;
+  if (!project) return <p className="error-text">{error || "Project not found."}</p>;
 
-  const preQcTask = project.tasks?.find((t) => t.stage === 14);
-  const postQcTask = project.tasks?.find((t) => t.stage === 16);
-  const renderTask = project.tasks?.find((t) => t.stage === 15);
+  const preQcTask = currentTask(project, 14);
+  const postQcTask = currentTask(project, 16);
+  const renderTask = currentTask(project, 15);
 
   const qcStatusBadge = (status: string | undefined | null) => {
     if (!status) return "status-PENDING";
@@ -120,19 +117,21 @@ export default function ProjectQCPage() {
         QC Reports — {project.name}
       </h1>
       <p style={{ fontSize: "0.85rem", color: "var(--muted)", marginBottom: "1.5rem" }}>
-        Pre-render QC (stage 12) → Render (stage 13) → Post-render QC (stage 14) → Final Render Approval (stage 15) → Delivery report.
+        Pre-render QC (step 14) → Render (step 15) → Post-render QC (step 16) → Final Render Approval (step 17) → Delivery report.
       </p>
+
+      {error && <p role="alert" className="error-text" style={{ marginBottom: "1rem" }}>{error}</p>}
 
       <div style={{ display: "grid", gap: "1rem" }}>
         <QCCard
           title="Pre-render QC"
-          stage={12}
+          stage={14}
           task={preQcTask}
           badge={qcStatusBadge}
           description="Timeline-level checks: resolution, frame rate, aspect ratio, missing media, audio tracks, codec consistency, rights cleared."
         />
 
-        {/* ─── Phase 5: Render pipeline ─────────────────────────────────────── */}
+        {/* ─── Render pipeline ─────────────────────────────────────── */}
         <div className="card">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
             <h2 style={{ fontSize: "1rem", fontWeight: 600 }}>
@@ -195,13 +194,13 @@ export default function ProjectQCPage() {
                   >
                     {qcRunning === r.id ? "QC running…" : "Run post-render QC"}
                   </button>
-                  <a
+                  <button
                     className="btn"
                     style={{ fontSize: "0.75rem", padding: "0.25rem 0.5rem" }}
-                    href={api.renderDownloadUrl(projectId, r.id)}
+                    onClick={() => api.downloadRender(projectId, r.id).catch((e) => setError(e.message))}
                   >
                     Download
-                  </a>
+                  </button>
                 </div>
               ))}
             </div>
@@ -210,13 +209,13 @@ export default function ProjectQCPage() {
 
         <QCCard
           title="Post-render QC"
-          stage={14}
+          stage={16}
           task={postQcTask}
           badge={qcStatusBadge}
           description="Rendered-file checks: file exists, resolution, frame rate, aspect ratio, duration, audio sync, black frames, freeze frames, render completion (first/middle/last non-black), loudness (pyloudnorm), true peak, corrupt-file decode test, sha256 checksum."
         />
 
-        {/* ─── Phase 5: Delivery report ─────────────────────────────────────── */}
+        {/* ─── Delivery report ─────────────────────────────────────── */}
         <div className="card">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
             <h2 style={{ fontSize: "1rem", fontWeight: 600 }}>
@@ -271,7 +270,7 @@ function QCCard({
     <div className="card">
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
         <h2 style={{ fontSize: "1rem", fontWeight: 600 }}>
-          {title} <span style={{ color: "var(--muted)", fontWeight: 400, fontSize: "0.8rem" }}>(stage {stage})</span>
+          {title} <span style={{ color: "var(--muted)", fontWeight: 400, fontSize: "0.8rem" }}>(step {stage})</span>
         </h2>
         {task ? (
           <span className={`status-badge ${badge(task.status)}`}>{task.status}</span>

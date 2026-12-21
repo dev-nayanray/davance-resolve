@@ -1,0 +1,227 @@
+"""The agent catalogue: 18 main agents, their sub-agents and 18 shared components.
+
+This is the single source for who does what and what they may touch. The
+original A01–A11 workers keep running underneath; `LEGACY_AGENTS` says which
+catalogue entry each of their stages belongs to.
+
+Sub-agent statuses are build statuses. VERIFIED is only accepted together with
+the automated test that proves it (checked by test_agent_catalog.py); anything
+without a test says so. The owner's own verdict is stored in `agent_settings`.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Dict, FrozenSet, List, Optional, Tuple
+
+from app.workflow.qc_status import WorkStatus
+from app.workflow.stages import WorkflowStage as Stage
+
+NOT_STARTED = WorkStatus.NOT_STARTED
+PARTIAL = WorkStatus.IN_PROGRESS
+DONE = WorkStatus.COMPLETED_NOT_VERIFIED
+VERIFIED = WorkStatus.VERIFIED
+
+
+@dataclass(frozen=True)
+class SubAgent:
+    id: str
+    name: str
+    status: WorkStatus = NOT_STARTED
+    evidence: Optional[str] = None  # "test_file.py::test_name", required for VERIFIED
+    note: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class Component:
+    """A main agent or a shared component."""
+
+    id: str
+    name: str
+    group: str  # "video", "photo" or "shared"
+    role: str
+    stages: FrozenSet[Stage] = frozenset()
+    writes: FrozenSet[str] = frozenset()  # project folders it may create files in
+    uses_ai: bool = False
+    sub_agents: Tuple[SubAgent, ...] = field(default_factory=tuple)
+    status: WorkStatus = NOT_STARTED
+    note: Optional[str] = None
+
+    @property
+    def is_shared(self) -> bool:
+        return self.group == "shared"
+
+
+def _slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
+def _agent(number: int, name: str, group: str, role: str, subs: List[tuple], **options) -> Component:
+    agent_id = f"agent-{number:02d}"
+    return Component(
+        id=agent_id, name=name, group=group, role=role,
+        sub_agents=tuple(SubAgent(f"{agent_id}/{_slug(s[0])}", *s) for s in subs),
+        stages=frozenset(options.pop("stages", ())), writes=frozenset(options.pop("writes", ())), **options,
+    )
+
+
+def _shared(name: str, role: str, status: WorkStatus, note: Optional[str] = None, **options) -> Component:
+    return Component(
+        id=f"shared/{_slug(name)}", name=name, group="shared", role=role, status=status, note=note,
+        stages=frozenset(options.pop("stages", ())), writes=frozenset(options.pop("writes", ())), **options,
+    )
+
+
+MAIN_AGENTS: Tuple[Component, ...] = (
+    _agent(1, "Main Director & Production Planning", "video", "Runs the production: research, script, storyboard and plan.", [
+        ("Research",), ("Fact-Checking",), ("Creative Director",), ("Scriptwriting",), ("Storyboard",),
+        ("Production Planning", PARTIAL, None, "Writes the project brief only."),
+    ], stages=[Stage.PROJECT_INTAKE], uses_ai=True),
+    _agent(2, "Camera & Media Metadata", "video", "Identifies cameras, imports media and reads its technical data.", [
+        ("Camera Identification",),
+        ("Metadata Extraction", VERIFIED, "test_phase3.py::test_extract_metadata_returns_sourced_values"),
+        ("Camera Profile",),
+        ("Media Import", VERIFIED, "test_media_management.py::test_original_files_unchanged_after_scan"),
+        ("Media Organization", DONE, None, "Creates the project folder structure; does not sort by scene."),
+        ("Proxy Preparation", PARTIAL, None, "Proxy records exist; proxies are not produced in the workflow."),
+    ], stages=[Stage.MEDIA_SCAN], writes=["08_Proxy_Media"]),
+    _agent(3, "Footage Analysis & Vision", "video", "Finds scenes, shots, defects and the best takes.", [
+        ("Scene Detection", VERIFIED, "test_core_defects.py::test_scene_cuts_are_found_where_the_footage_changes"),
+        ("Shot Detection", PARTIAL, None, "Uses the scene cuts."),
+        ("Blur & Focus",), ("Exposure Analysis",), ("Camera Movement",),
+        ("Duplicate Detection", PARTIAL, None, "Compares one frame per clip."),
+        ("Best Shot Selection",),
+    ], stages=[Stage.FOOTAGE_ANALYSIS]),
+    _agent(4, "Video Editing & Storytelling", "video", "Builds the timeline, highlights and shorts.", [
+        ("B-Roll Research & Shot Selection",),
+        ("Timeline Editing", PARTIAL, None, "Places clips in file order; no story or quality judgement."),
+        ("A-Roll Selection",), ("Multi-Camera",), ("Cinematic Highlight",), ("Shorts",), ("Transition & Speed-Ramp",),
+    ], stages=[Stage.EDITING_PLAN], uses_ai=True),
+    _agent(5, "Color Correction", "video", "Technical colour: exposure, balance, colour space, matching.", [
+        ("Exposure Correction", PARTIAL, None, "Produces values; not applied in Resolve yet."),
+        ("White Balance",), ("Color Space Transform",), ("Technical LUT",),
+        ("Camera Matching", PARTIAL, None, "Compares average brightness only."),
+        ("Technical Color QC",),
+    ], stages=[Stage.COLOR], uses_ai=True),
+    _agent(6, "Cinematic Color Grading", "video", "Creative look, LUTs, node graphs and colour references.", [
+        ("Cinematic Grading",), ("Look Development",), ("Shot Matching",),
+        ("LUT Library", PARTIAL, None, "A fixed list of LUT names; the LUT files are not managed."),
+        ("Node Graph",), ("Color Reference",), ("Creative Color QC",),
+    ]),
+    _agent(7, "Audio & Sound Design", "video", "Cleans, designs and mixes the sound.", [
+        ("Audio Cleanup", VERIFIED, "test_core_defects.py::test_cleanup_does_not_silence_a_quiet_recording"),
+        ("Noise Reduction", DONE, None, "Fixed strength; the result has not been judged by ear."),
+        ("Voice Enhancement",),
+        ("Music Selection", PARTIAL, None, "Uses the first cleared music file; no matching by mood."),
+        ("Ambient Sound",), ("Sound Effects",),
+        ("Audio Mixing", PARTIAL, None, "Levels are planned; music is not mixed into test renders."),
+        ("Audio QC", VERIFIED, "test_core_defects.py::test_stereo_loudness_agrees_with_ffmpeg"),
+    ], stages=[Stage.AUDIO], writes=["06_AI_Assets"]),
+    _agent(8, "Voiceover & Subtitle", "video", "Voiceover, transcription, subtitles and translation.", [
+        ("AI Voiceover",),
+        ("Speech Recognition", PARTIAL, None, "Optional Whisper support exists; it is not used by the workflow."),
+        ("Subtitle Generation",), ("Translation",), ("Pronunciation Review",), ("Caption Synchronization",),
+    ]),
+    _agent(9, "Thumbnail & Visual Design", "video", "Thumbnails, titles, motion graphics and maps.", [
+        ("Thumbnail Design", PARTIAL, None, "Draws text on a generated background, not on the video's own frames."),
+        ("Visual Composition",), ("Typography",), ("Branding",),
+        ("Motion Graphics", PARTIAL, None, "Plans only."),
+        ("Fusion", PARTIAL, None, "Template names are planned; none is verified in Resolve."),
+        ("Map Animation",), ("VFX",),
+    ], stages=[Stage.FUSION, Stage.THUMBNAIL], writes=["10_Thumbnails"], uses_ai=True),
+    _agent(10, "SEO & Publishing", "video", "Titles, description, keywords, chapters and platform packages.", [
+        ("SEO", PARTIAL, None, "No keyword data source is connected."),
+        ("Title", PARTIAL, None, "Template text until an AI provider is approved."),
+        ("Description", PARTIAL, None, "Template text until an AI provider is approved."),
+        ("Keyword", PARTIAL, None, "Fixed lists; search volume is reported as unknown."),
+        ("Chapter", PARTIAL, None, "Three fixed chapters from the edit's timing."),
+        ("Publishing Preparation", VERIFIED, "test_thumbnail_seo_social.py::test_a11_produces_three_platform_packages"),
+    ], stages=[Stage.SEO, Stage.SOCIAL_PUBLISHING_PACKAGE], writes=["11_SEO_Package"], uses_ai=True),
+    _agent(11, "Viral & Audience Growth", "video", "Hooks, retention and performance suggestions.", [
+        ("Hook Detection",), ("Audience Retention",), ("Highlight Selection",), ("Shorts/Reels Opportunity",),
+        ("Content Performance",), ("Engagement Analysis",),
+    ]),
+    _agent(12, "Manual Review & Human Control", "video", "Prepares reviews and protects manual work.", [
+        ("Manual Review",),
+        ("Revision Management", DONE, None, "A change request creates a new version of the work."),
+        ("Approval Coordination", VERIFIED, "test_owner_control.py::test_pending_approvals_list_exactly_what_is_waiting"),
+        ("Version Comparison",), ("Manual Override",),
+    ]),
+    _agent(13, "Photo Management & Analysis", "photo", "Photo intake, metadata, analysis and edit plan.", [
+        ("Photo Intake",), ("Image Metadata",), ("Photo Analysis",), ("Editing Plan",), ("Photo Project Management",),
+    ]),
+    _agent(14, "Portrait & Retouching", "photo", "Natural portrait retouching.", [
+        ("Skin Retouching",), ("Blemish Removal",), ("Eye & Hair",), ("Portrait Lighting",), ("Natural Texture",),
+    ]),
+    _agent(15, "Color & Lighting", "photo", "RAW development and photo colour.", [
+        ("RAW Development",), ("Exposure",), ("White Balance",), ("Color Correction",), ("Creative Photo Grading",), ("ICC Profile",),
+    ]),
+    _agent(16, "Photo Manipulation & Compositing", "photo", "Masks, layers, background and object work.", [
+        ("Background Removal",), ("Object Removal",), ("Object Insertion",), ("Masking",), ("Layer Management",),
+        ("Compositing",), ("Perspective & Lighting",),
+    ]),
+    _agent(17, "Commercial & Creative Design", "photo", "Product, advertising, fashion and social design.", [
+        ("Product Photography",), ("Advertising Design",), ("Fashion Visual",), ("Social Media Design",), ("Brand Graphics",),
+        ("Poster Design",),
+    ]),
+    _agent(18, "Photo QC & Finishing", "photo", "Checks and exports finished photos.", [
+        ("Sharpness QC",), ("Noise QC",), ("Retouching Artifact QC",), ("Mask & Layer QC",), ("Color QC",), ("Export Verification",),
+    ]),
+)
+
+SHARED_COMPONENTS: Tuple[Component, ...] = (
+    _shared("Master Orchestrator", "Coordinates all agents.", DONE),
+    _shared("Resolve Controller", "Controls DaVinci Resolve.", PARTIAL, "Not tested against a real Resolve.",
+            stages=[Stage.RESOLVE_TIMELINE], writes=["07_Resolve_Project"]),
+    _shared("Video Engine Adapter", "Connects video software and renders.", PARTIAL, "Test renders use FFmpeg; Resolve renders are not tested.",
+            stages=[Stage.RENDER], writes=["09_Exports"]),
+    _shared("Photo Engine Adapter", "Connects photo software.", NOT_STARTED),
+    _shared("Workflow Scheduler", "Schedules tasks.", DONE),
+    _shared("Task & Dependency Manager", "Tracks tasks and handoffs.", DONE),
+    _shared("Asset Manager", "Manages media and assets.", PARTIAL),
+    _shared("Camera Profile Manager", "Keeps camera settings.", NOT_STARTED),
+    _shared("LUT & Color Preset Manager", "Manages LUTs and presets.", NOT_STARTED),
+    _shared("QC Engine", "Automated technical checks.", DONE, stages=[Stage.PRE_RENDER_QC, Stage.POST_RENDER_QC]),
+    _shared("Copyright Registry", "Tracks licences and rights.", DONE, stages=[Stage.RIGHTS_INTAKE, Stage.FINAL_RIGHTS_REVIEW]),
+    _shared("Backup Manager", "Backup and recovery.", PARTIAL, "Manual database backup only."),
+    _shared("Version Manager", "Version history.", PARTIAL, "Versions are recorded; no compare or rollback screen."),
+    _shared("Permission Manager", "Controls access.", DONE),
+    _shared("Human Approval Engine", "Records owner approvals.", DONE),
+    _shared("Export & Delivery Manager", "Packages the final files.", DONE,
+            stages=[Stage.PUBLISHING_OR_MANUAL, Stage.FINAL_DELIVERY], writes=["11_SEO_Package", "13_Reports"]),
+    _shared("Logging & Monitoring Engine", "Monitors the system.", PARTIAL),
+    _shared("Cost & API Usage Manager", "Tracks API and processing cost.", PARTIAL, "Cost is recorded; there is no cost screen or limit."),
+)
+
+COMPONENTS: Dict[str, Component] = {c.id: c for c in (*MAIN_AGENTS, *SHARED_COMPONENTS)}
+SUB_AGENTS: Dict[str, SubAgent] = {s.id: s for a in MAIN_AGENTS for s in a.sub_agents}
+
+# Every stage that runs work, and the component responsible for it.
+COMPONENT_BY_STAGE: Dict[Stage, Component] = {stage: c for c in COMPONENTS.values() for stage in c.stages}
+
+# The original worker ids and the catalogue entries that replace them.
+LEGACY_AGENTS: Dict[str, Tuple[str, ...]] = {
+    "A01": ("agent-01", "shared/master-orchestrator"),
+    "A02": ("agent-02", "agent-03"),
+    "A03": ("agent-04",),
+    "A04": ("agent-05", "agent-06"),
+    "A05": ("agent-09",),
+    "A06": ("agent-07",),
+    "A07": ("shared/qc-engine",),
+    "A08": ("shared/copyright-registry",),
+    "A09": ("agent-09",),
+    "A10": ("agent-10",),
+    "A11": ("agent-10", "shared/export-delivery-manager"),
+}
+
+
+def agent_status(agent: Component) -> WorkStatus:
+    """Build status of a main agent: never better than its weakest sub-agent."""
+    if not agent.sub_agents:
+        return agent.status
+    statuses = {s.status for s in agent.sub_agents}
+    if statuses == {NOT_STARTED}:
+        return NOT_STARTED
+    if statuses == {VERIFIED}:
+        return VERIFIED
+    return DONE if statuses <= {DONE, VERIFIED} else PARTIAL

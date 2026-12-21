@@ -22,11 +22,26 @@ creative mix decisions while keeping the measured loudness/peak values.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List
+import os
+from typing import Any, Dict, List, Optional
 
 from app.agents.base import BaseAgent
 from app.agents.schemas import A06Output
 from app.media import audio as audio_engine
+from app.media.audio_cleanup import cleanup_audio
+
+AUDIO_EXTENSIONS = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".aif", ".aiff"}
+CLEARED_STATES = {"CLEARED", "CLEARED_WITH_ATTRIBUTION"}
+
+
+def _is_music(asset_ref: str) -> bool:
+    """True for an audio file kept as music: in 05_Stock_Media, or "music" in its path.
+
+    Camera footage and voice recordings are audio-bearing too, but must never
+    be laid under the timeline as a music bed.
+    """
+    path = asset_ref.replace("\\", "/").lower()
+    return os.path.splitext(path)[1] in AUDIO_EXTENSIONS and ("05_stock_media" in path or "music" in path)
 
 
 class A06Real(BaseAgent):
@@ -37,13 +52,14 @@ class A06Real(BaseAgent):
         """Produce the A06 audio mix plan from A02 + A08 + brief.
 
         `input_data["media_inventory"]` is the A02 output (for source files).
-        `input_data["assets"]` is the A08 rights report (for the interlock).
-        `input_data["brief"]["type"]` is the project type (for loudness target).
+        `input_data["rights_report"]` is the A08 rights report (for the interlock).
+        `input_data["brief"]["render_preset"]` selects the loudness target.
         """
         media: List[Dict[str, Any]] = input_data.get("media_inventory", [])
         rights_report = input_data.get("rights_report", [])
         brief = input_data.get("brief", {})
-        project_type = brief.get("type", "youtube_essay")
+        preset = brief.get("render_preset") or "youtube_16x9"
+        target_lufs = -23.0 if preset == "master" else -16.0
 
         # Filter to unique video/audio files with audio tracks.
         with_audio = [
@@ -51,135 +67,116 @@ class A06Real(BaseAgent):
             if m.get("duplicate_of") is None
             and (m.get("audio_tracks") or {}).get("value", 0) > 0
         ]
-
         if not with_audio:
-            return {
-                "agent_id": "A06",
-                "schema_version": "0.1.0",
-                "summary": "No media with audio tracks (A06 skipped).",
-                "warnings": ["no audio-bearing media — A06 skipped"],
-                "audio_editing_plan": {},
-                "sound_design_blueprint": {},
-                "music_placement": [],
-                "sfx_list": [],
-                "audio_qc": {"status": "SKIPPED"},
-                "loudness_lufs": {"value": None, "source": "pyloudnorm", "detail": "no audio to measure"},
-                "true_peak_dbtp": {"value": None, "source": "pyloudnorm", "detail": "no audio to measure"},
-            }
+            return self._no_sound("None of the clips has an audio track.", [])
 
-        # Measure loudness + features on the first audio-bearing file (Phase 4
-        # heuristic; Phase 5+ will measure each clip and average).
-        first_file = with_audio[0]
-        file_path = first_file.get("file_path", "")
-        loudness = audio_engine.measure_loudness(file_path)
-        features = audio_engine.analyze_audio_features(file_path)
-
-        # A08 interlock: any music/SFX asset referenced in the mix plan must
-        # be CLEARED or CLEARED_WITH_ATTRIBUTION.
-        cleared_assets = {
-            r["asset_ref"] for r in rights_report
-            if r.get("rights_state") in {"CLEARED", "CLEARED_WITH_ATTRIBUTION"}
-        }
-        blocked_assets = {
-            r["asset_ref"] for r in rights_report
-            if r.get("rights_state") in {"PENDING", "BLOCKED"}
-        }
         warnings: List[str] = []
+        blocked_assets = {r["asset_ref"] for r in rights_report if r.get("rights_state") in {"PENDING", "BLOCKED"}}
         if blocked_assets:
             warnings.append(f"{len(blocked_assets)} asset(s) are PENDING/BLOCKED — must be cleared before final mix")
 
-        # Music placement: a single track from frame 0 to end (Phase 4 heuristic).
-        # Only place music if at least one cleared audio asset exists.
-        music_placement: List[Dict[str, Any]] = []
-        if cleared_assets:
-            # Use the first cleared audio asset as the music track.
-            track_ref = next(iter(cleared_assets))
-            music_placement.append(
-                {
-                    "track": track_ref.split("/")[-1] if "/" in track_ref else track_ref,
-                    "asset_ref": track_ref,
-                    "in_seconds": 0.0,
-                    "out_seconds": float(first_file.get("duration_seconds", {}).get("value", 0) or 0.0),
-                    "gain_db": -12.0,  # duck under dialogue
-                }
-            )
-
-        # SFX list: a placeholder (Phase 4: no SFX placement; Phase 5+: LLM-driven).
-        sfx_list: List[Dict[str, Any]] = []
-
-        # Audio QC: check loudness against the preset target.
-        within, status = audio_engine.loudness_within_target(loudness.lufs, project_type)
-        audio_qc = {
-            "status": status,
-            "lufs": loudness.lufs,
-            "target_range": audio_engine.LOUDNESS_TARGETS.get(project_type),
-            "within_target": within,
-        }
-
-        summary = (
-            f"Audio mix plan produced. Measured: {loudness.lufs:.1f} LUFS, "
-            f"true peak {loudness.true_peak_dbtp:.1f} dBTP. "
-            f"QC status: {status} ({'within' if within else 'outside'} target)."
-        ) if loudness.lufs is not None else "Audio mix plan produced (loudness measurement failed)."
-
-        # Loudness/true-peak as SourcedValue dicts (the schema requires these).
-        sourced_loudness = loudness.to_sourced()
-
-        # Task 05: Audio cleanup pipeline — produce processed WAV copies.
-        # Never modify original recordings. Processed audio goes to
-        # 06_AI_Assets/processed_audio/.
+        # Processed audio is written as new files; originals are never modified.
+        processed_dir = os.path.join(input_data.get("project_root", "/tmp"), "06_AI_Assets", "processed_audio")
         processed_files: List[Dict[str, Any]] = []
-        audio_level_report: List[Dict[str, Any]] = []
+        level_report: List[Dict[str, Any]] = []
         timeline_markers: List[Dict[str, Any]] = []
-        import os
-        project_root = input_data.get("project_root", "/tmp")
-        processed_dir = os.path.join(project_root, "06_AI_Assets", "processed_audio")
-        os.makedirs(processed_dir, exist_ok=True)
+        first_loudness: Optional[audio_engine.LoudnessMeasurement] = None
+        first_features: Optional[audio_engine.AudioFeatures] = None
 
-        for m in with_audio[:5]:  # process up to 5 clips
-            src_path = m.get("file_path", "")
-            if not src_path or not os.path.isfile(src_path):
-                continue
-            sha_short = (m.get("sha256") or "unknown")[:12]
-            processed_path = os.path.join(processed_dir, f"{sha_short}_cleaned.wav")
-            try:
-                from app.media.audio_cleanup import cleanup_audio
-                result = cleanup_audio(
-                    input_path=src_path,
-                    output_path=processed_path,
-                    target_lufs=-16.0 if project_type in {"youtube_essay", "short"} else -23.0,
-                )
-                if result.error is None:
-                    processed_files.append({
-                        "source_path": src_path,
-                        "processed_path": result.output_path,
-                        "target_lufs": result.target_lufs,
-                        "measured_lufs": result.measured_lufs,
-                    })
-            except Exception as exc:  # noqa: BLE001
-                warnings.append(f"audio cleanup failed for {sha_short}: {exc!r}")
-
-            # Audio level report per clip.
-            clip_features = audio_engine.analyze_audio_features(src_path)
-            audio_level_report.append({
-                "file_path": src_path,
-                "sha256": m.get("sha256"),
-                "rms": {"value": clip_features.rms, "source": "librosa"},
-                "spectral_centroid": {"value": clip_features.spectral_centroid, "source": "librosa"},
-                "loudness_lufs": {"value": loudness.lufs, "source": "pyloudnorm"},
-                "true_peak_dbtp": {"value": loudness.true_peak_dbtp, "source": "pyloudnorm"},
+        for item in with_audio:
+            source = item.get("file_path", "")
+            name = os.path.basename(source.replace("\\", "/")) or "clip"
+            loudness = audio_engine.measure_loudness(source)
+            features = audio_engine.analyze_audio_features(source)
+            sourced = loudness.to_sourced()
+            level_report.append({
+                "file_path": source,
+                "sha256": item.get("sha256"),
+                "silent": loudness.silent,
+                "rms": {"value": features.rms, "source": "librosa"},
+                "spectral_centroid": {"value": features.spectral_centroid, "source": "librosa"},
+                **sourced,
             })
+            if loudness.silent:
+                warnings.append(f"{name} has an audio track but it is silent")
+                continue
+            if first_loudness is None:
+                first_loudness, first_features = loudness, features
+
+            cleaned = cleanup_audio(
+                input_path=source,
+                output_path=os.path.join(processed_dir, f"{(item.get('sha256') or 'unknown')[:12]}_cleaned.wav"),
+                target_lufs=target_lufs,
+            )
+            if cleaned.error:
+                warnings.append(f"audio clean-up failed for {name}: {cleaned.error}; the original audio is used")
+            else:
+                if not cleaned.noise_reduction_applied:
+                    warnings.append(f"noise reduction was skipped for {name}: it removed the recording itself")
+                processed_files.append({
+                    "source_path": source,
+                    "source_sha256": item.get("sha256"),
+                    "processed_path": cleaned.output_path,
+                    "target_lufs": cleaned.target_lufs,
+                    "measured_lufs": cleaned.measured_lufs,
+                    "noise_reduction_applied": cleaned.noise_reduction_applied,
+                })
 
             # Timeline markers for manual-assisted mixing (Resolve markers).
             timeline_markers.append({
                 "frame": 0,
                 "color": "Blue",
-                "name": f"Audio Mix: {sha_short}",
-                "note": f"Target: -16 LUFS. Dialogue 0dB, Music -12dB, SFX -6dB. "
-                        f"Use Fairlight for final mix.",
+                "name": f"Audio Mix: {name}",
+                "note": f"Target: {target_lufs:g} LUFS. Dialogue 0dB, Music -12dB, SFX -6dB. "
+                        "Use Fairlight for final mix.",
                 "duration": 1,
             })
 
+        if first_loudness is None or first_features is None:
+            return self._no_sound("Every audio track is silent.", level_report)
+
+        # One music bed under the whole edit, only from a rights-cleared music file.
+        music = sorted(
+            r["asset_ref"] for r in rights_report
+            if r.get("rights_state") in CLEARED_STATES and _is_music(r["asset_ref"])
+        )
+        music_placement: List[Dict[str, Any]] = []
+        if music:
+            timeline = (input_data.get("editing_plan") or {}).get("timeline_structure") or {}
+            clip_total = sum(float((m.get("duration_seconds") or {}).get("value") or 0) for m in with_audio)
+            music_placement.append({
+                "track": os.path.basename(music[0].replace("\\", "/")),
+                "asset_ref": music[0],
+                "in_seconds": 0.0,
+                "out_seconds": float(timeline.get("total_duration_seconds") or clip_total),
+                "gain_db": -12.0,  # duck under dialogue
+            })
+
+        # QC judges what will be used: the processed audio, or the original
+        # where processing failed. The worst clip decides the status.
+        by_source = {p["source_path"]: p["measured_lufs"] for p in processed_files}
+        used = [
+            by_source.get(row["file_path"], row["loudness_lufs"]["value"])
+            for row in level_report if not row["silent"]
+        ]
+        order = {"PASS": 0, "WARN": 1, "FAIL": 2}
+        results = [(audio_engine.loudness_within_target(value, preset)[1], value) for value in used]
+        status, worst_lufs = max(results, key=lambda r: order[r[0]])
+        low, high = audio_engine.LOUDNESS_TARGETS.get(preset, (-18.0, -14.0))
+
+        peak = first_loudness.true_peak_dbtp
+        if first_loudness.lufs is None:
+            measured = f"loudness could not be measured ({first_loudness.error or 'unknown reason'})"
+        else:
+            measured = f"first clip measured at {first_loudness.lufs:.1f} LUFS"
+            measured += f", true peak {peak:.1f} dBTP" if peak is not None else ""
+        summary = (
+            f"Audio mix plan produced for {len(level_report)} clip(s); {measured}. "
+            f"{len(processed_files)} cleaned to {target_lufs:g} LUFS. QC status: {status}."
+        )
+
+        sourced_first = first_loudness.to_sourced()
+        onsets = first_features.onset_count
         return {
             "agent_id": "A06",
             "schema_version": "0.1.0",
@@ -191,24 +188,46 @@ class A06Real(BaseAgent):
                 "sfx_gain_db": -6.0,
                 "denoise": True,
                 "limiter": True,
-                "features": features.to_sourced(),
-                # Task 05: processed audio info
+                "target_lufs": target_lufs,
+                "features": first_features.to_sourced(),
                 "processed_audio_files": processed_files,
                 "sample_rate": 48000,  # 48 kHz for video production
                 "format": "pcm_s16le",  # 16-bit PCM WAV for Resolve import
             },
             "sound_design_blueprint": {
-                "ambient": "room_tone" if features.onset_count and features.onset_count < 5 else "ambient_pad",
+                "ambient": "room_tone" if onsets and onsets < 5 else "ambient_pad",
                 "sfx_count": 0,
                 "ducking": True,
-                # Task 05: timeline markers for manual-assisted mixing
                 "timeline_markers": timeline_markers,
             },
             "music_placement": music_placement,
-            "sfx_list": sfx_list,
-            "audio_qc": audio_qc,
-            # Task 05: detailed audio level report
-            "audio_level_report": audio_level_report,
-            "loudness_lufs": sourced_loudness["loudness_lufs"],
-            "true_peak_dbtp": sourced_loudness["true_peak_dbtp"],
+            "sfx_list": [],
+            "audio_qc": {
+                "status": status,
+                "lufs": worst_lufs,
+                "target_range": [low, high],
+                "within_target": status == "PASS",
+            },
+            "audio_level_report": level_report,
+            "loudness_lufs": sourced_first["loudness_lufs"],
+            "true_peak_dbtp": sourced_first["true_peak_dbtp"],
+        }
+
+    @staticmethod
+    def _no_sound(reason: str, level_report: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """A valid plan for footage without sound; the owner confirms it at the audio gate."""
+        nothing = {"value": None, "source": "pyloudnorm", "detail": "no audio to measure"}
+        return {
+            "agent_id": "A06",
+            "schema_version": "0.1.0",
+            "summary": f"{reason} The video will be delivered without sound unless audio is added.",
+            "warnings": [f"{reason} Approving this step confirms a silent video."],
+            "audio_editing_plan": {"silent": True, "processed_audio_files": []},
+            "sound_design_blueprint": {},
+            "music_placement": [],
+            "sfx_list": [],
+            "audio_qc": {"status": "NO_AUDIO", "reason": reason},
+            "audio_level_report": level_report,
+            "loudness_lufs": dict(nothing),
+            "true_peak_dbtp": dict(nothing),
         }

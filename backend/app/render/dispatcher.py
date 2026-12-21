@@ -15,7 +15,7 @@ import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from loguru import logger
 from sqlalchemy import update
@@ -25,8 +25,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.agents.input_builder import AgentInputValidationError, build_agent_input
 from app.config import get_settings
 from app.db.base import SessionLocal
-from app.db.models import Project, Render, RenderStatus, Task
-from app.render.mock_renderer import mock_render
+from app.db.models import Project, ProjectAsset, Render, RenderStatus, RightsState, Task
+from app.render.mock_renderer import Segment, mock_render
 from app.render.presets import get_preset, make_filename, render_settings
 from app.workflow.stages import WorkflowStage
 from app.workflow.states import TaskStatus
@@ -143,6 +143,23 @@ def _validate_dispatch(
             if not input_data.get(key):
                 raise RenderDispatchError(f"missing approved {key}")
 
+    elif source_clip_path is None:
+        # A manual dispatch has no render task, so nothing above has checked
+        # the project's rights. The project's footage needs the same clearance.
+        uncleared = (
+            db.query(ProjectAsset)
+            .filter(
+                ProjectAsset.project_id == project.id,
+                ProjectAsset.is_proxy.is_(False),
+                ProjectAsset.rights_state.in_([RightsState.PENDING, RightsState.BLOCKED]),
+            )
+            .order_by(ProjectAsset.id.asc())
+            .all()
+        )
+        if uncleared:
+            names = ", ".join(os.path.basename(a.file_path.replace("\\", "/")) for a in uncleared[:5])
+            raise RenderDispatchError(f"rights are not cleared for render: {names}")
+
     if exports_root is None:
         exports_root = input_data.get("exports_root")
     if mode == "resolve":
@@ -166,8 +183,6 @@ def _validate_dispatch(
                 source = candidate
                 break
         if not source:
-            from app.db.models import ProjectAsset
-
             asset = (
                 db.query(ProjectAsset)
                 .filter(
@@ -183,6 +198,36 @@ def _validate_dispatch(
     if mode == "mock" and source and not os.path.isfile(source):
         raise RenderDispatchError(f"mock render source does not exist: {source}")
     return input_data, str(exports_root), source
+
+
+def _planned_segments(input_data: Dict[str, Any]) -> Optional[List[Segment]]:
+    """The approved shot list as render segments, or None when there is no plan."""
+    shots = (input_data.get("editing_plan") or {}).get("shots") or []
+    if not shots:
+        return None
+    paths = {
+        item.get("sha256"): item.get("file_path")
+        for item in input_data.get("media_inventory", [])
+        if isinstance(item, dict)
+    }
+    plan = (input_data.get("audio_plan") or {}).get("audio_editing_plan") or {}
+    cleaned = {
+        item.get("source_path"): item.get("processed_path")
+        for item in plan.get("processed_audio_files") or []
+        if item.get("processed_path") and os.path.isfile(item["processed_path"])
+    }
+    segments = []
+    for shot in shots:
+        path = paths.get(shot.get("source_file_id"))
+        if not path or not os.path.isfile(path):
+            raise RenderDispatchError(f"shot {shot.get('shot_id')} refers to footage that is missing: {path}")
+        segments.append(Segment(
+            path=path,
+            start=float(shot["in_point_seconds"]),
+            end=float(shot["out_point_seconds"]),
+            audio_path=cleaned.get(path),
+        ))
+    return segments
 
 
 def _existing_render(db: Session, idempotency_key: str) -> Optional[Render]:
@@ -442,6 +487,7 @@ def _dispatch_mock(
     source_clip_path: str,
     produce_corrupt: bool,
     produce_zero_frames: bool,
+    segments: Optional[List[Segment]] = None,
 ) -> Render:
     render = _update_render(
         db,
@@ -459,6 +505,7 @@ def _dispatch_mock(
             preset_name=render.preset,
             produce_corrupt=produce_corrupt,
             produce_zero_frames=produce_zero_frames,
+            segments=segments,
         )
     except Exception as exc:  # noqa: BLE001
         failed = _fail_render(db, render, RenderStatus.FAILED, f"mock render failed: {exc!r}")
@@ -813,6 +860,7 @@ def dispatch_render(
             source_clip_path=source,
             produce_corrupt=produce_corrupt,
             produce_zero_frames=produce_zero_frames,
+            segments=None if source_clip_path else _planned_segments(input_data),
         )
     return _dispatch_resolve(
         db,

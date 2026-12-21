@@ -54,6 +54,11 @@ export function Badge({ status, children }: { status?: string; children: ReactNo
   );
 }
 
+/** Badge for task, project and work statuses ("COMPLETED — NOT VERIFIED" → status-COMPLETED-NOT-VERIFIED). */
+export function StatusBadge({ status }: { status: string }) {
+  return <span className={`status-badge status-${status.replace(/[^A-Za-z_]+/g, "-")}`}>{status.replaceAll("_", " ")}</span>;
+}
+
 // ─── Button ────────────────────────────────────────────────────────────
 type ButtonProps = {
   children: ReactNode;
