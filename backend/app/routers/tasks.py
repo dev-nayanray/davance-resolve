@@ -24,6 +24,19 @@ from app.workflow.states import TaskStatus
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
 
+class LockInfo(BaseModel):
+    user_id: int
+    name: Optional[str] = None
+    since: Optional[str] = None
+    expires_at: str
+    note: Optional[str] = None
+
+
+class LockRequest(BaseModel):
+    note: str = Field(default="", max_length=500)
+    hours: Optional[float] = Field(default=None, gt=0, le=72)
+
+
 class TaskActionResponse(BaseModel):
     id: str
     project_id: str
@@ -32,6 +45,7 @@ class TaskActionResponse(BaseModel):
     mode_override: Optional[str] = None
     hold_reason: Optional[str] = None
     assigned_to: Optional[int] = None
+    lock: Optional[LockInfo] = None
 
 
 class TaskModeRequest(BaseModel):
@@ -59,6 +73,7 @@ class TaskListItem(BaseModel):
     cost_usd: float
     error: Optional[str] = None
     hold_reason: Optional[str] = None
+    lock: Optional[LockInfo] = None
     updated_at: str
 
 
@@ -91,10 +106,11 @@ class TaskDetail(TaskListItem):
     versions: List[VersionItem] = Field(description="Every version of this step, oldest first")
 
 
-def _response(task: Task) -> TaskActionResponse:
+def _response(task: Task, db: Optional[Session] = None) -> TaskActionResponse:
     return TaskActionResponse(
         id=task.id, project_id=task.project_id, stage_name=task.stage_name, status=task.status.value,
         mode_override=task.mode_override, hold_reason=task.hold_reason, assigned_to=task.assigned_to,
+        lock=machine.lock_info(db, task) if db is not None else None,
     )
 
 
@@ -131,7 +147,8 @@ def _list_item(
         responsible=_responsible(task), status=task.status.value,
         work_status=work_status_label(db, task, outputs, approved),
         assigned_to=task.assigned_to, cost_usd=task.cost_usd, error=task.error,
-        hold_reason=task.hold_reason if task.status == TaskStatus.PENDING else None, updated_at=task.updated_at.isoformat(),
+        hold_reason=task.hold_reason if task.status == TaskStatus.PENDING else None,
+        lock=machine.lock_info(db, task), updated_at=task.updated_at.isoformat(),
     )
 
 
@@ -199,6 +216,50 @@ def get_task(task_id: str, user: CurrentUser = Depends(require_viewer), db: Sess
     )
 
 
+class CompareChange(BaseModel):
+    path: str
+    change: str
+    before: Any = None
+    after: Any = None
+
+
+class CompareResponse(BaseModel):
+    before_id: str
+    after_id: str
+    before_version: Optional[str] = None
+    after_version: Optional[str] = None
+    changes: List[CompareChange]
+    total_changes: int
+    unchanged: int
+
+
+@router.get("/{task_id}/compare", response_model=CompareResponse)
+def compare_versions(
+    task_id: str,
+    other: str = Query(..., description="the other version of the same step"),
+    user: CurrentUser = Depends(require_viewer),
+    db: Session = Depends(get_db),
+):
+    """What changed between two versions of one step. The older one is "before".
+
+    To go back to an older version, start again from that step (it makes a new version; nothing is deleted).
+    """
+    from app.workflow.compare import compare
+
+    first, second = db.get(Task, task_id), db.get(Task, other)
+    if first is None or second is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "task not found")
+    if (first.project_id, first.stage) != (second.project_id, second.stage):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "only two versions of the same step can be compared")
+    before, after = sorted((first, second), key=lambda t: (t.created_at, t.id))
+    outputs = [db.get(AgentOutput, t.output_id) if t.output_id else None for t in (before, after)]
+    result = compare(*(o.output_json if o else None for o in outputs))
+    return CompareResponse(
+        before_id=before.id, after_id=after.id, before_version=before.input_version, after_version=after.input_version,
+        **result,
+    )
+
+
 @router.post("/{task_id}/start", response_model=TaskActionResponse)
 def start_task(task_id: str, user: CurrentUser = Depends(require_editor), db: Session = Depends(get_db)):
     """Start a task that MANUAL mode is holding."""
@@ -217,6 +278,32 @@ def retry_task(task_id: str, user: CurrentUser = Depends(require_editor), db: Se
 def stop_task(task_id: str, req: StopRequest, user: CurrentUser = Depends(require_owner), db: Session = Depends(get_db)):
     """Cancel a step that has not finished. A running agent's late result is refused."""
     return _owner_action(machine.stop_task, db, task_id, by=str(user.id), reason=req.reason)
+
+
+@router.post("/{task_id}/lock", response_model=TaskActionResponse)
+def lock_task(task_id: str, req: LockRequest, user: CurrentUser = Depends(require_editor), db: Session = Depends(get_db)):
+    """Say "I am working on this step by hand": no agent runs it until the lock is released or expires.
+
+    The owner may lock any step; an editor only a step assigned to them. Locking again renews the lock.
+    """
+    _owner_or_assignee(db, task_id, user)
+    try:
+        return _response(machine.lock_task(db, task_id, user_id=user.id, note=req.note, hours=req.hours), db)
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "task not found") from exc
+    except (PermissionError, ValueError) as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+
+@router.delete("/{task_id}/lock", response_model=TaskActionResponse)
+def unlock_task(task_id: str, user: CurrentUser = Depends(require_editor), db: Session = Depends(get_db)):
+    """Release a lock: its holder or the owner. The step then runs as usual."""
+    try:
+        return _response(machine.unlock_task(db, task_id, user_id=user.id, is_owner=user.is_owner), db)
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "task not found") from exc
+    except PermissionError as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
 
 
 @router.patch("/{task_id}/assign", response_model=TaskActionResponse)

@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { api, type TaskDetail } from "../../../lib/api";
+import { api, type CompareResult, type TaskDetail } from "../../../lib/api";
+import { LockButton, LockNote } from "../../../components/tasks";
 import { STAGE_LABELS, money, useIsOwner, useSession } from "../../../lib/workflow";
 import { ErrorState, Spinner, StatusBadge } from "../../../components/ui";
 
@@ -18,6 +19,15 @@ export default function TaskPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [compared, setCompared] = useState<CompareResult | null>(null);
+
+  async function showCompare(other: string) {
+    try {
+      setCompared(await api.compareTasks(taskId, other));
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }
 
   const load = useCallback(async () => {
     try {
@@ -76,7 +86,8 @@ export default function TaskPage() {
       </header>
       {error && <p role="alert" className="error-text">{error}</p>}
       {notice && <p role="status" className="notice">{notice}</p>}
-      {task.hold_reason && <p className="hold">On hold: {task.hold_reason}</p>}
+      {task.hold_reason && !task.lock && <p className="hold">On hold: {task.hold_reason}</p>}
+      <LockNote lock={task.lock} />
       {task.error && <p className="error-text">{task.error}</p>}
 
       {latest && (
@@ -93,6 +104,7 @@ export default function TaskPage() {
               Stop step
             </button>
           )}
+          <LockButton task={task} isOwner={isOwner} userId={session.userId} busy={busy} act={act} />
           {mayRun && RETRYABLE.has(task.status) && (
             <button className="btn btn-primary" disabled={busy} onClick={() => act(() => api.retryTask(task.id), "Trying again")}>
               Try again
@@ -141,9 +153,19 @@ export default function TaskPage() {
                 {v.id === task.id ? <strong>{v.input_version || "initial"} (shown)</strong> : <Link href={`/tasks/${v.id}`}>{v.input_version || "initial"}</Link>}
                 <StatusBadge status={v.status} />
                 <span className="muted">{new Date(v.created_at).toLocaleString()}</span>
+                {v.id !== task.id && (
+                  <button className="btn" style={{ padding: "0.15rem 0.6rem" }} onClick={() => void showCompare(v.id)}>
+                    Compare with shown
+                  </button>
+                )}
               </li>
             ))}
           </ol>
+          {compared && <CompareTable result={compared} />}
+          <p className="muted" style={{ marginTop: "0.5rem" }}>
+            To go back to an older version, use &quot;Start again from an earlier step&quot; on the project page. It makes a new
+            version; nothing is deleted.
+          </p>
         </section>
       )}
 
@@ -162,6 +184,48 @@ export default function TaskPage() {
             ))}
         </ol>
       </section>
+    </div>
+  );
+}
+
+function shown(value: unknown) {
+  if (value === null || value === undefined) return <span className="muted">—</span>;
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+function CompareTable({ result }: { result: CompareResult }) {
+  const label = { added: "added", removed: "removed", changed: "changed" };
+  return (
+    <div style={{ marginTop: "0.75rem" }} data-testid="compare">
+      <p className="muted">
+        {result.before_version || "initial"} → {result.after_version || "initial"}: {result.total_changes} field
+        {result.total_changes === 1 ? "" : "s"} changed, {result.unchanged} the same
+        {result.total_changes > result.changes.length && ` (first ${result.changes.length} shown)`}.
+      </p>
+      {result.changes.length > 0 && (
+        <div className="table-wrap">
+          <table className="facts">
+            <thead>
+              <tr>
+                <th>Field</th>
+                <th>Change</th>
+                <th>Before</th>
+                <th>After</th>
+              </tr>
+            </thead>
+            <tbody>
+              {result.changes.map((c) => (
+                <tr key={c.path}>
+                  <td style={{ overflowWrap: "anywhere" }}>{c.path}</td>
+                  <td>{label[c.change]}</td>
+                  <td style={{ overflowWrap: "anywhere" }}>{shown(c.before)}</td>
+                  <td style={{ overflowWrap: "anywhere" }}>{shown(c.after)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }

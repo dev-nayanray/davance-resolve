@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     # cookies need HTTPS (or localhost). None: secure when APP_ENV=production.
     AUTH_COOKIE_SECURE: Optional[bool] = None
     # Requests per minute for one signed-in person; unsigned requests count per address.
+    # Folder with the owner's .cube LUT files (read only). Unset: only Resolve's built-in LUTs are listed.
+    LUT_LIBRARY_DIR: Optional[str] = None
+    # How long a manual-work lock lasts unless its holder renews it.
+    MANUAL_LOCK_HOURS: float = 4.0
     RATE_LIMIT_PER_USER: int = 600
     RATE_LIMIT_PER_ADDRESS: int = 300
     # Failed sign-ins per account within 15 minutes before that account is paused.

@@ -15,6 +15,7 @@ from app.config import get_settings
 from app.routers.approvals import router as approvals_router
 from app.routers.auth import router as auth_router
 from app.routers.health import router as health_router
+from app.routers.library import router as library_router
 from app.routers.misc import (
     agents_router,
     controller_router,
@@ -78,6 +79,7 @@ def create_app() -> FastAPI:
     app.include_router(tasks_router)
     app.include_router(users_router)
     app.include_router(media_router)
+    app.include_router(library_router)
     app.include_router(agents_router)
     app.include_router(errors_router)
     app.include_router(events_router)

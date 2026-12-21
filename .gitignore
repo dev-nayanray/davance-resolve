@@ -71,3 +71,7 @@ logs/
 *.db-journal
 coverage.xml
 dump.rdb
+
+# Database backups (python -m scripts.backup): never commit
+backups/
+*.dump

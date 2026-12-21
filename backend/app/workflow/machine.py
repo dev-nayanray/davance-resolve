@@ -69,6 +69,7 @@ def _utcnow() -> datetime:
 HOLD_OWNER_START = "waiting for the owner to start it"
 HOLD_NO_MEDIA = "waiting for footage: import media into the project"
 HOLD_PAUSED = "the project is paused by the owner"
+HOLD_LOCKED = "someone is working on this step by hand"
 STOPPABLE_STATES = frozenset({TaskStatus.PENDING, TaskStatus.QUEUED, TaskStatus.RUNNING})
 
 # Task states the owner can retry without changing anything upstream.
@@ -362,6 +363,8 @@ def _hold_reason(db: Session, project: Project, task: Task) -> Optional[str]:
 
     if project.paused_at is not None:
         return HOLD_PAUSED
+    if lock_is_active(task):
+        return HOLD_LOCKED
     component = component_for_task(task)
     if not is_enabled(db, component):
         return f"{component.name} is switched off by the owner"
@@ -1350,6 +1353,9 @@ def _reopen_stage(
     running = [t for t in tasks if t.status == TaskStatus.RUNNING]
     if running:
         raise ValueError(f"{running[0].stage_name} is still running; wait for it to finish first")
+    locked = [t for t in tasks if t.status != TaskStatus.SUPERSEDED and lock_is_active(t)]
+    if locked:
+        raise ValueError(f"{locked[0].stage_name} is being worked on by hand; release its lock first")
     current = next((t for t in tasks if t.stage == int(stage)), None)
     corrections = (current.correction_count if current else 0) + 1
     version = _next_revision(db, project_id, (current or tasks[0]).input_version)
@@ -1627,3 +1633,88 @@ def _refresh_project_status(db: Session, project: Project) -> None:
         project.status = stage_to_proj.get(stage, ProjectStatus.CREATED if stopped else project.status)
     elif project.status in {ProjectStatus.FAILED, ProjectStatus.NEEDS_REVIEW}:
         project.status = ProjectStatus.CREATED
+
+
+# ─── manual-work lock ─────────────────────────────────────────────────────
+
+# A step can be locked before it runs, or after it stopped. Not while an agent
+# is running it (stop it first), and not once its result is done or replaced.
+LOCKABLE_STATES = frozenset({TaskStatus.PENDING, TaskStatus.QUEUED}) | RETRYABLE_STATES
+
+
+def _as_utc(value: Optional[datetime]) -> Optional[datetime]:
+    """SQLite returns naive datetimes; they are stored as UTC."""
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
+def lock_is_active(task: Task, now: Optional[datetime] = None) -> bool:
+    expires = _as_utc(task.lock_expires_at)
+    return task.locked_by is not None and expires is not None and expires > (now or _utcnow())
+
+
+def lock_info(db: Session, task: Task) -> Optional[Dict[str, Any]]:
+    """Who is working on this step by hand, until when. None when it is not locked (or the lock expired)."""
+    if not lock_is_active(task):
+        return None
+    holder = db.get(User, task.locked_by)
+    return {
+        "user_id": task.locked_by,
+        "name": (holder.display_name or holder.email) if holder else None,
+        "since": _as_utc(task.locked_at).isoformat() if task.locked_at else None,
+        "expires_at": _as_utc(task.lock_expires_at).isoformat(),
+        "note": task.lock_note,
+    }
+
+
+def lock_task(db: Session, task_id: str, *, user_id: int, note: str = "", hours: Optional[float] = None) -> Task:
+    """Mark a step as being worked on by hand. Locking it again renews the lock.
+
+    Permission (owner, or the editor the step is assigned to) is checked by the caller.
+    """
+    task = db.get(Task, task_id)
+    if task is None:
+        raise LookupError(f"task {task_id} not found")
+    if not stage_agents(WorkflowStage(task.stage)):
+        raise ValueError(f"{task.stage_name} is an owner decision, not work that can be done by hand")
+    if task.status == TaskStatus.RUNNING:
+        raise ValueError(f"{task.stage_name} is running; stop it before working on it by hand")
+    if task.status not in LOCKABLE_STATES:
+        raise ValueError(f"{task.stage_name} is {task.status.value}; only a step that has not finished can be locked")
+    if lock_is_active(task) and task.locked_by != user_id:
+        raise PermissionError(f"{task.stage_name} is already locked by someone else")
+    now = _utcnow()
+    renewing = lock_is_active(task, now)
+    task.locked_by = user_id
+    task.locked_at = task.locked_at if renewing else now
+    task.lock_expires_at = now + timedelta(hours=hours or get_settings().MANUAL_LOCK_HOURS)
+    task.lock_note = (note or "").strip()[:500] or None
+    _record_event(
+        db, project_id=task.project_id, task_id=task.id, event_type="task_lock_renewed" if renewing else "task_locked",
+        by=str(user_id), reason=task.lock_note,
+    )
+    db.commit()
+    advance(db, task.project_id)  # a QUEUED step goes back to waiting
+    db.refresh(task)
+    return task
+
+
+def unlock_task(db: Session, task_id: str, *, user_id: int, is_owner: bool) -> Task:
+    """Release a lock. Only its holder or the owner may; an expired lock may be cleared by anyone allowed to lock."""
+    task = db.get(Task, task_id)
+    if task is None:
+        raise LookupError(f"task {task_id} not found")
+    if task.locked_by is None:
+        return task
+    if lock_is_active(task) and task.locked_by != user_id and not is_owner:
+        raise PermissionError("only the person holding the lock, or the owner, can release it")
+    _record_event(
+        db, project_id=task.project_id, task_id=task.id, event_type="task_unlocked", by=str(user_id),
+        from_state=str(task.locked_by),
+    )
+    task.locked_by = task.locked_at = task.lock_expires_at = task.lock_note = None
+    db.commit()
+    advance(db, task.project_id)
+    db.refresh(task)
+    return task

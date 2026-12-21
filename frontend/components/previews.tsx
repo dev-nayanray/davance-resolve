@@ -89,10 +89,23 @@ export function DecisionFacts({ type, details }: { type: string; details: Record
       );
     case "color_grade":
       return (
-        <Table
-          head={["LUT", "Type", "Purpose"]}
-          rows={(details.lut_suggestions || []).map((l: any) => [l.name, l.type, l.purpose])}
-        />
+        <>
+          <Table
+            head={["Shot", "Picture profile", "How sure", "From"]}
+            rows={(details.color_correction_plan?.per_shot || [])
+              .filter((p: any) => p.camera_profile)
+              .map((p: any, i: number) => [
+                i + 1,
+                p.camera_profile.profile + (p.camera_profile.camera ? ` (${p.camera_profile.camera})` : ""),
+                p.camera_profile.confidence,
+                (p.camera_profile.evidence || []).join("; "),
+              ])}
+          />
+          <Table
+            head={["LUT", "Type", "Purpose"]}
+            rows={(details.lut_suggestions || []).map((l: any) => [l.name, l.type, l.purpose])}
+          />
+        </>
       );
     case "audio_mix": {
       const qc = details.audio_qc || {};

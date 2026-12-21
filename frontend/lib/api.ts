@@ -177,6 +177,15 @@ export interface Task {
   input_version: string | null;
   can_stop: boolean;
   assigned_to: number | null;
+  lock: LockInfo | null;
+}
+
+export interface LockInfo {
+  user_id: number;
+  name: string | null;
+  since: string | null;
+  expires_at: string;
+  note: string | null;
 }
 
 export interface Preview {
@@ -200,6 +209,7 @@ export interface TaskListItem {
   cost_usd: number;
   error: string | null;
   hold_reason: string | null;
+  lock: LockInfo | null;
   updated_at: string;
 }
 
@@ -250,6 +260,60 @@ export interface ResolveStatus {
   last_finished_at: string | null;
   last_error: string | null;
   resolve_api_verified: boolean;
+}
+
+export interface CompareResult {
+  before_id: string;
+  after_id: string;
+  before_version: string | null;
+  after_version: string | null;
+  changes: { path: string; change: "added" | "removed" | "changed"; before: unknown; after: unknown }[];
+  total_changes: number;
+  unchanged: number;
+}
+
+export interface LibraryItem {
+  id: number;
+  project_id: string;
+  project_name: string;
+  folder: string;
+  file_path: string;
+  file_name: string;
+  kind: string;
+  size: number | null;
+  sha256: string | null;
+  rights_state: string;
+  license_type: string | null;
+  copies: number;
+}
+
+export interface DuplicateGroup {
+  sha256: string;
+  size: number | null;
+  files: { project_id: string; project_name: string; file_path: string; rights_state: string }[];
+}
+
+export interface LicenceRow {
+  asset_id: number;
+  project_id: string;
+  project_name: string;
+  file_name: string;
+  folder: string;
+  rights_state: string;
+  license_type: string | null;
+  evidence_pointer: string | null;
+  attribution: string | null;
+  commercial_use: boolean;
+  expires_at: string | null;
+  warnings: { code: string; message: string }[];
+}
+
+export interface LutLibrary {
+  folder: string | null;
+  folder_exists: boolean;
+  truncated: boolean;
+  files: { name: string; file: string; type: string | null; size: number | null; title: string | null; ok: boolean; problem: string | null }[];
+  recommended: { name: string; type: string; purpose: string; built_in: boolean; available: boolean; state: string; file: string | null }[];
 }
 
 export interface UserItem {
@@ -379,6 +443,17 @@ export const api = {
     ),
   getTask: (id: string) => apiFetch<TaskDetail>(`/tasks/${id}`),
   listUsers: () => apiFetch<UserItem[]>("/users"),
+  lockTask: (id: string, note = "", hours?: number) =>
+    apiFetch(`/tasks/${id}/lock`, { method: "POST", body: JSON.stringify({ note, hours }) }),
+  unlockTask: (id: string) => apiFetch(`/tasks/${id}/lock`, { method: "DELETE" }),
+  compareTasks: (id: string, other: string) => apiFetch<CompareResult>(`/tasks/${id}/compare?other=${encodeURIComponent(other)}`),
+  libraryAssets: (filters: { q?: string; kind?: string; rights?: string; folder?: string; limit?: number; offset?: number }) =>
+    apiFetch<{ items: LibraryItem[]; total: number }>(
+      `/library/assets?${new URLSearchParams(Object.entries(filters).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]))}`,
+    ),
+  duplicates: () => apiFetch<DuplicateGroup[]>("/library/duplicates"),
+  licenceRegistry: (onlyProblems = false) => apiFetch<LicenceRow[]>(`/library/licences${onlyProblems ? "?only_problems=true" : ""}`),
+  lutLibrary: () => apiFetch<LutLibrary>("/library/luts"),
   costs: () => apiFetch<Costs>("/dashboard/costs"),
   resolveStatus: () => apiFetch<ResolveStatus>("/dashboard/resolve"),
   startTask: (id: string) => apiFetch(`/tasks/${id}/start`, { method: "POST" }),

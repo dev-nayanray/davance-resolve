@@ -415,3 +415,34 @@ def test_postgres_backup_and_restore(pg_db, tmp_path):
             )
             connection.execute(text(f'DROP DATABASE IF EXISTS "{restore_db}"'))
         admin_engine.dispose()
+
+
+def test_postgres_backup_command_restores_into_a_new_database_only(pg_db, tmp_path):
+    """The owner's backup/restore commands: counts read from the dump's own snapshot, restore never overwrites."""
+    from app.ops.backups import RestoreRefused, create_backup, restore_backup
+
+    if not shutil.which("pg_dump") or not shutil.which("pg_restore"):
+        pytest.fail("pg_dump and pg_restore are required for PostgreSQL backup verification")
+    owner = _owner(pg_db)
+    machine.create_project(pg_db, name="Backup cmd", slug="backup-cmd", project_type="documentary", owner_id=owner.id)
+    source_url = _database_url_for(urlparse(os.environ["TEST_DATABASE_URL"].replace("postgresql+psycopg://", "postgresql://")).path.lstrip("/"))
+    folder = create_backup(source_url.replace("postgresql://", "postgresql+psycopg://", 1), tmp_path)
+    restore_db = f"davance_restore_{uuid.uuid4().hex[:12]}"
+    restore_url = _database_url_for(restore_db).replace("postgresql://", "postgresql+psycopg://", 1)
+    from sqlalchemy import create_engine
+
+    admin_engine = create_engine(_database_url_for("postgres"), isolation_level="AUTOCOMMIT")
+    try:
+        report = restore_backup(folder, restore_url)  # creates the new database
+        assert report["ok"], report
+        assert report["schema_revision"]["restored"] == _migration_head() and report["tables_checked"] > 10
+        with pytest.raises(RestoreRefused):
+            restore_backup(folder, restore_url)
+    finally:
+        with admin_engine.connect() as connection:
+            connection.execute(
+                text("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = :dbname AND pid <> pg_backend_pid()"),
+                {"dbname": restore_db},
+            )
+            connection.execute(text(f'DROP DATABASE IF EXISTS "{restore_db}"'))
+        admin_engine.dispose()

@@ -7,6 +7,7 @@ import { api, type Mode, type PendingApproval, type Project, type Task, type Use
 import { STAGE_LABELS, currentTask, isReplaced, useIsOwner, useSession } from "../../../lib/workflow";
 import { DecisionCard, ModeSelect } from "../../../components/owner";
 import { ErrorState, Spinner, StatusBadge } from "../../../components/ui";
+import { LockButton, LockNote } from "../../../components/tasks";
 
 const PAGES = [
   ["assets", "Assets & Rights"],
@@ -189,6 +190,8 @@ export default function ProjectTimelinePage() {
               task={t}
               isOwner={isOwner}
               isAssignee={t.assigned_to !== null && t.assigned_to === userId}
+              userId={userId}
+              act={act}
               users={users}
               busy={busy}
               onStop={(reason) => act(() => api.stopTask(t.id, reason), `Stopped: ${STAGE_LABELS[t.stage]}`)}
@@ -229,6 +232,8 @@ function TaskRow({
   task: t,
   isOwner,
   isAssignee,
+  userId,
+  act,
   users,
   busy,
   onStop,
@@ -240,6 +245,8 @@ function TaskRow({
   task: Task;
   isOwner: boolean;
   isAssignee: boolean;
+  userId: number | null;
+  act: (action: () => Promise<unknown>, done: string) => void;
   users: UserItem[];
   busy: boolean;
   onStop: (reason: string) => void;
@@ -265,7 +272,8 @@ function TaskRow({
           {t.cost_usd > 0 && ` · cost: $${t.cost_usd.toFixed(4)}`}
           {!isOwner && isAssignee && " · assigned to you"}
         </div>
-        {t.hold_reason && <div className="hold">On hold: {t.hold_reason}</div>}
+        {t.hold_reason && !t.lock && <div className="hold">On hold: {t.hold_reason}</div>}
+        <LockNote lock={t.lock} />
         {t.error && <div className="error-text">{t.error}</div>}
       </div>
       <StatusBadge status={t.work_status} />
@@ -304,6 +312,7 @@ function TaskRow({
           Stop
         </button>
       )}
+      {!isReplaced(t) && <LockButton task={t} isOwner={isOwner} userId={userId} busy={busy} act={act} />}
       {(isOwner || isAssignee) && t.can_start && (
         <button className="btn btn-primary" disabled={busy} onClick={onStart}>
           Start

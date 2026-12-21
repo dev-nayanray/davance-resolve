@@ -11,6 +11,7 @@ const LINKS = [
   { href: "/", label: "Projects" },
   { href: "/approvals", label: "Approvals", ownerOnly: true },
   { href: "/tasks", label: "Tasks" },
+  { href: "/library", label: "Library" },
   { href: "/agents", label: "Agents" },
   { href: "/costs", label: "Costs" },
   { href: "/errors", label: "Errors" },
