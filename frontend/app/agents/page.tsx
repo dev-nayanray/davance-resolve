@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api, type AgentChange, type CatalogEntry } from "../../lib/api";
 import { humanize, useIsOwner } from "../../lib/workflow";
@@ -80,7 +81,9 @@ function AgentCard({ entry: e, isOwner, busy, onUpdate }: { entry: CatalogEntry;
     <article className="card" data-testid={e.id}>
       <div className="row">
         <div style={{ flex: "1 1 18rem", minWidth: 0 }}>
-          <h3 style={{ fontWeight: 600 }}>{e.name}</h3>
+          <h3 style={{ fontWeight: 600 }}>
+            <Link href={`/agents/${encodeURIComponent(e.id)}`}>{e.name}</Link>
+          </h3>
           <p className="muted">{e.role}</p>
         </div>
         <StatusBadge status={e.status} />

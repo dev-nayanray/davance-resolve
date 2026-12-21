@@ -7,8 +7,8 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 |---|---|---|---|
 | 0 Audit, plan, backup | — | Done, approved | audit report (outside the repository) |
 | 1 Core foundation | `phase/01-core-foundation` | **Acceptance passed** (Resolve, real AI, Docker, CI not verified) | [phase-01/REPORT.md](phase-01/REPORT.md) |
-| 2 Dashboard | `phase/02-dashboard` | Next | |
-| 3 Shared infrastructure | | Not started | |
+| 2 Dashboard | `phase/02-dashboard` | **Acceptance passed** (Resolve, real AI, Docker, CI not verified) | [phase-02/REPORT.md](phase-02/REPORT.md) |
+| 3 Shared infrastructure | `phase/03-shared-infrastructure` | Next | |
 | 4 DaVinci Resolve | | Not started; needs the Mac mini | |
 | 5 Research agent | | Not started; needs your choice of AI provider | |
 | 6 Agents 1–3 | | Not started | |
@@ -35,6 +35,19 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 - [x] Full suite on SQLite and PostgreSQL; live browser projects
 - [ ] Docker stack started with the changes: NOT VERIFIED (database not backed up yet)
 - [ ] GitHub CI run: NOT VERIFIED (billing lock)
+
+## Phase 2 items
+
+- [x] Approval Center: previews (frames, color before/after, audio, video) and facts for every decision; filter by project; paging
+- [x] Pause / resume a project; stop a step with a reason; assign a step to an editor
+- [x] Pages: tasks, step detail (result, versions, history), agent detail, costs, errors with links, honest Resolve page
+- [x] Sign-in kept in an httpOnly cookie, nothing in local storage; sign out
+- [x] Request limits per person; lock one account after 5 wrong passwords
+- [x] Migration 0006 cycle and rollback to the Phase 1 code rehearsed
+- [x] Full suite on SQLite and PostgreSQL; browser test as owner, editor and viewer, on desktop and phone
+- [ ] Docker stack started with the changes: NOT VERIFIED (database not backed up yet)
+- [ ] GitHub CI run: NOT VERIFIED (billing lock)
+- [ ] Secure cookie over HTTPS: NOT VERIFIED (no HTTPS setup here)
 
 ## Decisions needed from you
 

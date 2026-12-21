@@ -1,7 +1,7 @@
 /** Names and small helpers shared by every page that shows the workflow. */
 
 import { useSyncExternalStore } from "react";
-import { getRole, type Project, type Task } from "./api";
+import { SERVER_SESSION, getSession, subscribeSession, type Project, type Task } from "./api";
 
 export const STAGE_LABELS: Record<number, string> = {
   1: "Project Intake",
@@ -30,9 +30,11 @@ export const STAGE_LABELS: Record<number, string> = {
   24: "Final Delivery",
 };
 
-const REPLACED = new Set(["SUPERSEDED", "CANCELLED"]);
-
-export const isReplaced = (task: Task) => REPLACED.has(task.status);
+/**
+ * An older version that a newer one replaced. A step the owner stopped stays
+ * current, so it can be tried again, until a newer version of it exists.
+ */
+export const isReplaced = (task: Task) => task.status === "SUPERSEDED" || (task.status === "CANCELLED" && !task.can_retry);
 
 /** The task that counts for a stage: the newest one that was not replaced. */
 export function currentTask(project: Project, stage: number): Task | undefined {
@@ -44,10 +46,9 @@ export const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 
 export const humanize = (value: string) => value.replaceAll("_", " ").toLowerCase().replace(/^./, (c) => c.toUpperCase());
 
-function subscribe(callback: () => void) {
-  window.addEventListener("storage", callback);
-  return () => window.removeEventListener("storage", callback);
-}
+export const useSession = () => useSyncExternalStore(subscribeSession, getSession, () => SERVER_SESSION);
 
 /** Hides owner controls from others. The API enforces the same rule. */
-export const useIsOwner = () => useSyncExternalStore(subscribe, getRole, () => null) === "owner";
+export const useIsOwner = () => useSession().role === "owner";
+
+export const money = (usd: number) => (usd === 0 ? "$0" : usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`);

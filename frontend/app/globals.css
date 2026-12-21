@@ -78,6 +78,19 @@ body {
   .warnings { color: #fcd34d; font-size: 0.8rem; list-style: disc; padding-left: 1.2rem; margin-bottom: 0.5rem; overflow-wrap: anywhere; }
   .result { max-height: 24rem; overflow: auto; font-size: 0.75rem; background: var(--bg); border-radius: 0.5rem; padding: 0.75rem; margin-top: 0.5rem; }
 
+  .preview-grid { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); margin: 0.75rem 0; }
+  .preview-pairs { display: grid; gap: 0.75rem; margin: 0.75rem 0; }
+  .preview-pair { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+  .preview { margin: 0; }
+  .preview :is(img, video) { width: 100%; border-radius: 0.5rem; background: #000; aspect-ratio: 16 / 9; object-fit: contain; }
+  .preview audio { width: 100%; }
+  .preview figcaption { font-size: 0.75rem; color: #94a3b8; margin-top: 0.25rem; overflow-wrap: anywhere; }
+  .table-wrap { overflow-x: auto; margin: 0.75rem 0; }
+  table.facts { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+  table.facts :is(th, td) { text-align: left; padding: 0.35rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
+  table.facts th { color: #94a3b8; font-weight: 500; }
+  table.facts td.num, table.facts th.num { text-align: right; font-variant-numeric: tabular-nums; }
+
   .status-badge {
     display: inline-block;
     padding: 0.1rem 0.6rem;

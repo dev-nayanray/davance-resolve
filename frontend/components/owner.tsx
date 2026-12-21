@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { api, type Asset, type Decision, type Licence, type Mode, type PendingApproval } from "../lib/api";
 import { STAGE_LABELS, fileName } from "../lib/workflow";
+import { DecisionFacts, PreviewGallery } from "./previews";
 
 const MODE_HELP: Record<Mode, string> = {
   AUTO: "Agents work by themselves. Plan, color and audio approve themselves when there is nothing to report. Rights, final render, package and publishing always wait for you.",
@@ -105,7 +106,9 @@ export function DecisionCard({
           ))}
         </ul>
       )}
-      <details style={{ marginBottom: "0.75rem" }}>
+      <PreviewGallery previews={item.previews} />
+      <DecisionFacts type={item.approval_type} details={item.details} />
+      <details style={{ margin: "0.75rem 0" }}>
         <summary className="muted" style={{ cursor: "pointer" }}>
           Full result (version {item.artifact_version})
         </summary>

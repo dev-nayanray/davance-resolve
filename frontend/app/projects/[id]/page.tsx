@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { api, type Mode, type PendingApproval, type Project, type Task } from "../../../lib/api";
-import { STAGE_LABELS, currentTask, isReplaced, useIsOwner } from "../../../lib/workflow";
+import { api, type Mode, type PendingApproval, type Project, type Task, type UserItem } from "../../../lib/api";
+import { STAGE_LABELS, currentTask, isReplaced, useIsOwner, useSession } from "../../../lib/workflow";
 import { DecisionCard, ModeSelect } from "../../../components/owner";
 import { ErrorState, Spinner, StatusBadge } from "../../../components/ui";
 
@@ -18,6 +18,8 @@ const PAGES = [
 export default function ProjectTimelinePage() {
   const projectId = useParams<{ id: string }>().id;
   const isOwner = useIsOwner();
+  const userId = useSession().userId;
+  const [users, setUsers] = useState<UserItem[]>([]);
   const [project, setProject] = useState<Project | null>(null);
   const [pending, setPending] = useState<PendingApproval[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -48,6 +50,10 @@ export default function ProjectTimelinePage() {
       clearInterval(interval);
     };
   }, [load]);
+
+  useEffect(() => {
+    if (isOwner) api.listUsers().then(setUsers).catch(() => setUsers([]));
+  }, [isOwner]);
 
   async function act(action: () => Promise<unknown>, done: string) {
     setBusy(true);
@@ -96,6 +102,34 @@ export default function ProjectTimelinePage() {
       {loadError && <p role="alert" className="error-text">Cannot refresh: {loadError}</p>}
       {actionError && <p role="alert" className="error-text">{actionError}</p>}
       {notice && <p role="status" className="notice">{notice}</p>}
+
+      {project.paused_at && (
+        <div className="hold row" role="status" style={{ justifyContent: "space-between" }}>
+          <span>
+            Paused since {new Date(project.paused_at).toLocaleString()}. No new step starts until the project is resumed; a step
+            that was already running finishes.
+          </span>
+          {isOwner && (
+            <button className="btn btn-primary" disabled={busy} onClick={() => act(() => api.resumeProject(projectId), "Project resumed")}>
+              Resume
+            </button>
+          )}
+        </div>
+      )}
+      {isOwner && !project.paused_at && (
+        <div className="row">
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={() => {
+              const reason = prompt("Pause this project? Optional reason:");
+              if (reason !== null) void act(() => api.pauseProject(projectId, reason), "Project paused");
+            }}
+          >
+            Pause project
+          </button>
+        </div>
+      )}
 
       {pending.length > 0 && (
         <section style={{ display: "grid", gap: "0.75rem" }}>
@@ -154,7 +188,13 @@ export default function ProjectTimelinePage() {
               key={t.id}
               task={t}
               isOwner={isOwner}
+              isAssignee={t.assigned_to !== null && t.assigned_to === userId}
+              users={users}
               busy={busy}
+              onStop={(reason) => act(() => api.stopTask(t.id, reason), `Stopped: ${STAGE_LABELS[t.stage]}`)}
+              onAssign={(user) =>
+                act(() => api.assignTask(t.id, user), user ? `Assigned: ${STAGE_LABELS[t.stage]}` : `Unassigned: ${STAGE_LABELS[t.stage]}`)
+              }
               onStart={() => act(() => api.startTask(t.id), `Started: ${STAGE_LABELS[t.stage]}`)}
               onRetry={() => act(() => api.retryTask(t.id), `Trying again: ${STAGE_LABELS[t.stage]}`)}
               onMode={(mode) => act(() => api.setTaskMode(t.id, mode), `Mode changed: ${STAGE_LABELS[t.stage]}`)}
@@ -188,14 +228,22 @@ function Fact({ label, value }: { label: string; value: string | number | null }
 function TaskRow({
   task: t,
   isOwner,
+  isAssignee,
+  users,
   busy,
+  onStop,
+  onAssign,
   onStart,
   onRetry,
   onMode,
 }: {
   task: Task;
   isOwner: boolean;
+  isAssignee: boolean;
+  users: UserItem[];
   busy: boolean;
+  onStop: (reason: string) => void;
+  onAssign: (user: number | null) => void;
   onStart: () => void;
   onRetry: () => void;
   onMode: (mode: Mode | null) => void;
@@ -208,13 +256,14 @@ function TaskRow({
       </span>
       <div style={{ flex: "1 1 14rem", minWidth: 0 }}>
         <div style={{ fontWeight: 600, fontSize: "0.9rem" }}>
-          {STAGE_LABELS[t.stage] || t.stage_name}
+          <Link href={`/tasks/${t.id}`}>{STAGE_LABELS[t.stage] || t.stage_name}</Link>
           {isReplaced(t) && <span className="muted"> (older version)</span>}
         </div>
         <div className="muted">
           {t.responsible}
           {t.retry_count > 0 && ` · retries: ${t.retry_count}`}
           {t.cost_usd > 0 && ` · cost: $${t.cost_usd.toFixed(4)}`}
+          {!isOwner && isAssignee && " · assigned to you"}
         </div>
         {t.hold_reason && <div className="hold">On hold: {t.hold_reason}</div>}
         {t.error && <div className="error-text">{t.error}</div>}
@@ -225,12 +274,42 @@ function TaskRow({
           <ModeSelect id={`mode-${t.id}`} value={t.mode_override} inheritLabel="Project mode" disabled={busy} onChange={onMode} />
         </div>
       )}
-      {isOwner && t.can_start && (
+      {isOwner && users.length > 1 && !isReplaced(t) && (t.can_start || t.can_retry || t.can_stop || t.assigned_to !== null) && (
+        <select
+          aria-label={`Assign step ${t.stage}`}
+          style={{ width: "10rem" }}
+          value={t.assigned_to ?? ""}
+          disabled={busy}
+          onChange={(e) => onAssign(e.target.value ? Number(e.target.value) : null)}
+        >
+          <option value="">Not assigned</option>
+          {users
+            .filter((u) => u.role === "owner" || u.role === "editor")
+            .map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.display_name || u.email}
+              </option>
+            ))}
+        </select>
+      )}
+      {isOwner && t.can_stop && (
+        <button
+          className="btn btn-danger"
+          disabled={busy}
+          onClick={() => {
+            const reason = prompt(`Why stop "${STAGE_LABELS[t.stage] || t.stage_name}"?`);
+            if (reason) onStop(reason);
+          }}
+        >
+          Stop
+        </button>
+      )}
+      {(isOwner || isAssignee) && t.can_start && (
         <button className="btn btn-primary" disabled={busy} onClick={onStart}>
           Start
         </button>
       )}
-      {isOwner && t.can_retry && (
+      {(isOwner || isAssignee) && t.can_retry && (
         <button className="btn btn-primary" disabled={busy} onClick={onRetry}>
           Try again
         </button>

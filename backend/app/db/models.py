@@ -177,6 +177,7 @@ class Project(Base):
     folder_paths: Mapped[Optional[Dict[str, Any]]] = mapped_column(JsonBIfPostgresElseJson, nullable=True)  # Task 03
     # AUTO | MANUAL | HYBRID | CUSTOM — see app/workflow/modes.py
     operating_mode: Mapped[str] = mapped_column(String(16), default="HYBRID", server_default="HYBRID", nullable=False)
+    paused_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
@@ -260,6 +261,9 @@ class Task(Base):
     owner_started: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
     # Why a ready task is not being run, e.g. "waiting for the owner to start it".
     hold_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    assigned_to: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id", name="fk_tasks_assigned_to_users", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False

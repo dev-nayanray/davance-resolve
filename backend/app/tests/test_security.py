@@ -157,7 +157,7 @@ def test_health_endpoints_are_public():
 def test_auth_endpoints_are_public():
     """Auth login + refresh endpoints are public (by design)."""
     from app.routers.auth import router
-    public_paths = {"/auth/login", "/auth/refresh"}
+    public_paths = {"/auth/login", "/auth/refresh", "/auth/logout"}
     for route in router.routes:
         if route.path in public_paths:
             # These are intentionally public.

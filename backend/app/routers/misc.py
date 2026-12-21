@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.agents.a08_real import ATTRIBUTION_LICENSES, NON_COMMERCIAL_LICENSES, RECOGNIZED_LICENSES
@@ -24,7 +24,7 @@ from app.agents.catalog import COMPONENTS, LEGACY_AGENTS, SUB_AGENTS, Component,
 from app.auth.rbac import CurrentUser, get_current_user, require_owner, require_viewer
 from app.config import get_settings
 from app.db.base import get_db
-from app.db.models import AgentConfig, AgentSetting, Error, Event, Project, Task
+from app.db.models import AgentConfig, AgentOutput, AgentSetting, Error, Event, Project, Task
 from app.workflow import machine
 from app.workflow.modes import OperatingMode
 from app.workflow.qc_status import WorkStatus
@@ -69,6 +69,97 @@ def dashboard_stats(
 # ─── Agent configs ─────────────────────────────────────────────────────────
 
 agents_router = APIRouter(prefix="/agents", tags=["agents"])
+
+
+class CostLine(BaseModel):
+    key: str
+    label: str
+    cost_usd: float
+    calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+
+class CostsResponse(BaseModel):
+    total_usd: float
+    ai_calls: int
+    providers: List[str] = Field(description="AI providers that were used; 'mock' costs nothing")
+    by_project: List[CostLine]
+    by_agent: List[CostLine]
+    by_model: List[CostLine]
+    caps: List[Dict[str, Any]] = Field(description="Cost limit per project for each worker that has one")
+
+
+@dashboard_router.get("/costs", response_model=CostsResponse)
+def costs(user: CurrentUser = Depends(require_viewer), db: Session = Depends(get_db)):
+    """What the AI and the agents have cost, from the recorded usage of every result."""
+    names = {p.id: p.name for p in db.query(Project.id, Project.name)}
+    lines: Dict[str, Dict[str, CostLine]] = {"project": {}, "agent": {}, "model": {}}
+
+    def add(kind: str, key: str, label: str, cost: float, usage: Dict[str, Any]) -> None:
+        line = lines[kind].setdefault(key, CostLine(key=key, label=label, cost_usd=0.0))
+        line.cost_usd += cost
+        line.calls += int(usage.get("calls") or 0)
+        line.prompt_tokens += int(usage.get("prompt_tokens") or 0)
+        line.completion_tokens += int(usage.get("completion_tokens") or 0)
+
+    for output in db.query(AgentOutput.project_id, AgentOutput.agent_id, AgentOutput.cost_usd, AgentOutput.output_json):
+        usage = (output.output_json or {}).get("ai_usage") or {}
+        cost = float(output.cost_usd or 0.0)
+        add("project", output.project_id, names.get(output.project_id, output.project_id), cost, usage)
+        mapped = ", ".join(COMPONENTS[c].name for c in LEGACY_AGENTS.get(output.agent_id, ()) if c in COMPONENTS)
+        add("agent", output.agent_id, f"{output.agent_id} · {mapped}" if mapped else output.agent_id, cost, usage)
+        if usage:
+            model = f"{usage.get('provider') or '?'} / {usage.get('model') or '?'}"
+            add("model", model, model, cost, usage)
+    ordered = {k: sorted(v.values(), key=lambda line: (-line.cost_usd, line.label)) for k, v in lines.items()}
+    caps = [
+        {"agent_id": c.agent_id, "cost_cap_per_project_usd": c.cost_cap_per_project_usd}
+        for c in db.query(AgentConfig).filter(AgentConfig.is_active.is_(True)).order_by(AgentConfig.agent_id)
+        if c.cost_cap_per_project_usd is not None
+    ]
+    return CostsResponse(
+        total_usd=sum(line.cost_usd for line in ordered["project"]),
+        ai_calls=sum(line.calls for line in ordered["model"]),
+        providers=sorted({line.key.split(" / ")[0] for line in ordered["model"]}),
+        by_project=ordered["project"], by_agent=ordered["agent"], by_model=ordered["model"], caps=caps,
+    )
+
+
+class ResolveStatusResponse(BaseModel):
+    commands: Dict[str, int]
+    last_claimed_at: Optional[datetime] = None
+    last_finished_at: Optional[datetime] = None
+    last_error: Optional[str] = None
+    resolve_api_verified: bool = False
+
+
+@dashboard_router.get("/resolve", response_model=ResolveStatusResponse)
+def resolve_status(user: CurrentUser = Depends(require_viewer), db: Session = Depends(get_db)):
+    """What the backend knows about the Resolve controller: only its command queue.
+
+    The controller has no inbound port, so the backend cannot ask it whether
+    it is running. The last time it picked up a command is the only sign of life.
+    """
+    from sqlalchemy import func
+
+    from app.db.models import ControllerCommand, ControllerCommandStatus
+
+    counts = {s.value: 0 for s in ControllerCommandStatus}
+    for state, count in db.query(ControllerCommand.status, func.count()).group_by(ControllerCommand.status):
+        counts[state.value] = count
+    last_failed = (
+        db.query(ControllerCommand)
+        .filter(ControllerCommand.status == ControllerCommandStatus.FAILED)
+        .order_by(ControllerCommand.updated_at.desc())
+        .first()
+    )
+    return ResolveStatusResponse(
+        commands=counts,
+        last_claimed_at=db.query(func.max(ControllerCommand.claimed_at)).scalar(),
+        last_finished_at=db.query(func.max(ControllerCommand.completed_at)).scalar(),
+        last_error=last_failed.error if last_failed else None,
+    )
 
 
 class LicenceResponse(BaseModel):
@@ -235,6 +326,31 @@ def update_agent_setting(
     ):
         machine.advance(db, project_id)
     return _catalog_entry(main, _settings(db))
+
+
+# ─── Media previews ─────────────────────────────────────────────────────────
+
+media_router = APIRouter(prefix="/media", tags=["media"])
+
+
+@media_router.get("/preview")
+def media_preview(p: str, e: int, s: str):
+    """Serve a file from a signed preview link (see app.media.preview). No login: the link is the permission."""
+    import os
+
+    from fastapi.responses import FileResponse
+
+    from app.media.preview import MEDIA_TYPES, verify
+
+    path = verify(p, e, s)
+    if path is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "this preview link is invalid or has expired")
+    if not os.path.isfile(path):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "the file is no longer there")
+    media_type = MEDIA_TYPES.get(os.path.splitext(path)[1].lower())
+    if media_type is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "not a media file")
+    return FileResponse(path, media_type=media_type, headers={"Cache-Control": "private, max-age=600"})
 
 
 # ─── Errors ────────────────────────────────────────────────────────────────

@@ -30,6 +30,17 @@ SMOKE_ROUTES = [
     ("POST", "/auth/login", {"email": "owner@example.com", "password": "test1234"}, None, ANON),
     ("POST", "/auth/refresh", {"refresh_token": "{refresh_token}"}, None, ANON),
     ("GET", "/auth/me", None, None, OWNER),
+    ("POST", "/auth/logout", None, None, ANON),
+    ("GET", "/media/preview", None, {"p": "eA==", "e": 0, "s": "0"}, ANON),
+    ("GET", "/dashboard/costs", None, None, OWNER),
+    ("GET", "/dashboard/resolve", None, None, OWNER),
+    ("GET", "/users", None, None, OWNER),
+    ("GET", "/tasks", None, None, OWNER),
+    ("GET", "/tasks/{task_id}", None, None, OWNER),
+    ("POST", P + "/pause", {"reason": "smoke"}, None, OWNER),
+    ("POST", P + "/resume", None, None, OWNER),
+    ("PATCH", "/tasks/{task_id}/assign", {"user_id": None}, None, OWNER),
+    ("POST", "/tasks/{task_id}/stop", {"reason": "smoke"}, None, OWNER),
     ("GET", "/dashboard/stats", None, None, OWNER),
     ("GET", "/dashboard/licences", None, None, OWNER),
     ("POST", "/projects", {"name": "Routes", "type": "youtube_essay"}, None, OWNER),
@@ -76,7 +87,10 @@ SMOKE_ROUTES = [
 ]
 
 # Reachable without credentials by design.
-PUBLIC_ROUTES = {("GET", "/health"), ("GET", "/health/ready"), ("POST", "/auth/login"), ("POST", "/auth/refresh")}
+PUBLIC_ROUTES = {
+    ("GET", "/health"), ("GET", "/health/ready"), ("POST", "/auth/login"), ("POST", "/auth/refresh"), ("POST", "/auth/logout"),
+    ("GET", "/media/preview"),  # the signed link is the permission
+}
 
 # Routes that take an id which may not exist, with the body each needs.
 UNKNOWN_ID_ROUTES = {
@@ -103,6 +117,11 @@ UNKNOWN_ID_ROUTES = {
     "POST /tasks/{task_id}/start": None,
     "POST /tasks/{task_id}/retry": None,
     "PATCH /tasks/{task_id}/mode": {"mode": "AUTO"},
+    "GET /tasks/{task_id}": None,
+    "POST /tasks/{task_id}/stop": {"reason": "smoke"},
+    "PATCH /tasks/{task_id}/assign": {"user_id": None},
+    "POST " + P + "/pause": {"reason": "smoke"},
+    "POST " + P + "/resume": None,
     "POST " + P + "/publishing/result": {"publication_id": 0, "ok": True},
     "POST /workers/{task_id}/heartbeat": {"claim_token": "x"},
     "POST /workers/{task_id}/complete": {"agent_id": "A01", "claim_token": "x"},

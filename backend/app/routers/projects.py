@@ -66,6 +66,7 @@ class ProjectResponse(BaseModel):
     brief: Optional[Dict[str, Any]] = None
     operating_mode: str = "HYBRID"
     root_path: Optional[str] = None
+    paused_at: Optional[str] = None
     created_at: str
     updated_at: str
 
@@ -86,6 +87,8 @@ class TaskSummary(BaseModel):
     hold_reason: Optional[str] = None
     can_retry: bool = False
     can_start: bool = False
+    can_stop: bool = False
+    assigned_to: Optional[int] = None
     input_version: Optional[str] = None
 
 
@@ -158,10 +161,7 @@ def get_project(
     )
     outputs = {o.id: o for o in db.query(AgentOutput).filter(AgentOutput.project_id == project_id)}
     # output ref → was its approval the owner's (True) or automatic (False)
-    approved = {
-        a.artifact_ref: a.decided_by is not None
-        for a in db.query(Approval).filter(Approval.project_id == project_id, Approval.decision == ApprovalDecision.APPROVE)
-    }
+    approved = owner_approvals(db, [project_id])
     latest = {(t.stage, t.agent_id): t.id for t in tasks}
     return ProjectDetailResponse(
         **_project_to_response(project).model_dump(),
@@ -176,12 +176,14 @@ def get_project(
                 cost_usd=t.cost_usd,
                 error=t.error,
                 heartbeat_at=t.heartbeat_at.isoformat() if t.heartbeat_at else None,
-                work_status=_work_status(db, t, outputs, approved),
+                work_status=work_status_label(db, t, outputs, approved),
                 responsible=_responsible(t),
                 mode_override=t.mode_override,
                 hold_reason=t.hold_reason if t.status == TaskStatus.PENDING else None,
                 can_retry=t.status in machine.RETRYABLE_STATES and latest[(t.stage, t.agent_id)] == t.id,
                 can_start=t.status == TaskStatus.PENDING and t.hold_reason == machine.HOLD_OWNER_START,
+                can_stop=t.status in machine.STOPPABLE_STATES,
+                assigned_to=t.assigned_to,
                 input_version=t.input_version,
             )
             for t in tasks
@@ -189,7 +191,15 @@ def get_project(
     )
 
 
-def _work_status(db: Session, task: Task, outputs: Dict[int, AgentOutput], approved: Dict[str, bool]) -> str:
+def owner_approvals(db: Session, project_ids: List[str]) -> Dict[str, bool]:
+    """Approved output ref → True if the owner approved it, False if it was approved automatically."""
+    return {
+        a.artifact_ref: a.decided_by is not None
+        for a in db.query(Approval).filter(Approval.project_id.in_(project_ids or ["-"]), Approval.decision == ApprovalDecision.APPROVE)
+    }
+
+
+def work_status_label(db: Session, task: Task, outputs: Dict[int, AgentOutput], approved: Dict[str, bool]) -> str:
     """The eight-status label for one task. Superseded work stays marked as such."""
     if task.status in {TaskStatus.SUPERSEDED, TaskStatus.CANCELLED}:
         return task.status.value
@@ -226,6 +236,29 @@ def set_project_mode(
     """Choose AUTO, MANUAL, HYBRID or CUSTOM for a project. Owner only."""
     try:
         return _project_to_response(machine.set_project_mode(db, project_id, req.mode.value, by=str(user.id)))
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found") from exc
+
+
+class PauseRequest(BaseModel):
+    reason: str = Field(default="", max_length=500)
+
+
+@router.post("/{project_id}/pause", response_model=ProjectResponse)
+def pause_project(
+    project_id: str, req: PauseRequest, user: CurrentUser = Depends(require_owner), db: Session = Depends(get_db)
+):
+    """Nothing new starts until the owner resumes. A step already running finishes."""
+    try:
+        return _project_to_response(machine.pause_project(db, project_id, by=str(user.id), reason=req.reason))
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found") from exc
+
+
+@router.post("/{project_id}/resume", response_model=ProjectResponse)
+def resume_project(project_id: str, user: CurrentUser = Depends(require_owner), db: Session = Depends(get_db)):
+    try:
+        return _project_to_response(machine.resume_project(db, project_id, by=str(user.id)))
     except LookupError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found") from exc
 
@@ -466,6 +499,7 @@ def _project_to_response(p: Project) -> ProjectResponse:
         brief=p.brief,
         operating_mode=p.operating_mode,
         root_path=p.root_path,
+        paused_at=p.paused_at.isoformat() if p.paused_at else None,
         created_at=p.created_at.isoformat(),
         updated_at=p.updated_at.isoformat(),
     )

@@ -44,6 +44,7 @@ from app.db.models import (
     RightsState,
     Task,
     User,
+    UserRole,
 )
 from app.workflow.states import BLOCKING_STATES, TERMINAL_STATES, ProjectStatus, TaskStatus
 from app.workflow.modes import (
@@ -67,6 +68,8 @@ def _utcnow() -> datetime:
 # Why a ready task is not running. Shown to the owner as written.
 HOLD_OWNER_START = "waiting for the owner to start it"
 HOLD_NO_MEDIA = "waiting for footage: import media into the project"
+HOLD_PAUSED = "the project is paused by the owner"
+STOPPABLE_STATES = frozenset({TaskStatus.PENDING, TaskStatus.QUEUED, TaskStatus.RUNNING})
 
 # Task states the owner can retry without changing anything upstream.
 RETRYABLE_STATES = frozenset(
@@ -357,6 +360,8 @@ def _hold_reason(db: Session, project: Project, task: Task) -> Optional[str]:
     """Why a task whose dependencies are satisfied must not run yet, or None."""
     from app.agents.permissions import component_for_task, is_enabled
 
+    if project.paused_at is not None:
+        return HOLD_PAUSED
     component = component_for_task(task)
     if not is_enabled(db, component):
         return f"{component.name} is switched off by the owner"
@@ -1456,6 +1461,88 @@ def set_project_mode(db: Session, project_id: str, mode: str, *, by: str) -> Pro
     advance(db, project_id)
     db.refresh(project)
     return project
+
+
+def pause_project(db: Session, project_id: str, *, by: str, reason: str = "") -> Project:
+    """Owner action: nothing new starts. A step that is already running finishes."""
+    project = db.get(Project, project_id)
+    if project is None:
+        raise LookupError(f"project {project_id} not found")
+    if project.paused_at is None:
+        project.paused_at = _utcnow()
+        _record_event(db, project_id=project_id, task_id=None, event_type="project_paused", by=by, reason=reason or None)
+        db.commit()
+    advance(db, project_id)
+    db.refresh(project)
+    return project
+
+
+def resume_project(db: Session, project_id: str, *, by: str) -> Project:
+    project = db.get(Project, project_id)
+    if project is None:
+        raise LookupError(f"project {project_id} not found")
+    if project.paused_at is not None:
+        project.paused_at = None
+        _record_event(db, project_id=project_id, task_id=None, event_type="project_resumed", by=by)
+        db.commit()
+    advance(db, project_id)
+    db.refresh(project)
+    return project
+
+
+def stop_task(db: Session, task_id: str, *, by: str, reason: str) -> Task:
+    """Owner action: cancel a step that has not finished. "Try again" runs it later.
+
+    A running agent cannot be interrupted, so its claim is withdrawn: whatever
+    it returns afterwards is refused, and nothing downstream starts.
+    """
+    task = db.get(Task, task_id)
+    if task is None:
+        raise LookupError(f"task {task_id} not found")
+    if task.status not in STOPPABLE_STATES:
+        raise ValueError(f"{task.stage_name} is {task.status.value}; only a step that has not finished can be stopped")
+    previous = task.status
+    result = db.execute(
+        update(Task)
+        .where(Task.id == task_id, Task.status == previous)
+        .values(
+            status=TaskStatus.CANCELLED, error=f"stopped by the owner: {reason}", claimed_by=None, claim_token=None,
+            claimed_at=None, heartbeat_at=None, hold_reason=None, updated_at=_utcnow(),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        db.rollback()
+        raise ValueError(f"{task.stage_name} changed while stopping it; look again")
+    _record_event(
+        db, project_id=task.project_id, task_id=task_id, event_type="task_transition",
+        from_state=previous.value, to_state=TaskStatus.CANCELLED.value, by=by, reason=f"stopped by the owner: {reason}",
+    )
+    db.commit()
+    db.refresh(task)
+    project = db.get(Project, task.project_id)
+    _refresh_project_status(db, project)
+    db.commit()
+    return task
+
+
+def assign_task(db: Session, task_id: str, user_id: Optional[int], *, by: str) -> Task:
+    """Owner action: name the person responsible for a step, or None."""
+    task = db.get(Task, task_id)
+    if task is None:
+        raise LookupError(f"task {task_id} not found")
+    if user_id is not None:
+        user = db.get(User, user_id)
+        if user is None or not user.is_active or user.role not in (UserRole.OWNER, UserRole.EDITOR):
+            raise ValueError("a step can be assigned to an active owner or editor only")
+    _record_event(
+        db, project_id=task.project_id, task_id=task_id, event_type="task_assigned",
+        from_state=str(task.assigned_to) if task.assigned_to else None, to_state=str(user_id) if user_id else None, by=by,
+    )
+    task.assigned_to = user_id
+    db.commit()
+    db.refresh(task)
+    return task
 
 
 def hold_task(db: Session, task_id: str, *, claim_token: str, reason: str) -> bool:

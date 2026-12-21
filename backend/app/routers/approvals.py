@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.auth.rbac import CurrentUser, require_owner
 from app.db.base import get_db
 from app.db.models import Approval, ApprovalDecision, Project, Task
+from app.media.preview import build_previews
 from app.workflow import machine
 from app.workflow.stages import APPROVAL_GATES, WorkflowStage
 from app.workflow.states import TaskStatus
@@ -85,6 +86,7 @@ class PendingApproval(BaseModel):
     summary: str
     warnings: List[str]
     details: Dict[str, Any] = Field(description="The result being approved, as the agent produced it")
+    previews: List[Dict[str, Any]] = Field(default_factory=list, description="Frames, audio, video or images to look at; links expire after an hour")
     waiting_since: str
 
 
@@ -111,18 +113,21 @@ def list_pending_approvals(
         if output is None:
             continue
         result = output.output_json or {}
+        project = db.get(Project, task.project_id)
+        approval_type = machine.APPROVAL_TYPE_BY_GATE[WorkflowStage(task.stage)]
         pending.append(PendingApproval(
             project_id=task.project_id,
-            project_name=db.get(Project, task.project_id).name,
+            project_name=project.name,
             task_id=task.id,
             stage=task.stage,
             stage_name=task.stage_name,
-            approval_type=machine.APPROVAL_TYPE_BY_GATE[WorkflowStage(task.stage)],
+            approval_type=approval_type,
             artifact_ref=f"agent_outputs:{output.id}",
             artifact_version=machine.output_version(output),
             summary=result.get("summary") or "",
             warnings=[w for w in result.get("warnings") or [] if w],
             details=result,
+            previews=build_previews(db, project, approval_type, result),
             waiting_since=task.updated_at.isoformat(),
         ))
     return pending
