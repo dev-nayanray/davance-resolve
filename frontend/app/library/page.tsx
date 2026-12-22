@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { api, type DuplicateGroup, type LibraryItem, type LicenceRow, type LutLibrary } from "../../lib/api";
+import { api, type DuplicateGroup, type LibraryItem, type LicenceRow, type LutLibrary, type ResearchLibrary } from "../../lib/api";
 import { StatusBadge, Spinner } from "../../components/ui";
 
 const TABS = [
@@ -10,6 +10,7 @@ const TABS = [
   ["licences", "Licences"],
   ["duplicates", "Same file twice"],
   ["luts", "LUTs"],
+  ["research", "Research"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -22,7 +23,7 @@ export default function LibraryPage() {
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <header>
         <h1 style={{ fontSize: "1.5rem", fontWeight: 700 }}>Library</h1>
-        <p className="muted">Every file and licence across all projects. Nothing here changes a file.</p>
+        <p className="muted">Every file, licence and research source across all projects. Nothing here changes a file.</p>
       </header>
       <div className="row" role="tablist">
         {TABS.map(([id, label]) => (
@@ -35,6 +36,7 @@ export default function LibraryPage() {
       {tab === "licences" && <Licences />}
       {tab === "duplicates" && <Duplicates />}
       {tab === "luts" && <Luts />}
+      {tab === "research" && <Research />}
     </div>
   );
 }
@@ -308,6 +310,124 @@ function Luts() {
             </table>
           </div>
         </div>
+      )}
+    </section>
+  );
+}
+
+const KIND_LABELS: Record<string, string> = {
+  FACT: "Fact",
+  INTERPRETATION: "Interpretation",
+  LEGEND: "Legend",
+  DISPUTED: "Disputed",
+};
+
+function Research() {
+  const [q, setQ] = useState("");
+  const [kind, setKind] = useState("");
+  const [lib, setLib] = useState<ResearchLibrary | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const latest = useRef(0);
+
+  useEffect(() => {
+    const timeout = setTimeout(() => {
+      const request = ++latest.current;
+      api
+        .researchLibrary(q, kind)
+        .then((result) => {
+          if (request === latest.current) {
+            setLib(result);
+            setError(null);
+          }
+        })
+        .catch((e) => request === latest.current && setError(e.message));
+    }, 250);
+    return () => clearTimeout(timeout);
+  }, [q, kind]);
+
+  return (
+    <section style={{ display: "grid", gap: "0.75rem" }}>
+      <div className="card form-grid" style={{ alignItems: "end" }}>
+        <div>
+          <label htmlFor="research-q">Search sources and findings</label>
+          <input id="research-q" value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. castle" />
+        </div>
+        <div>
+          <label htmlFor="research-kind">Kind of finding</label>
+          <select id="research-kind" value={kind} onChange={(e) => setKind(e.target.value)}>
+            <option value="">all</option>
+            {Object.entries(KIND_LABELS).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      {error && <p role="alert" className="error-text">{error}</p>}
+      {!lib && !error && <Spinner label="Loading research…" />}
+      {lib && (
+        <>
+          <div className="card" style={{ padding: 0 }}>
+            <h2 style={{ fontWeight: 600, padding: "0.75rem 1rem 0" }}>Findings from approved reports ({lib.findings.length})</h2>
+            {lib.findings.length === 0 ? (
+              <p className="muted" style={{ padding: "0.5rem 1rem 1rem" }}>
+                No approved findings{q || kind ? " match" : " yet"}. Only reports the owner approved appear here.
+              </p>
+            ) : (
+              <div className="table-wrap">
+                <table className="facts">
+                  <tbody>
+                    {lib.findings.map((f) => (
+                      <tr key={`${f.report_id}-${f.claim_id}`}>
+                        <td style={{ overflowWrap: "anywhere" }}>
+                          {f.text}
+                          <div className="muted">
+                            <Link href={`/projects/${f.project_id}/research?report=${f.report_id}`}>
+                              {f.project_name} · report v{f.version}
+                            </Link>{" "}
+                            · {f.topic}
+                          </div>
+                        </td>
+                        <td style={{ whiteSpace: "nowrap" }}>{KIND_LABELS[f.kind] ?? f.kind}</td>
+                        <td style={{ whiteSpace: "nowrap" }}>{f.review === "VERIFIED" ? "checked by a person" : f.check.replace("_", " ").toLowerCase()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+          <div className="card" style={{ padding: 0 }}>
+            <h2 style={{ fontWeight: 600, padding: "0.75rem 1rem 0" }}>Sources ({lib.sources.length})</h2>
+            {lib.sources.length === 0 ? (
+              <p className="muted" style={{ padding: "0.5rem 1rem 1rem" }}>No sources{q ? " match" : " yet"}.</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="facts">
+                  <tbody>
+                    {lib.sources.map((s) => (
+                      <tr key={s.id}>
+                        <td style={{ overflowWrap: "anywhere" }}>
+                          {s.name}
+                          <div className="muted">
+                            {s.publisher ? `${s.publisher} · ` : ""}
+                            {s.reference}
+                          </div>
+                        </td>
+                        <td>
+                          <Link href={`/projects/${s.project_id}/research`}>{s.project_name}</Link>
+                        </td>
+                        <td style={{ whiteSpace: "nowrap" }}>{s.license_type ?? "no licence"}</td>
+                        <td style={{ whiteSpace: "nowrap" }}>{s.verification_status.toLowerCase()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
       )}
     </section>
   );

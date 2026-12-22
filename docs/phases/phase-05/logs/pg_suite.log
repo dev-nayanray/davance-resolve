@@ -1,0 +1,79 @@
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_initial, Initial migration: create all 11 core tables.
+INFO  [alembic.runtime.migration] Running upgrade 0001_initial -> 0002_add_project_paths, Add root_path + folder_paths to projects table.
+INFO  [alembic.runtime.migration] Running upgrade 0002_add_project_paths -> 0003_task10_reliability, Task 10 production integration reliability.
+INFO  [alembic.runtime.migration] Running upgrade 0003_task10_reliability -> 0004_schema_consistency, Align migrated schema with SQLAlchemy model indexes/constraints.
+INFO  [alembic.runtime.migration] Running upgrade 0004_schema_consistency -> 0005_agent_settings_and_modes, Operating modes, owner-started tasks and per-agent owner settings.
+INFO  [alembic.runtime.migration] Running upgrade 0005_agent_settings_and_modes -> 0006_pause_and_assignment, Pausing a project and assigning a task to a person.
+INFO  [alembic.runtime.migration] Running upgrade 0006_pause_and_assignment -> 0007_manual_work_lock, A lock on a step while someone works on it by hand.
+INFO  [alembic.runtime.migration] Running upgrade 0007_manual_work_lock -> 0008_controller_heartbeats, What each Resolve controller last reported: when, and what its probe verified.
+INFO  [alembic.runtime.migration] Running upgrade 0008_controller_heartbeats -> 0009_research_and_ai_spending, Research sources and reports, and the spending ledger for a real AI provider.
+.........                                                                [100%]
+============================== warnings summary ===============================
+<scratch>\venv\Lib\site-packages\fastapi\testclient.py:1
+  <scratch>\venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+9 passed, 1 warning in 4.47s
+postgres-marked exit=0
+........................................................................ [ 12%]
+........................................................................ [ 25%]
+........................................................................ [ 38%]
+..........................s............................................. [ 51%]
+........................................................................ [ 64%]
+........................................................................ [ 77%]
+........................................................................ [ 90%]
+....................................................                     [100%]
+============================== warnings summary ===============================
+<scratch>\venv\Lib\site-packages\fastapi\testclient.py:1
+  <scratch>\venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+app/tests/test_ai_budget.py: 1 warning
+app/tests/test_api_routes.py: 5 warnings
+app/tests/test_auth.py: 6 warnings
+app/tests/test_dashboard_api.py: 17 warnings
+app/tests/test_media_management.py: 1 warning
+app/tests/test_owner_control.py: 14 warnings
+app/tests/test_research.py: 9 warnings
+  <scratch>\venv\Lib\site-packages\jwt\api_jwt.py:149: InsecureKeyLengthWarning: The HMAC key is 30 bytes long, which is below the minimum recommended length of 32 bytes for SHA256. See RFC 7518 Section 3.2.
+    return self._jws.encode(
+
+app/tests/test_ai_budget.py: 2 warnings
+app/tests/test_api_routes.py: 16 warnings
+app/tests/test_auth.py: 10 warnings
+app/tests/test_dashboard_api.py: 32 warnings
+app/tests/test_media_management.py: 2 warnings
+app/tests/test_owner_control.py: 40 warnings
+app/tests/test_research.py: 20 warnings
+  <scratch>\venv\Lib\site-packages\jwt\api_jwt.py:370: InsecureKeyLengthWarning: The HMAC key is 30 bytes long, which is below the minimum recommended length of 32 bytes for SHA256. See RFC 7518 Section 3.2.
+    decoded = self.decode_complete(
+
+app/tests/test_api_routes.py::test_every_route_answers_without_a_5xx
+app/tests/test_api_routes.py::test_every_route_answers_without_a_5xx
+app/tests/test_owner_control.py::test_a_change_request_needs_a_reason_and_reaches_the_agent
+app/tests/test_owner_control.py::test_agent_settings_reject_unsafe_values
+app/tests/test_owner_control.py::test_render_api_accepts_only_this_projects_cleared_files
+app/tests/test_research.py::test_owner_runs_reviews_and_approves_a_report
+app/tests/test_research.py::test_wikipedia_route_is_refused_while_switched_off
+app/tests/test_shared_infrastructure.py::test_two_versions_of_a_step_can_be_compared_and_other_steps_cannot
+  <scratch>\venv\Lib\site-packages\fastapi\telemetry\_api.py:251: StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT' instead.
+    return function(**arguments)
+
+app/tests/test_core_defects.py::test_scene_cuts_are_found_where_the_footage_changes
+app/tests/test_core_defects.py::test_scene_cuts_are_found_where_the_footage_changes
+app/tests/test_core_defects.py::test_scene_cuts_are_found_where_the_footage_changes
+  <home>\Desktop\davance-resolve\backend\app\media\engine.py:229: DeprecationWarning: get_seconds() is deprecated, use the `seconds` property instead.
+    start = scene[0].get_seconds()
+
+app/tests/test_qc_render_delivery.py::test_delivery_report_contains_export_settings_and_manifest
+  <scratch>\venv\Lib\site-packages\fitz\__init__.py:17: FutureWarning: The `fitz` API is deprecated and will be removed in future. Use `import pymupdf` instead.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] app\tests\test_phase7.py:290: PostgreSQL backup/restore is covered by test_postgres_integration
+555 passed, 1 skipped, 9 deselected, 188 warnings in 322.66s (0:05:22)
+rest exit=0

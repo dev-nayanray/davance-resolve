@@ -1,0 +1,49 @@
+intake {'scanned': 2, 'assets_created': 2, 'folders_scanned': ['02_Raw_Footage']}
+project 7ec06a0c-1775-4239-8edd-29aad855b53c
+1. Owner opens Research from the project page
+  ok   empty project says it has no sources
+  ok   Run report is disabled without sources
+2. Owner adds three sources, one without a licence
+  ok   three sources listed
+  ok   the source without a licence says 'licence unknown'
+  ok   CC BY and CC0 show their rule
+  ok   owner marks the blog questionable
+3. Owner writes a brief and runs the report
+  ok   report shows the section Facts
+  ok   report shows the section Scholarly interpretations
+  ok   report shows the section Legends and folklore
+  ok   report shows the section Disputed claims
+  ok   report shows the section Uncertain
+  ok   the founding date is supported by 2 independent publishers
+  ok   the founding fact quotes both sources word for word
+  ok   the dragon story is filed as a legend, not a fact
+  ok   the claim only the questionable blog makes is uncertain
+  ok   the visitor question stays open
+  ok   copyright: the unlicensed blog may not be copied ('No licence recorded: use it as a reference only until you record one.')
+  ok   credits list the CC BY source
+  ok   report says it was made by the built-in rules at $0
+4. Owner marks one finding wrong and one correct, then approves
+  ok   the wrong finding moves to 'Marked wrong'
+  ok   and leaves the Uncertain section
+  ok   the founding fact shows who checked it
+  ok   report says the agents now use it
+  ok   a decided report has no review or decision buttons
+  ok   approval saved the report into 01_Project_Brief/research
+  ok   download is named research_report_v01.md
+  ok   downloaded Markdown equals the saved file
+  ok   Markdown keeps the kinds apart and leaves out the wrong finding
+5. Viewer and editor
+  ok   viewer sees no brief or add-source form
+  ok   viewer cannot change a source check
+  ok   editor can write a brief
+  ok   editor has no approve button
+6. Library and costs
+  ok   library lists the approved findings
+  ok   library leaves out the finding marked wrong
+  ok   searching 'dragon' lists only dragon findings (5, from every project with an approved report)
+  ok   costs page: no paid provider, nothing refused
+7. Phone
+  ok   research page fits a phone (390 <= 390)
+
+problems seen by the browser: none
+RESULT: PASS

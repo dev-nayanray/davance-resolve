@@ -16,6 +16,24 @@ Copy `.env.example` to `.env` and set strong values for:
 Never commit `.env`. Production startup rejects placeholder JWT/controller
 secrets and SQLite `DATABASE_URL`.
 
+### AI provider and spending limit (Phase 5)
+
+The default `LLM_PROVIDER=mock` costs nothing: agents and research use built-in rules. A paid provider
+starts only when all three are set, and otherwise refuses with the reason:
+
+- `LLM_API_KEY`
+- `AI_MONTHLY_LIMIT_USD` above 0. Every call is estimated and reserved against this limit before it is sent;
+  a call that would pass it is refused, and the step falls back to its rules with a warning. The Costs page
+  shows the month's spending, failures and refusals.
+- a known price for `LLM_MODEL`. The gpt-4o family is built in; for any other model set
+  `LLM_PRICE_INPUT_PER_MTOK` and `LLM_PRICE_OUTPUT_PER_MTOK` (US dollars per million tokens).
+
+### Research sources from Wikipedia (Phase 5)
+
+`RESEARCH_WIKIPEDIA_ENABLED=false` by default. When `true`, editors can fetch an article as a research
+source (free, no key; it records the page revision and its CC BY-SA licence). `RESEARCH_WIKIPEDIA_LANGUAGE`
+picks the language edition (default `en`). Nothing else in research calls the internet.
+
 ## 2. Start Compose stack
 
 ```bash

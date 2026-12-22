@@ -1,0 +1,20 @@
+8. Drive the test project to the SEO step (test approvals in the throwaway database)
+  state: READY_FOR_APPROVAL EDITING_PLAN_APPROVAL WAITING_APPROVAL 
+  approve editing_plan: 201
+  state: READY_FOR_APPROVAL COLOR_APPROVAL WAITING_APPROVAL 
+  approve color_grade: 201
+  state: READY_FOR_APPROVAL FINAL_RIGHTS_REVIEW PENDING 
+  approve audio_mix: 201
+  state: RIGHTS_REVIEW PRE_RENDER_QC PENDING 
+  approve final_rights_review: 201
+  state: READY_FOR_APPROVAL FINAL_RENDER_APPROVAL WAITING_APPROVAL 
+  approve final_render: 201
+  state: READY_FOR_APPROVAL PACKAGE_APPROVAL WAITING_APPROVAL 
+  ok   the SEO agent (A10) ran
+  research_report in metadata: {'credits': 1, 'version': 1, 'report_id': 6}
+  ok   A10 records which research report it used (v1)
+  ok   the video description carries the source credit
+  description tail: In this video we cover Phase 5 Sendai Nature Documentary 192417. Chapters are listed below with verified timecodes. |  | Sources: | - Test notes A, Test publisher A, CC BY 4.0
+
+problems seen by the browser: none
+RESULT: PASS

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, type CostLine, type Costs } from "../../lib/api";
+import { api, type AIMonth, type CostLine, type Costs } from "../../lib/api";
 import { money } from "../../lib/workflow";
 import { ErrorState, Spinner, StatCard } from "../../components/ui";
 
@@ -32,6 +32,7 @@ export default function CostsPage() {
         <StatCard label="AI calls" value={costs.ai_calls} />
         <StatCard label="AI providers used" value={costs.providers.join(", ") || "none"} />
       </div>
+      <MonthLimit month={costs.ai_month} />
       <CostTable title="By project" lines={costs.by_project} />
       <CostTable title="By agent" lines={costs.by_agent} />
       <CostTable title="By AI model" lines={costs.by_model} />
@@ -85,6 +86,42 @@ function CostTable({ title, lines }: { title: string; lines: CostLine[] }) {
           </table>
         </div>
       )}
+    </section>
+  );
+}
+
+function MonthLimit({ month }: { month: AIMonth }) {
+  const real = month.provider !== "mock";
+  const used = month.limit_usd > 0 ? Math.min(100, (month.spent_usd / month.limit_usd) * 100) : 0;
+  const since = new Date(month.month_start).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  return (
+    <section className="card" aria-labelledby="ai-month">
+      <h2 id="ai-month" style={{ fontWeight: 600, marginBottom: "0.5rem" }}>
+        AI spending this month ({since})
+      </h2>
+      {!real ? (
+        <p className="muted">
+          No paid AI provider is switched on: agents and research use built-in rules and cost nothing. Choosing a provider needs an
+          API key, a monthly limit (AI_MONTHLY_LIMIT_USD) and a known price for the model; without all three the system will not start one.
+        </p>
+      ) : (
+        <>
+          <p style={{ fontSize: "0.9rem" }}>
+            {month.provider} · {month.model} — {money(month.spent_usd)} of {money(month.limit_usd)} used. Calls that would pass the limit are
+            refused before they are sent.
+          </p>
+          <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(used)} aria-label="Share of the monthly limit used"
+            style={{ height: "0.5rem", background: "var(--border)", borderRadius: "999px", overflow: "hidden", margin: "0.5rem 0" }}>
+            <div style={{ width: `${used}%`, height: "100%", background: used >= 90 ? "#b91c1c" : "#2563eb" }} />
+          </div>
+        </>
+      )}
+      <ul style={{ fontSize: "0.85rem" }}>
+        <li>Calls this month: {month.calls}</li>
+        <li>Failed: {month.failed}</li>
+        <li>Refused at the limit: {month.refused}</li>
+        {month.in_flight > 0 && <li>Running now: {month.in_flight}</li>}
+      </ul>
     </section>
   );
 }

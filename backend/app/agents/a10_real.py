@@ -90,7 +90,7 @@ class A10Real(BaseAgent):
                 ),
                 user_prompt=f"Project: {project_name}\nType: {project_type}\nScene timing: {scene_timing}",
                 output_model=A10Output,
-                facts={"name": project_name, "type": project_type},
+                facts={"name": project_name, "type": project_type, "research": input_data.get("research")},
             )
             if result.ok and result.output:
                 llm_titles = list(result.output.titles)
@@ -132,6 +132,12 @@ class A10Real(BaseAgent):
                 "Chapters are listed below with verified timecodes from the editing plan. "
                 "Like and subscribe for more content."
             )
+
+        # Sources the owner's approved research says must be credited when copied from.
+        research = input_data.get("research") or {}
+        credits = [c for c in research.get("credits") or [] if c]
+        if credits and "Sources:" not in description:
+            description = description.rstrip() + "\n\nSources:\n" + "\n".join(f"- {c}" for c in credits)
 
         # Tags — project-type defaults + project name.
         tags = list(DEFAULT_KEYWORDS.get(project_type, ["video", "tutorial"]))
@@ -224,5 +230,9 @@ class A10Real(BaseAgent):
                 # Task 07: keyword source documentation
                 "keyword_source": "Estimated — no live keyword API configured; verify with a real keyword tool",
                 "search_intent_suggestions": search_intents,
+                "research_report": (
+                    {"report_id": research.get("report_id"), "version": research.get("version"), "credits": len(credits)}
+                    if research else None
+                ),
             },
         }

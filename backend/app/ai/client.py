@@ -409,19 +409,22 @@ class OpenAILLMProvider(LLMProvider):
 
     name = "openai"
 
-    # Cost per 1M tokens (USD), as of late 2025. Adjust as needed.
-    _COST_PER_1M = {
-        "gpt-4o": {"prompt": 2.50, "completion": 10.00},
-        "gpt-4o-mini": {"prompt": 0.15, "completion": 0.60},
-        "gpt-4-turbo": {"prompt": 10.00, "completion": 30.00},
-        "gpt-4": {"prompt": 30.00, "completion": 60.00},
-        "gpt-3.5-turbo": {"prompt": 0.50, "completion": 1.50},
-    }
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "gpt-4o",
+        base_url: str = "https://api.openai.com/v1",
+        price: Optional[tuple] = None,
+    ):
+        from app.ai.budget import KNOWN_PRICES
 
-    def __init__(self, api_key: str, model: str = "gpt-4o", base_url: str = "https://api.openai.com/v1"):
         self._api_key = api_key
         self._model = model
         self._base_url = base_url.rstrip("/")
+        # (input, output) dollars per million tokens; an unknown model is never priced as another one
+        self._price = price or KNOWN_PRICES.get(model)
+        if self._price is None:
+            raise LLMConfigurationError(f"no price is known for model {model!r}; set LLM_PRICE_INPUT_PER_MTOK and LLM_PRICE_OUTPUT_PER_MTOK")
 
     def structured(
         self,
@@ -566,8 +569,59 @@ class OpenAILLMProvider(LLMProvider):
 
     def _compute_cost(self, prompt_tokens: int, completion_tokens: int) -> float:
         """Compute the USD cost from token usage."""
-        rates = self._COST_PER_1M.get(self._model, self._COST_PER_1M["gpt-4o"])
-        return (prompt_tokens / 1_000_000) * rates["prompt"] + (completion_tokens / 1_000_000) * rates["completion"]
+        from app.ai.budget import cost_of
+
+        return cost_of(prompt_tokens, completion_tokens, self._price)
+
+
+class BudgetedProvider(LLMProvider):
+    """Wraps a paid provider: every call is reserved against the monthly limit before it is sent.
+
+    A call over the limit is not sent and returns ok=False with an `ai_budget:` error.
+    """
+
+    def __init__(self, inner: LLMProvider, model: str, price: tuple, limit_usd: float):
+        self._inner, self._model, self._price, self._limit = inner, model, price, limit_usd
+        self.name = inner.name
+
+    def __getattr__(self, attribute: str) -> Any:
+        return getattr(self._inner, attribute)
+
+    def structured(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        output_model: Type[BaseModel],
+        images: Optional[List[str]] = None,
+        facts: Optional[Dict[str, Any]] = None,
+        max_tokens: int = 2048,
+        temperature: float = 0.2,
+    ) -> LLMResult:
+        from app.ai import budget
+
+        estimate = budget.estimate_cost(self._price, system_prompt, user_prompt, output_model, facts, images, max_tokens)
+        try:
+            entry_id = budget.reserve(self.name, self._model, estimate, self._limit)
+        except budget.BudgetExceeded as exc:
+            logger.warning(f"AI call not sent: {exc}")
+            return LLMResult(ok=False, error=f"ai_budget: {exc}", provider=self.name, model=self._model)
+        try:
+            result = self._inner.structured(
+                system_prompt, user_prompt, output_model,
+                images=images, facts=facts, max_tokens=max_tokens, temperature=temperature,
+            )
+        except Exception as exc:
+            budget.settle(entry_id, ok=False, cost=estimate, error=f"no answer: {exc!r}")
+            raise
+        answered = bool(result.prompt_tokens or result.completion_tokens)
+        # Without token counts nothing says what the call used, so the estimate stands.
+        cost = result.cost_usd if answered else (0.0 if result.ok else estimate)
+        budget.settle(
+            entry_id, ok=result.ok, cost=cost,
+            prompt_tokens=result.prompt_tokens, completion_tokens=result.completion_tokens, error=result.error,
+        )
+        result.cost_usd = cost
+        return result
 
 
 # ─── Client singleton ─────────────────────────────────────────────────────
@@ -581,11 +635,24 @@ def _get_provider() -> LLMProvider:
     if settings.LLM_PROVIDER == "mock":
         return MockLLMProvider()
     elif settings.LLM_PROVIDER == "openai":
+        from app.ai.budget import price_for
+
         if not settings.LLM_API_KEY:
             raise LLMConfigurationError(
                 "LLM_PROVIDER is 'openai' but LLM_API_KEY is empty. Set the key, or set LLM_PROVIDER=mock."
             )
-        return OpenAILLMProvider(api_key=settings.LLM_API_KEY, model=settings.LLM_MODEL)
+        if settings.AI_MONTHLY_LIMIT_USD <= 0:
+            raise LLMConfigurationError(
+                "a real AI provider needs a monthly spending limit: set AI_MONTHLY_LIMIT_USD (US dollars)."
+            )
+        price = price_for(settings.LLM_MODEL, settings)
+        if price is None:
+            raise LLMConfigurationError(
+                f"no price is known for model {settings.LLM_MODEL!r}, so the spending limit cannot be kept: "
+                "set LLM_PRICE_INPUT_PER_MTOK and LLM_PRICE_OUTPUT_PER_MTOK."
+            )
+        inner = OpenAILLMProvider(api_key=settings.LLM_API_KEY, model=settings.LLM_MODEL, price=price)
+        return BudgetedProvider(inner, settings.LLM_MODEL, price, settings.AI_MONTHLY_LIMIT_USD)
     else:
         raise LLMConfigurationError(
             f"LLM_PROVIDER {settings.LLM_PROVIDER!r} is not supported. Use 'openai' or 'mock'."

@@ -97,6 +97,8 @@ class A03Real(BaseAgent):
                         "media_inventory": usable,
                         "name": project_name,
                         "target_duration": brief.get("target_duration", 60),
+                        # research the owner approved: facts, and labelled interpretations, legends, disputes
+                        "research": input_data.get("research"),
                     },
                 )
                 if result.ok and result.output:

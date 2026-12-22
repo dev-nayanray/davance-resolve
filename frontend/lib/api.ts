@@ -252,6 +252,150 @@ export interface Costs {
   by_agent: CostLine[];
   by_model: CostLine[];
   caps: { agent_id: string; cost_cap_per_project_usd: number }[];
+  ai_month: AIMonth;
+}
+
+export interface AIMonth {
+  provider: string;
+  model: string | null;
+  month_start: string;
+  limit_usd: number;
+  spent_usd: number;
+  calls: number;
+  failed: number;
+  refused: number;
+  in_flight: number;
+  by_model: { model: string; cost_usd: number; calls: number }[];
+}
+
+// ─── Research ─────────────────────────────────────────────────────────────
+
+export type SourceCheck = "UNCHECKED" | "RELIABLE" | "QUESTIONABLE";
+export type ClaimKind = "FACT" | "INTERPRETATION" | "LEGEND" | "DISPUTED";
+
+export interface ResearchSource {
+  id: number;
+  name: string;
+  reference: string;
+  publisher: string | null;
+  kind: string;
+  origin: string;
+  researched_on: string | null;
+  verification_status: SourceCheck;
+  license_type: string | null;
+  usage: string;
+  usage_rule: string;
+  usage_restrictions: string | null;
+  attribution: string | null;
+  notes: string | null;
+  text_chars: number;
+  text_preview: string;
+  text?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type SourceInput = Partial<
+  Pick<
+    ResearchSource,
+    "name" | "reference" | "publisher" | "kind" | "researched_on" | "verification_status" | "license_type" | "usage_restrictions" | "attribution" | "notes"
+  >
+> & { text?: string };
+
+export interface ReportRow {
+  id: number;
+  version: number;
+  topic: string | null;
+  status: "QUEUED" | "RUNNING" | "DONE" | "FAILED";
+  made_by: string | null;
+  decision: "APPROVED" | "REJECTED" | null;
+  summary: string | null;
+  error: string | null;
+  cost_usd: number;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface ResearchClaim {
+  id: string;
+  text: string;
+  kind: ClaimKind;
+  topic: string;
+  note: string;
+  evidence: { source_id: number; quote: string; found: boolean | null }[];
+  independent_sources?: number;
+  check?: "SUPPORTED" | "SINGLE_SOURCE" | "UNCERTAIN";
+  confidence?: "low" | "medium" | "high";
+  review: "VERIFIED" | "WRONG" | null;
+  review_note?: string | null;
+  reviewed_by?: string | null;
+  reason?: string;
+}
+
+export interface CopyrightRow {
+  source_id: number;
+  name: string;
+  license_type: string | null;
+  usage: string;
+  may_copy: boolean;
+  rule: string;
+  needs_credit: boolean;
+}
+
+export interface ResearchResult {
+  summary: string;
+  ai_summary: string;
+  claims: ResearchClaim[];
+  rejected: ResearchClaim[];
+  sections: Record<"facts" | "interpretations" | "legends" | "disputed" | "uncertain", string[]>;
+  answers: { question: string; claims: string[]; open: boolean }[];
+  open_questions: string[];
+  copyright: { note: string; sources: CopyrightRow[]; credits: string[]; reference_only: string[] };
+  sources: (Omit<ResearchSource, "text"> & { id: number })[];
+  warnings: string[];
+}
+
+export interface ResearchReport extends ReportRow {
+  brief: { topic?: string; questions?: string[]; focus?: string[]; notes?: string | null; source_ids?: number[] };
+  result: ResearchResult | null;
+  decision_comment: string | null;
+  decided_at: string | null;
+}
+
+export interface ResearchOverview {
+  project_id: string;
+  project_name: string;
+  wikipedia_enabled: boolean;
+  licences: string[];
+  sources: ResearchSource[];
+  reports: ReportRow[];
+  approved_report_id: number | null;
+}
+
+export interface ResearchLibrary {
+  sources: {
+    project_id: string;
+    project_name: string;
+    id: number;
+    name: string;
+    reference: string;
+    publisher: string | null;
+    license_type: string | null;
+    usage: string;
+    verification_status: SourceCheck;
+  }[];
+  findings: {
+    project_id: string;
+    project_name: string;
+    report_id: number;
+    version: number;
+    claim_id: string;
+    text: string;
+    kind: ClaimKind;
+    topic: string;
+    check: string;
+    review: string | null;
+  }[];
 }
 
 export interface ControllerReport {
@@ -541,6 +685,36 @@ export const api = {
     }),
   downloadManualDelivery: (projectId: string) =>
     download(`/projects/${projectId}/publishing/manual_delivery/download`, "manual-delivery.zip"),
+  // ─── Research ─────────────────────────────────────────────────
+  research: (projectId: string) => apiFetch<ResearchOverview>(`/projects/${projectId}/research`),
+  addResearchSource: (projectId: string, data: SourceInput) =>
+    apiFetch<ResearchSource>(`/projects/${projectId}/research/sources`, { method: "POST", body: JSON.stringify(data) }),
+  addWikipediaSource: (projectId: string, title: string) =>
+    apiFetch<ResearchSource>(`/projects/${projectId}/research/sources/wikipedia`, { method: "POST", body: JSON.stringify({ title }) }),
+  getResearchSource: (projectId: string, sourceId: number) =>
+    apiFetch<ResearchSource>(`/projects/${projectId}/research/sources/${sourceId}`),
+  editResearchSource: (projectId: string, sourceId: number, data: SourceInput) =>
+    apiFetch<ResearchSource>(`/projects/${projectId}/research/sources/${sourceId}`, { method: "PATCH", body: JSON.stringify(data) }),
+  startResearchReport: (
+    projectId: string,
+    data: { topic: string; questions: string[]; focus: string[]; notes?: string; source_ids: number[] },
+  ) => apiFetch<ResearchReport>(`/projects/${projectId}/research/reports`, { method: "POST", body: JSON.stringify(data) }),
+  getResearchReport: (projectId: string, reportId: number) =>
+    apiFetch<ResearchReport>(`/projects/${projectId}/research/reports/${reportId}`),
+  reviewResearchClaim: (projectId: string, reportId: number, claimId: string, review: "VERIFIED" | "WRONG" | null, note = "") =>
+    apiFetch<ResearchReport>(`/projects/${projectId}/research/reports/${reportId}/claims/${claimId}/review`, {
+      method: "POST",
+      body: JSON.stringify({ review, note }),
+    }),
+  decideResearchReport: (projectId: string, reportId: number, decision: "APPROVED" | "REJECTED", comment = "") =>
+    apiFetch<ResearchReport>(`/projects/${projectId}/research/reports/${reportId}/decision`, {
+      method: "POST",
+      body: JSON.stringify({ decision, comment }),
+    }),
+  exportResearchReport: (projectId: string, reportId: number, version: number) =>
+    download(`/projects/${projectId}/research/reports/${reportId}/export`, `research_report_v${String(version).padStart(2, "0")}.md`),
+  researchLibrary: (q = "", kind = "") =>
+    apiFetch<ResearchLibrary>(`/library/research?${new URLSearchParams(Object.entries({ q, kind }).filter(([, v]) => v))}`),
   // ─── Task 08: Dashboard stats ──────────────────────────────────────────
   dashboardStats: () =>
     apiFetch<{

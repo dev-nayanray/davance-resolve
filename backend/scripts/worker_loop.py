@@ -304,6 +304,18 @@ def _execute_in_thread(
     result_queue.put(result)
 
 
+def _run_research(db: Session, identity: str) -> bool:
+    """Run one waiting research report. A failure is recorded on the report, never raised."""
+    from app.research.report import run_next
+
+    try:
+        return run_next(db, identity) is not None
+    except Exception:  # noqa: BLE001
+        logger.exception("research report run failed")
+        db.rollback()
+        return False
+
+
 def run_worker_loop(
     poll_interval: Optional[float] = None,
     worker_id: Optional[str] = None,
@@ -337,6 +349,9 @@ def run_worker_loop(
                     break
                 task = machine.claim_next_task(db, worker_id=identity)
                 if task is None:
+                    # No workflow step is waiting: run one waiting research report, if any.
+                    if _run_research(db, identity):
+                        continue
                     _write_health(marker, worker_id=identity, state="idle")
                     # Wake periodically to refresh health even if poll is long.
                     stop.wait(min(poll, settings.WORKER_HEARTBEAT_INTERVAL_SECONDS))

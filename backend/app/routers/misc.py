@@ -88,6 +88,17 @@ class CostsResponse(BaseModel):
     by_agent: List[CostLine]
     by_model: List[CostLine]
     caps: List[Dict[str, Any]] = Field(description="Cost limit per project for each worker that has one")
+    ai_month: Dict[str, Any] = Field(default_factory=dict, description="This calendar month's AI spending against the monthly limit")
+
+
+def _ai_month(db: Session) -> Dict[str, Any]:
+    from app.ai.budget import month_summary
+
+    settings = get_settings()
+    summary = month_summary(db, settings.AI_MONTHLY_LIMIT_USD)
+    summary["provider"] = settings.LLM_PROVIDER
+    summary["model"] = settings.LLM_MODEL if settings.LLM_PROVIDER != "mock" else None
+    return summary
 
 
 @dashboard_router.get("/costs", response_model=CostsResponse)
@@ -112,6 +123,16 @@ def costs(user: CurrentUser = Depends(require_viewer), db: Session = Depends(get
         if usage:
             model = f"{usage.get('provider') or '?'} / {usage.get('model') or '?'}"
             add("model", model, model, cost, usage)
+    from app.db.models import ResearchReport
+    from app.research.report import RULES_LABEL
+
+    for report in db.query(ResearchReport).filter(ResearchReport.status == "DONE"):
+        if not report.made_by or report.made_by == RULES_LABEL:
+            continue  # made by the built-in rules: no AI call, nothing to count
+        usage = {"calls": 1}
+        add("project", report.project_id, names.get(report.project_id, report.project_id), float(report.cost_usd or 0.0), usage)
+        add("agent", "research", "Research (Agent 1 · Research and fact checking)", float(report.cost_usd or 0.0), usage)
+        add("model", report.made_by, report.made_by, float(report.cost_usd or 0.0), usage)
     ordered = {k: sorted(v.values(), key=lambda line: (-line.cost_usd, line.label)) for k, v in lines.items()}
     caps = [
         {"agent_id": c.agent_id, "cost_cap_per_project_usd": c.cost_cap_per_project_usd}
@@ -123,6 +144,7 @@ def costs(user: CurrentUser = Depends(require_viewer), db: Session = Depends(get
         ai_calls=sum(line.calls for line in ordered["model"]),
         providers=sorted({line.key.split(" / ")[0] for line in ordered["model"]}),
         by_project=ordered["project"], by_agent=ordered["agent"], by_model=ordered["model"], caps=caps,
+        ai_month=_ai_month(db),
     )
 
 
