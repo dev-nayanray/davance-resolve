@@ -490,6 +490,12 @@ def build_agent_input(db: Session, task: Task) -> Dict[str, Any]:
 
         input_data["edit_overrides"] = in_force(db, task.project_id)
 
+    # Changes to the publishing package from the Review page; Agent 10 applies them on every run.
+    if task.stage == int(WorkflowStage.SEO):
+        from app.publishing.changes import in_force as package_changes_in_force
+
+        input_data["package_changes"] = package_changes_in_force(db, task.project_id)
+
     # Transcripts given on the Finish page; the audio step makes subtitles from them.
     if task.stage == int(WorkflowStage.AUDIO):
         from app.voice.stored import in_force as transcripts_in_force

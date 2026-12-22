@@ -1140,8 +1140,12 @@ def record_approval(
     decision: ApprovalDecision,
     comments: Optional[str] = None,
     decided_by: Optional[int] = None,
+    redo_stage: Optional[WorkflowStage] = None,
 ) -> Approval:
     """Record an owner decision for an exact artifact version.
+
+    With REQUEST_CHANGES, `redo_stage` names an earlier working step to run again instead of the gate's own artifact
+    step (for example the SEO step when the package's text must change). It must be a step the artifact depends on.
 
     Identical concurrent decisions are idempotent: the database unique
     constraint and gate-row lock ensure only one approval/downstream
@@ -1160,6 +1164,14 @@ def record_approval(
     gate_stage = gate_stage_map.get(approval_type)
     if gate_stage is None:
         raise ValueError(f"unknown approval_type {approval_type!r}")
+    if redo_stage is not None:
+        artifact_stage = _artifact_stage(gate_stage)
+        if decision != ApprovalDecision.REQUEST_CHANGES:
+            raise ValueError("a step to redo can only be given with a change request")
+        if not stage_agents(redo_stage) or (
+            redo_stage != artifact_stage and artifact_stage not in _stages_after(redo_stage)
+        ):
+            raise ValueError(f"{redo_stage.name} is not a step that {artifact_stage.name} is built from")
     if db.get(Project, project_id) is None:
         raise ValueError(f"project {project_id} not found")
 
@@ -1280,7 +1292,7 @@ def record_approval(
             db, gate_task, TaskStatus.CHANGES_REQUESTED, by=str(decided_by), reason="owner requested changes"
         )
         _reopen_stage(
-            db, project_id, _artifact_stage(gate_stage), by=str(decided_by),
+            db, project_id, redo_stage or _artifact_stage(gate_stage), by=str(decided_by),
             reason=f"owner requested changes: {comments}" if comments else "owner requested changes",
             keep_task_id=gate_task.id,
         )

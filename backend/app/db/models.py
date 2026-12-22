@@ -714,3 +714,26 @@ class Transcript(Base):
     cleared: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     changed_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class PackageChange(Base):
+    """A person's change to the publishing package (Agent 10), from the Review page.
+
+    `field` is one of: title, description, tags, chapter_title (with `key` = the section id), require_words,
+    avoid_words, add_keywords, remove_keywords. Every change is a new row, so the history stays; the newest row for a
+    (field, key) is in force, and a row with `cleared` set takes it back. Agent 10 applies the changes in force every
+    time it runs. `revision` marks a change sent with a revision request.
+    """
+
+    __tablename__ = "package_changes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    field: Mapped[str] = mapped_column(String(32), nullable=False)
+    key: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    value: Mapped[Any] = mapped_column(JsonBIfPostgresElseJson, nullable=True)
+    cleared: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    revision: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    changed_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)

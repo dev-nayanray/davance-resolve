@@ -1,0 +1,6 @@
+owner@example.com steps: Where it stands | SEO step (Agents 10 and 11) | succeeded · version initial.rev7 | Package approval (step 21) | approved | Publish approval (step 22) | approved
+owner@example.com publications:  | Youtube: approved for publishing; not uploaded (no publisher is connected) | Facebook: approved for publishing; not uploaded (no publisher is connected) | Instagram: approved for publishing; not uploaded (no publisher is connected) | Manual: you recorded that you uploaded it by hand · 12/23/2026, 3:19:12 AM
+title hint: empty: the agent's own title (Matsushima Bay: Oyster Rafts)
+viewer@example.com steps: Where it stands | SEO step (Agents 10 and 11) | succeeded · version initial.rev7 | Package approval (step 21) | approved | Publish approval (step 22) | approved
+viewer@example.com publications:  | Youtube: approved for publishing; not uploaded (no publisher is connected) | Facebook: approved for publishing; not uploaded (no publisher is connected) | Instagram: approved for publishing; not uploaded (no publisher is connected) | Manual: you recorded that you uploaded it by hand · 12/23/2026, 3:19:12 AM
+problems: ['Failed to load resource: the server responded with a status of 401 (Unauthorized)', 'Failed to load resource: the server responded with a status of 401 (Unauthorized)']

@@ -17,7 +17,7 @@ const PAGES = [
   ["finish", "Sound, Subtitles & Graphics"],
   ["assets", "Assets & Rights"],
   ["qc", "QC Reports"],
-  ["publishing", "Publishing"],
+  ["publishing", "Publishing & Review"],
   ["workspace", "Workspace"],
 ];
 

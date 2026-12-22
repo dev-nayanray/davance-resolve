@@ -251,6 +251,7 @@ class KeywordRow(BaseModel):
     keyword: str
     search_volume: Optional[SourcedValue] = None
     intent: Optional[str] = None
+    found_in: List[str] = Field(default_factory=list, description="where in the project the keyword was found")
 
 
 class A10Output(_BaseAgentOutput):
@@ -265,6 +266,17 @@ class A10Output(_BaseAgentOutput):
                     "Timecodes must come from A03/A07 verified data."
     )
     metadata_package: Dict[str, Any]
+    # Phase 9: built from the project's own content; see app.publishing.package.
+    chosen_title: Optional[str] = None
+    title_sources: List[Dict[str, Any]] = Field(default_factory=list)
+    description_source: Optional[str] = None
+    tags_source: Optional[str] = None
+    chapter_check: Dict[str, Any] = Field(default_factory=dict)
+    limits: Dict[str, Any] = Field(default_factory=dict)
+    ai_suggestion: Optional[Dict[str, Any]] = None
+    changes_applied: List[str] = Field(default_factory=list)
+    audience_report: Dict[str, Any] = Field(default_factory=dict, description="Agent 11: estimates from the cut")
+    notes: List[str] = Field(default_factory=list)
 
 
 # ─── A11 Social Media & Distribution ───────────────────────────────────────

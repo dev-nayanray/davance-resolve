@@ -1,0 +1,41 @@
+B1. Owner opens Publishing & Review from the project page
+  ok   the audience report is shown as estimates
+  ok   the page says search volume is unknown
+  ok   the mock AI suggestion is marked
+  ok   the page says why there are no chapters
+  ok   download is locked before approval
+  ok   'delivered' is locked before approval
+B2. Editor changes the title by hand; cannot decide
+  ok   the editor has no decision buttons
+  ok   the editor cannot ask for a revision
+B3. Owner asks for a revision
+  state: READY_FOR_APPROVAL PACKAGE_APPROVAL CHANGES_REQUESTED 
+  ok   the editor's title is used: Morning on Matsushima Bay
+  ok   every title has Matsushima: ['Morning on Matsushima Bay', 'Matsushima Bay: Oyster Rafts', 'Matsushima: We come down to the bay every morning before the boats go out', 'Matsushima: Oyster Rafts with harbour guide Aiko Sato', 'Matsushima: Phase 8 Bay Morning 013912']
+  ok   the keyword was added
+  ok   the platform packages use the new title
+  ok   there are two versions
+B4. Owner compares the versions
+  ok   the comparison shows the new title and keyword
+B5. Owner rejects; everything stays locked
+  ok   the zip stays locked after the rejection
+B6. A new version, then the owner approves the package
+  state: READY_FOR_APPROVAL PACKAGE_APPROVAL SUPERSEDED 
+  ok   the title by hand survives the new version
+  ok   download unlocked after approval
+  ok   the zip holds the approved title (6 files)
+  ok   'delivered' still locked: publish not approved
+  ok   the publisher queue still has nothing of this project
+B7. Viewer sees the package, no controls
+  ok   the viewer has no change or decision controls
+  ok   the viewer can download the approved zip
+  ok   the API refuses a viewer's change
+B8. Phone layout
+  ok   no sideways scrolling on a phone (page 390px)
+B9. Publishing: TEST approval in the throwaway database; nothing is uploaded
+  state: COMPLETED FINAL_DELIVERY SUCCEEDED 
+  ok   recorded as delivered by hand
+  ok   the publisher queue now holds the approved package only (3 platform(s)); no publisher worker runs
+
+problems in the browser: 0
+FAILED CHECKS: 0

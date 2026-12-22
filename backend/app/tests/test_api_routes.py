@@ -118,6 +118,11 @@ SMOKE_ROUTES = [
     ("PUT", P + "/finish/transcripts/{sha256}", {"format": "text", "content": "Hello."}, None, OWNER),  # unknown: 404
     ("DELETE", P + "/finish/transcripts/{sha256}", None, None, OWNER),  # none in force: 404
     ("GET", P + "/finish/subtitles/{kind}", None, {"format": "srt"}, OWNER),
+    ("GET", P + "/review", None, None, OWNER),
+    ("PUT", P + "/review/changes", {"title": "Smoke title"}, None, OWNER),
+    ("POST", P + "/review/revision", {"comment": "smoke revision"}, None, OWNER),  # nothing waiting: 409
+    ("POST", P + "/review/decision", {"gate": "package", "decision": "APPROVE"}, None, OWNER),  # nothing waiting: 409
+    ("GET", P + "/review/compare", None, {"a": "{task_id}", "b": "{task_id}"}, OWNER),  # not an SEO version: 404
 ]
 
 # Reachable without credentials by design.
@@ -184,6 +189,11 @@ UNKNOWN_ID_ROUTES = {
     "PUT " + P + "/finish/transcripts/{sha256}": {"format": "text", "content": "Hello."},
     "DELETE " + P + "/finish/transcripts/{sha256}": None,
     "GET " + P + "/finish/subtitles/{kind}": None,
+    "GET " + P + "/review": None,
+    "PUT " + P + "/review/changes": {"title": "x"},
+    "POST " + P + "/review/revision": {"comment": "smoke revision"},
+    "POST " + P + "/review/decision": {"gate": "package", "decision": "APPROVE"},
+    "GET " + P + "/review/compare": None,
 }
 SERVICE_ONLY = ("/publishing/result", "/publishing/pending", "/workers/", "/controller/")
 
