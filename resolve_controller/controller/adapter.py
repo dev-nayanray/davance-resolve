@@ -40,6 +40,7 @@ ALLOWED_COMMANDS = {
     "import_media",
     "create_bin",
     "import_otio",
+    "open_timeline",
     "create_timeline_from_clips",
     "add_marker",
     "add_markers",
@@ -456,7 +457,7 @@ class ResolveAdapter:
 
         if ok and command in {"open_project", "create_project"} and not self.verify_project_identity(str(expected_project)):
             ok, error = False, f"project identity mismatch after {command}: expected {expected_project!r}"
-        if ok and command in {"import_otio", "create_timeline_from_clips"} and expected_timeline:
+        if ok and command in {"import_otio", "open_timeline", "create_timeline_from_clips"} and expected_timeline:
             if not self.verify_timeline_identity(str(expected_timeline)):
                 ok, error = False, f"timeline identity mismatch after {command}: expected {expected_timeline!r}"
         if ok and command in RESOLVE_MUTATING_COMMANDS and command != "close_project" and not self._save_project():
@@ -559,10 +560,10 @@ def _triple(value: Any, default: float) -> str:
     return " ".join(f"{n:.6g}" for n in numbers)
 
 
-def _cdl_map(cdl: Dict[str, Any]) -> Dict[str, str]:
+def _cdl_map(cdl: Dict[str, Any], node: int = 1) -> Dict[str, str]:
     """The README's SetCDL form: NodeIndex and three-number strings."""
     return {
-        "NodeIndex": "1",
+        "NodeIndex": str(node),
         "Slope": _triple(cdl.get("slope"), 1.0),
         "Offset": _triple(cdl.get("offset"), 0.0),
         "Power": _triple(cdl.get("power"), 1.0),
@@ -679,8 +680,28 @@ def _h_import_otio(adapter: ResolveAdapter, payload: Dict[str, Any]) -> Handler:
     if timeline is None:
         return False, None, "ImportTimelineFromFile returned None (check the frame rate and that the media paths exist here)", "MediaPool.ImportTimelineFromFile"
     project.SetCurrentTimeline(timeline)
-    clips = len(timeline.GetItemListInTrack("video", 1) or [])
-    return True, {"timeline": name, "otio_path": otio_path, "video_clips": clips}, None, "MediaPool.ImportTimelineFromFile"
+    applied: Dict[str, str] = {}
+    for key, value in (payload.get("timeline_settings") or {}).items():
+        # useCustomSettings goes first in the payload, so the size can be set on this timeline only.
+        if not timeline.SetSetting(str(key), str(value)):
+            return False, None, f"Timeline.SetSetting refused {key}={value}", "Timeline.SetSetting"
+        applied[str(key)] = str(value)
+    video_tracks = int(timeline.GetTrackCount("video") or 1)
+    per_track = [len(timeline.GetItemListInTrack("video", i) or []) for i in range(1, video_tracks + 1)]
+    value = {"timeline": name, "otio_path": otio_path, "video_clips": sum(per_track),
+             "video_clips_per_track": per_track, "settings": applied}
+    return True, value, None, "MediaPool.ImportTimelineFromFile"
+
+
+def _h_open_timeline(adapter: ResolveAdapter, payload: Dict[str, Any]) -> Handler:
+    """Make an existing timeline the current one (the highlight and the short are rendered from their own)."""
+    name = payload.get("timeline_name")
+    timeline = _find_timeline(_project(adapter), name) if name else None
+    if timeline is None:
+        return False, None, f"no timeline named {name!r} in this project", "Project.SetCurrentTimeline"
+    if not _project(adapter).SetCurrentTimeline(timeline):
+        return False, None, f"SetCurrentTimeline refused {name!r}", "Project.SetCurrentTimeline"
+    return True, {"timeline": name}, None, "Project.SetCurrentTimeline"
 
 
 def _h_create_timeline_from_clips(adapter: ResolveAdapter, payload: Dict[str, Any]) -> Handler:
@@ -742,6 +763,7 @@ def _h_apply_grade(adapter: ResolveAdapter, payload: Dict[str, Any]) -> Handler:
         return False, None, "missing 'grades'", "TimelineItem.SetCDL"
     applied, errors = [], []
     used = set()
+    missing_nodes: set = set()
     for track, item in _track_items(timeline, "video"):
         grade = grades.get(_source_path(item))
         if grade is None:
@@ -762,11 +784,34 @@ def _h_apply_grade(adapter: ResolveAdapter, payload: Dict[str, Any]) -> Handler:
                 errors.append(f"SetLUT refused {lut} for {item.GetName()}")
                 continue
             entry["lut"] = lut
+        # The look (node 2) and a creative LUT (node 3), only on a node the clip has: the API cannot add nodes.
+        available = int(item.GetNumNodes() or 1)
+        for node in grade.get("nodes") or []:
+            index = int(node.get("index") or 0)
+            if index > available:
+                cdl = _cdl_map(node["cdl"], index) if node.get("cdl") else {}
+                what = (f"Gain (slope) {cdl['Slope']}, Lift (offset) {cdl['Offset']}, Gamma (power) {cdl['Power']}, "
+                        f"Saturation {cdl['Saturation']}") if cdl else f"the LUT {os.path.basename(str(node.get('lut_path')))}"
+                missing_nodes.add((index, node.get("name") or f"node {index}", what))
+                continue
+            if node.get("cdl") and not item.SetCDL(_cdl_map(node["cdl"], index)):
+                errors.append(f"SetCDL refused node {index} for {item.GetName()}")
+            elif node.get("lut_path") and not item.SetLUT(index, node["lut_path"]):
+                errors.append(f"SetLUT refused node {index} ({node['lut_path']}) for {item.GetName()}")
+            else:
+                entry.setdefault("nodes", []).append(index)
         applied.append(entry)
     unmatched = sorted(set(grades) - used)
     if unmatched:
         errors.append(f"no timeline clip comes from: {unmatched[:5]}")
-    return not errors, {"applied": applied, "clips": len(applied)}, "; ".join(errors) or None, "TimelineItem.SetCDL"
+    value = {"applied": applied, "clips": len(applied)}
+    if missing_nodes and not errors:
+        value["manual_steps"] = [
+            f"Color page: add serial node {index} ({name}) to the graded clips and set {what}; the scripting API "
+            "cannot add nodes" for index, name, what in sorted(missing_nodes)
+        ]
+        return False, value, "unsupported: the clips have fewer nodes than the grade plan; nodes 1 applied", "TimelineItem.SetCDL"
+    return not errors, value, "; ".join(errors) or None, "TimelineItem.SetCDL"
 
 
 def _h_apply_cdl(adapter: ResolveAdapter, payload: Dict[str, Any]) -> Handler:
@@ -1070,6 +1115,7 @@ _HANDLERS = {
     "import_media": _h_import_media,
     "create_bin": _h_create_bin,
     "import_otio": _h_import_otio,
+    "open_timeline": _h_open_timeline,
     "create_timeline_from_clips": _h_create_timeline_from_clips,
     "add_marker": _h_add_marker,
     "add_markers": _h_add_markers,

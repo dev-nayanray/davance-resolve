@@ -268,6 +268,231 @@ export interface AIMonth {
   by_model: { model: string; cost_usd: number; calls: number }[];
 }
 
+// ─── Shots and plan (Phase 6) ─────────────────────────────────────────────
+
+export type Verdict = "keep" | "check" | "reject";
+
+export interface Shot {
+  sha256: string;
+  file_name: string;
+  duration_seconds: number;
+  resolution: string;
+  camera: string | null;
+  profile: string | null;
+  verdict: Verdict | null;
+  score: number | null;
+  reasons: string[];
+  measures: Record<string, any> | null;
+  near_duplicate_of: string | null;
+  frame_url: string | null;
+  label: "GOOD" | "BAD" | null;
+  label_note: string | null;
+  labelled_at: string | null;
+}
+
+export interface AgreementPair {
+  project_id: string;
+  project_name: string;
+  sha256: string;
+  name: string;
+  verdict: string;
+  label: string;
+  reasons: string[];
+  note: string | null;
+}
+
+export interface Agreement {
+  labelled: number;
+  table: Record<"keep" | "check" | "reject" | "none", { GOOD: number; BAD: number }>;
+  decided_by_agent: number;
+  agreed: number;
+  agreement: number | null;
+  kept_but_you_said_bad: AgreementPair[];
+  rejected_but_you_said_good: AgreementPair[];
+  check: AgreementPair[];
+  target: number;
+}
+
+export interface ShotsOverview {
+  project_id: string;
+  project_name: string;
+  analysed_at: string | null;
+  output_id: number | null;
+  shots: Shot[];
+  agreement: Agreement;
+}
+
+export interface ScriptLine {
+  kind: "fact" | "interpretation" | "legend" | "disputed";
+  text: string;
+  finding: string;
+  sources: string[];
+}
+
+// ─── Edit and grade (Phase 7) ───────────────────────────────────────────
+
+export interface EditEvent {
+  source_file_id: string;
+  file: string;
+  in: number;
+  out: number;
+  start: number;
+  seconds: number;
+  role: string;
+  section: string;
+  camera_angle?: string;
+}
+
+export interface EditCut {
+  aspect: string;
+  seconds: number;
+  target_seconds?: number;
+  tracks: { V1: EditEvent[]; V2: EditEvent[]; A1: EditEvent[] };
+  transitions: { at: number; between: string[]; type?: string }[];
+  notes?: string[];
+  note?: string | null;
+  rule?: string;
+  framing?: string;
+}
+
+export interface EditClip {
+  source_file_id: string;
+  file: string;
+  role: string;
+  role_source: string;
+  score: number;
+  recorded_at: string | null;
+  camera: string | null;
+  pinned_to: string | null;
+  in_main_timeline: boolean;
+  range: [number, number];
+}
+
+export interface Edit {
+  made_by: string;
+  clips: EditClip[];
+  multicam: { group: number; angles: { file: string; camera: string | null; offset_seconds: number }[]; sync: string }[];
+  sections: { id: string; title: string; target_seconds: number; seconds: number }[];
+  main: EditCut;
+  highlight: EditCut;
+  short: EditCut;
+  missing_shots: { section: string; title?: string; panel?: string; reason: string; [key: string]: unknown }[];
+  left_out_by_you: { file: string; reason: string }[];
+  overrides_applied: string[];
+}
+
+export interface EditChange {
+  role: "A_ROLL" | "B_ROLL" | "EXCLUDE" | null;
+  panel: string | null;
+  in_seconds: number | null;
+  out_seconds: number | null;
+  note: string | null;
+  changed_at: string;
+}
+
+export interface GradeNode {
+  index: number;
+  name: string;
+  cdl?: { slope: number[]; offset: number[]; power: number[]; saturation: number };
+  lut?: string;
+}
+
+export interface GradeClip {
+  source_file_id: string;
+  file: string;
+  camera: string;
+  log_lut: string | null;
+  nodes: GradeNode[];
+  reasons: string[];
+  at_limit: string[];
+  qc: {
+    passed: boolean;
+    problems: string[];
+    before?: Record<string, number>;
+    after?: Record<string, number>;
+  };
+}
+
+export interface Grade {
+  look: string;
+  look_title: string;
+  look_lut: string | null;
+  reference_camera: string | null;
+  cameras: { camera: string; clips: number; reference: boolean; luma_before: number | null; luma_after: number | null;
+    difference_to_reference?: number; matched?: boolean }[];
+  clips: GradeClip[];
+  node_plan: { index: number; name: string; what: string }[];
+  limits: string[];
+}
+
+export interface EditOverview {
+  project_id: string;
+  project_name: string;
+  edit: Edit | null;
+  version: number;
+  versions: { version: number; output_id: number; made_at: string; has_edit: boolean; changes_applied: number; main_seconds: number | null }[];
+  sections: { id: string; title: string }[];
+  changes: Record<string, EditChange>;
+  clips: { sha256: string; file_name: string; duration_seconds: number; speech: boolean | null; speech_detail: string | null;
+    camera: string | null }[];
+  timelines: { version: number | null; mode: string | null; resolve_verified: boolean | null;
+    items: { kind: string; name: string; aspect: string; seconds: number; dissolves?: number; v1_clips?: number; v2_clips?: number }[] };
+  grade: Grade | null;
+  grade_versions: { version: number; output_id: number; made_at: string }[];
+  look: { current: string; lut: string | null; choices: { id: string; title: string; about: string }[] };
+}
+
+export interface EditComparison {
+  a: number;
+  b: number;
+  edit: {
+    added: { file: string; seconds: number }[];
+    removed: { file: string; seconds: number }[];
+    trimmed: { file: string; seconds_before: number; seconds_after: number }[];
+    moved: { file: string; sections_before: string[]; sections_after: string[]; tracks_before: string[]; tracks_after: string[] }[];
+    role_changes: { file: string; before: string; after: string; because: string }[];
+    sections: { id: string; title: string; seconds_before: number | null; seconds_after: number }[];
+    totals: Record<string, { before: number | null; after: number | null }>;
+    same: boolean;
+  };
+  grade: { look_before: string | null; look_after: string | null; changed: { file: string }[]; same: boolean } | null;
+  grade_note: string | null;
+}
+
+export interface EditChangeInput {
+  role?: "A_ROLL" | "B_ROLL" | "EXCLUDE";
+  panel?: string;
+  in_seconds?: number;
+  out_seconds?: number;
+  note?: string;
+}
+
+export interface PlanOverview {
+  project_id: string;
+  project_name: string;
+  task_id: string | null;
+  made_at: string | null;
+  plan: ProductionPlan | null;
+  stored_research_version: number | null;
+}
+
+export interface ProductionPlan {
+  made_by: string;
+  direction: {
+    title: string;
+    goal: string;
+    audience: string;
+    tone: string;
+    length_seconds: number;
+    format: { aspect_ratio: string | null; frame_rate: number | null; resolution: string | null; platforms: string[] };
+    research_report: { report_id: number; version: number } | null;
+  };
+  script: { sections: { id: string; title: string; seconds: number; purpose: string; lines: ScriptLine[] }[]; rule: string | null; credits: string[] };
+  storyboard: { panel: number; section: string; seconds: number; shots_needed: string[]; narration: string | null }[];
+  schedule: { step: number; name: string; done_by: string; your_approval: boolean }[];
+  warnings: string[];
+}
+
 // ─── Research ─────────────────────────────────────────────────────────────
 
 export type SourceCheck = "UNCHECKED" | "RELIABLE" | "QUESTIONABLE";
@@ -685,6 +910,25 @@ export const api = {
     }),
   downloadManualDelivery: (projectId: string) =>
     download(`/projects/${projectId}/publishing/manual_delivery/download`, "manual-delivery.zip"),
+  // ─── Shots and plan ──────────────────────────────────────────
+  shots: (projectId: string) => apiFetch<ShotsOverview>(`/projects/${projectId}/shots`),
+  labelShot: (projectId: string, sha256: string, label: "GOOD" | "BAD" | null, note = "") =>
+    apiFetch<Shot>(`/projects/${projectId}/shots/${sha256}/label`, { method: "POST", body: JSON.stringify({ label, note }) }),
+  shotAgreement: () => apiFetch<Agreement>("/shots/agreement"),
+  productionPlan: (projectId: string) =>
+    apiFetch<PlanOverview>(
+      `/projects/${projectId}/plan`,
+    ),
+  // ─── Edit and grade ──────────────────────────────────────────
+  edit: (projectId: string) => apiFetch<EditOverview>(`/projects/${projectId}/edit`),
+  setEditChange: (projectId: string, sha256: string, change: EditChangeInput) =>
+    apiFetch<any>(`/projects/${projectId}/edit/changes/${sha256}`, { method: "PUT", body: JSON.stringify(change) }),
+  clearEditChange: (projectId: string, sha256: string) =>
+    apiFetch<any>(`/projects/${projectId}/edit/changes/${sha256}`, { method: "DELETE" }),
+  compareEdits: (projectId: string, a: number, b: number) =>
+    apiFetch<EditComparison>(`/projects/${projectId}/edit/compare?a=${a}&b=${b}`),
+  setLook: (projectId: string, look: string, lookLut: string | null) =>
+    apiFetch<any>(`/projects/${projectId}/edit/look`, { method: "PUT", body: JSON.stringify({ look, look_lut: lookLut }) }),
   // ─── Research ─────────────────────────────────────────────────
   research: (projectId: string) => apiFetch<ResearchOverview>(`/projects/${projectId}/research`),
   addResearchSource: (projectId: string, data: SourceInput) =>

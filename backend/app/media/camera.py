@@ -96,3 +96,66 @@ def filter_luts(suggestions: List[str], profiles: List[Dict[str, Any]]) -> List[
     if wanted and wanted not in kept:
         kept.insert(0, wanted)
     return kept[:3]
+
+
+def _bit_depth(video: Dict[str, Any]) -> Optional[int]:
+    raw = video.get("bits_per_raw_sample")
+    if raw and str(raw).isdigit():
+        return int(raw)
+    match = re.search(r"p(9|10|12|14|16)(?:le|be)?$", video.get("pix_fmt") or "")
+    if match:
+        return int(match.group(1))
+    return 8 if video.get("pix_fmt") else None
+
+
+def _chroma(pix_fmt: str) -> Optional[str]:
+    for pattern, name in (("444", "4:4:4"), ("422", "4:2:2"), ("420", "4:2:0"), ("411", "4:1:1"), ("gray", "monochrome")):
+        if pattern in pix_fmt:
+            return name
+    return "4:4:4" if pix_fmt.startswith(("rgb", "bgr", "gbr")) else None
+
+
+def _rotation(video: Dict[str, Any], tags: Dict[str, str]) -> Optional[int]:
+    for side in video.get("side_data_list") or []:
+        if "rotation" in side:
+            return int(side["rotation"])
+    if tags.get("rotate", "").lstrip("-").isdigit():
+        return int(tags["rotate"])
+    return None
+
+
+def technical(probe: Dict[str, Any]) -> Dict[str, Any]:
+    """Technical facts of the first video stream, each with where it came from; None when the file does not say."""
+    video = next((s for s in probe.get("streams", []) if s.get("codec_type") == "video"), {})
+    tags = _tags(probe)
+    pix_fmt = video.get("pix_fmt") or ""
+
+    def field(value: Any, where: str) -> Dict[str, Any]:
+        if value in (None, "", "unknown"):
+            return {"value": None, "source": "ffprobe", "detail": f"{where}: not in the file"}
+        return {"value": value, "source": "ffprobe", "detail": where}
+
+    return {
+        "codec": field(" ".join(v for v in (video.get("codec_name"), video.get("profile")) if v) or None, "video.codec_name, video.profile"),
+        "bit_depth": field(_bit_depth(video), "video.bits_per_raw_sample or pix_fmt"),
+        "chroma": field(_chroma(pix_fmt), f"video.pix_fmt={pix_fmt or '?'}"),
+        "color_primaries": field(video.get("color_primaries"), "video.color_primaries"),
+        "color_transfer": field(video.get("color_transfer"), "video.color_transfer"),
+        "color_space": field(video.get("color_space"), "video.color_space"),
+        "color_range": field(video.get("color_range"), "video.color_range"),
+        "timecode": field(tags.get("timecode"), "tags.timecode"),
+        "recorded_at": field(tags.get("com.apple.quicktime.creationdate") or tags.get("creation_time"), "tags.creation_time"),
+        "rotation": field(_rotation(video, tags), "video.side_data rotation or tags.rotate"),
+    }
+
+
+def describe_file(file_path: str) -> Dict[str, Any]:
+    """Camera, picture profile and technical facts of one file (Agent 2)."""
+    from app.media.engine import MediaEngineError, _run_ffprobe
+
+    try:
+        probe = _run_ffprobe(file_path)
+    except (MediaEngineError, ValueError, OSError) as exc:
+        return {"camera": None, "profile": "unknown", "log": None, "hdr": False, "conversion_lut": None,
+                "confidence": "unknown", "transfer": None, "evidence": [f"could not read the file: {exc}"], "technical": {}}
+    return {**detect(probe), "technical": technical(probe)}

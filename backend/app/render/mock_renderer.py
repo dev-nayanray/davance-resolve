@@ -82,8 +82,11 @@ def _segment_length(segment: Segment) -> float:
     return max(0.0, float(_ffprobe_rendered(segment.path).get("format", {}).get("duration") or 0.0) - segment.start)
 
 
-def _join_segments(segments: List[Segment], preset: RenderPreset, output_path: str) -> None:
-    """Join the shots in order and bring the mix to the preset's loudness."""
+def _join_segments(segments: List[Segment], preset: RenderPreset, output_path: str, fill: bool = False) -> None:
+    """Join the shots in order and bring the mix to the preset's loudness.
+
+    fill: crop the centre of each shot to fill the frame (the 9:16 short) instead of letterboxing it.
+    """
     from app.media.audio import LOUDNESS_TARGETS, measure_loudness
 
     lengths = [_segment_length(s) for s in segments]
@@ -120,9 +123,14 @@ def _join_segments(segments: List[Segment], preset: RenderPreset, output_path: s
         args = []
         for segment, length in zip(segments, lengths):
             args += ["-ss", f"{segment.start:.3f}", "-t", f"{length:.3f}", "-i", segment.path]
+        frame = (
+            f"scale={preset.width}:{preset.height}:force_original_aspect_ratio=increase,crop={preset.width}:{preset.height}"
+            if fill else
+            f"scale={preset.width}:{preset.height}:force_original_aspect_ratio=decrease,"
+            f"pad={preset.width}:{preset.height}:(ow-iw)/2:(oh-ih)/2"
+        )
         chains = [
-            f"[{i}:v:0]scale={preset.width}:{preset.height}:force_original_aspect_ratio=decrease,"
-            f"pad={preset.width}:{preset.height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={preset.fps},format={pixel_format},"
+            f"[{i}:v:0]{frame},setsar=1,fps={preset.fps},format={pixel_format},"
             f"setpts=PTS-STARTPTS[v{i}]"
             for i in range(len(segments))
         ]
@@ -151,6 +159,7 @@ def mock_render(
     produce_corrupt: bool = False,
     produce_zero_frames: bool = False,
     segments: Optional[List[Segment]] = None,
+    fill: bool = False,
 ) -> MockRenderResult:
     """Render a file with ffmpeg (dev/test path).
 
@@ -198,7 +207,7 @@ def mock_render(
         subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=60)
     else:
         try:
-            _join_segments(segments or [Segment(path=source_clip_path)], preset, output_path)
+            _join_segments(segments or [Segment(path=source_clip_path)], preset, output_path, fill=fill)
         except subprocess.CalledProcessError as exc:
             raise RuntimeError(f"ffmpeg render failed: {(exc.stderr or '').strip()[-400:]}") from exc
 

@@ -59,6 +59,7 @@ def _colour(input_data: Dict[str, Any], lut_folder: Optional[str], plan: Conform
         for f in scan_folder(lut_folder).get("files", []) if f.get("ok")
     }
     used = {s.get("source_file_id") for s in (input_data.get("editing_plan") or {}).get("shots") or [] if isinstance(s, dict)}
+    nodes_by_shot = {row.get("source_file_id"): row.get("nodes") or [] for row in (colour.get("grade") or {}).get("clips") or []}
     grades = []
     for entry in colour.get("cdl") or []:
         shot = per_shot.get(entry.get("shot_ref"))
@@ -77,9 +78,33 @@ def _colour(input_data: Dict[str, Any], lut_folder: Optional[str], plan: Conform
                     f"Color page: apply the conversion LUT '{lut_name}' to the clips from "
                     f"{os.path.basename(shot['file_path'])} (no {lut_name}.cube in the LUT folder)."
                 )
+        _look_nodes(grade, nodes_by_shot.get(entry.get("shot_ref")) or [], lut_files, plan)
         grades.append(grade)
     if grades:
         plan.steps.append(ConformStep("grade", "apply_grade", {"grades": grades}))
+
+
+def _look_nodes(grade: Dict[str, Any], nodes: List[Dict[str, Any]], lut_files: Dict[str, str], plan: ConformPlan) -> None:
+    """Agent 6's look (node 2, a CDL) and creative LUT (node 3). Node 1 is the correction above."""
+    extra = []
+    for node in nodes:
+        index = int(node.get("index") or 0)
+        if index < 2:
+            continue
+        if node.get("cdl"):
+            extra.append({"index": index, "name": node.get("name"), "cdl": _cdl(node["cdl"])})
+        elif node.get("lut"):
+            name = str(node["lut"])
+            lut_file = lut_files.get(name.lower()) or lut_files.get(name.lower().removesuffix(".cube"))
+            if lut_file:
+                extra.append({"index": index, "name": node.get("name"), "lut_path": lut_file})
+            else:
+                step = (f"Color page: add the creative LUT '{name}' on node {index} "
+                        f"(no {name.removesuffix('.cube')}.cube in the LUT folder).")
+                if step not in plan.manual_steps:
+                    plan.manual_steps.append(step)
+    if extra:
+        grade["nodes"] = extra
 
 
 def _titles(input_data: Dict[str, Any], project_name: str, plan: ConformPlan) -> None:

@@ -10,7 +10,10 @@ import { ErrorState, Spinner, StatusBadge } from "../../../components/ui";
 import { LockButton, LockNote } from "../../../components/tasks";
 
 const PAGES = [
+  ["plan", "Plan"],
   ["research", "Research"],
+  ["shots", "Shots"],
+  ["edit", "Edit & Grade"],
   ["assets", "Assets & Rights"],
   ["qc", "QC Reports"],
   ["publishing", "Publishing"],

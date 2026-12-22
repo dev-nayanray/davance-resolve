@@ -258,20 +258,14 @@ class MockLLMProvider(LLMProvider):
         }
 
     def _mock_a02(self, facts: Dict[str, Any]) -> Dict[str, Any]:
-        """Mock A02: produce a footage analysis with best-shot ranking (creative).
-
-        The mock uses the measured facts (sha256, duration, scene_cuts) +
-        applies a heuristic best-shot score. The LLM's creative contribution
-        is the shot labels + best-shot ranking; the measured values come from
-        the Media Engine.
+        """Mock A02: a footage analysis shaped like the real one. It gives no best-shot score: that is
+        measured from the footage by Agent 3, and an invented one would look like a measurement.
         """
         files = facts.get("files", [])
         items = []
         for f in files:
             sha = f.get("sha256", "")
             path = f.get("file_path", "")
-            # Creative: best-shot score based on the file path (deterministic).
-            score = 0.7 if "clip_a" in path else (0.6 if "clip_b" in path else 0.5)
             items.append({
                 "file_path": path,
                 "sha256": sha,
@@ -283,7 +277,7 @@ class MockLLMProvider(LLMProvider):
                 "mime": {"value": "video/mp4", "source": "ffprobe"},
                 "duplicate_of": None,
                 "scene_cuts": {"value": [0.0, 2.0, 4.0], "source": "pyscenedetect"},
-                "best_shot_score": score,
+                "best_shot_score": None,  # measured by Agent 3 (app.media.vision), never made up
             })
         return {
             "agent_id": "A02",
@@ -291,7 +285,7 @@ class MockLLMProvider(LLMProvider):
             "summary": f"Mock LLM footage analysis: {len(items)} file(s).",
             "warnings": [],
             "media_inventory": items,
-            "footage_summary": "Mock analysis with LLM-ranked best shots.",
+            "footage_summary": "Mock analysis.",
             "recommended_editing_sections": [],
         }
 

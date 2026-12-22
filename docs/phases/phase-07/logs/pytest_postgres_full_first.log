@@ -1,0 +1,123 @@
+........................................................................ [ 12%]
+............F........................................................... [ 24%]
+........................................................................ [ 36%]
+........................................................................ [ 49%]
+........................................................................ [ 61%]
+........................................................................ [ 73%]
+........................................................................ [ 85%]
+........................................................................ [ 98%]
+...........                                                              [100%]
+================================== FAILURES ===================================
+_____________ test_multi_clip_render_contains_every_planned_shot ______________
+
+db = <sqlalchemy.orm.session.Session object at 0x00000190CF52EF00>
+tmp_path = WindowsPath('<temp>/pytest-of-<user>/pytest-152/test_multi_clip_render_contain0')
+
+    def test_multi_clip_render_contains_every_planned_shot(db, tmp_path):
+        raw = tmp_path / "p" / "02_Raw_Footage"
+        raw.mkdir(parents=True)
+        clips = [shutil.copy(src, raw / Path(src).name) for src in ensure_fixtures()]
+        project = _project_with_clips(db, tmp_path / "p", [str(c) for c in clips])
+        _run_to_render_qc(db, project.id)
+        plan = db.get(AgentOutput, _latest(db, project.id, WorkflowStage.EDITING_PLAN).output_id).output_json
+        planned = sum(s["out_point_seconds"] - s["in_point_seconds"] for s in plan["shots"])
+        render = db.query(Render).filter(Render.project_id == project.id).first()
+        assert {s["source_file_id"] for s in plan["shots"]} == {engine.compute_sha256(str(c)) for c in clips}  # every clip is in the edit
+>       assert render is not None and abs(render.duration_seconds - planned) < 0.5
+E       assert (<app.db.models.Render object at 0x00000190CF57B8C0> is not None and 3.0 < 0.5)
+E        +  where 3.0 = abs((12.0 - 15.0))
+E        +    where 12.0 = <app.db.models.Render object at 0x00000190CF57B8C0>.duration_seconds
+
+app\tests\test_core_defects.py:309: AssertionError
+---------------------------- Captured stderr call -----------------------------
+2026-12-23 00:30:10.272 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task 0c5c5284 (stage 1, agent A01)
+2026-12-23 00:30:10.291 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task 0c5c5284 -> SUCCEEDED
+2026-12-23 00:30:10.300 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task 420ed15a (stage 2, agent A02)
+2026-12-23 00:30:12.291 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task 420ed15a -> SUCCEEDED
+2026-12-23 00:30:12.310 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task eecfd19b (stage 3, agent A08)
+2026-12-23 00:30:12.337 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task eecfd19b -> SUCCEEDED
+2026-12-23 00:30:12.353 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task 2f6ae85a (stage 4, agent A02)
+2026-12-23 00:30:13.584 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task 2f6ae85a -> SUCCEEDED
+2026-12-23 00:30:13.594 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task 6848c4ec (stage 5, agent A03)
+2026-12-23 00:30:13.614 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task 6848c4ec -> SUCCEEDED
+2026-12-23 00:30:13.638 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task fffe1158 (stage 7, agent A01)
+2026-12-23 00:30:13.652 +06:00 | INFO     | app.media.otio_export:export_edit_to_otio:185 - exported OTIO defects_main_v1 to <temp>\pytest-of-<user>\pytest-152\test_multi_clip_render_contain0\p\07_Resolve_Project\defects_main_v1.otio: V1 4, V2 0, A1 4, 0 dissolve(s)
+2026-12-23 00:30:13.654 +06:00 | INFO     | app.media.otio_export:export_edit_to_otio:185 - exported OTIO defects_highlight_v1 to <temp>\pytest-of-<user>\pytest-152\test_multi_clip_render_contain0\p\07_Resolve_Project\defects_highlight_v1.otio: V1 3, V2 0, A1 3, 0 dissolve(s)
+2026-12-23 00:30:13.660 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task fffe1158 -> SUCCEEDED
+2026-12-23 00:30:13.669 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task d7113c7e (stage 8, agent A04)
+2026-12-23 00:30:14.698 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task d7113c7e -> SUCCEEDED
+2026-12-23 00:30:14.722 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task b707a3ad (stage 10, agent A05)
+2026-12-23 00:30:14.740 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task b707a3ad -> SUCCEEDED
+2026-12-23 00:30:14.752 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task f781c07e (stage 11, agent A06)
+2026-12-23 00:30:15.789 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task f781c07e -> SUCCEEDED
+2026-12-23 00:30:15.816 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task beddfbc0 (stage 13, agent A08)
+2026-12-23 00:30:15.837 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task beddfbc0 -> SUCCEEDED
+2026-12-23 00:30:15.860 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task b1c9f515 (stage 14, agent A07)
+2026-12-23 00:30:15.880 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task b1c9f515 -> SUCCEEDED
+2026-12-23 00:30:15.889 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task 3b87c91b (stage 15, agent A01)
+2026-12-23 00:30:15.919 +06:00 | INFO     | app.render.dispatcher:dispatch_render:1049 - dispatching mock render 1 v1 -> <temp>\pytest-of-<user>\pytest-152\test_multi_clip_render_contain0\p\09_Exports\defects\defects_v01_youtube_16x9.mp4
+2026-12-23 00:30:17.524 +06:00 | INFO     | app.render.dispatcher:dispatch_render:1049 - dispatching mock render 2 v1 -> <temp>\pytest-of-<user>\pytest-152\test_multi_clip_render_contain0\p\09_Exports\defects\defects_v01_highlight_16x9.mp4
+2026-12-23 00:30:20.175 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task 3b87c91b -> SUCCEEDED
+2026-12-23 00:30:20.183 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task 4223f7cc (stage 16, agent A07)
+2026-12-23 00:30:21.505 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task 4223f7cc -> SUCCEEDED
+------------------------------ Captured log call ------------------------------
+INFO     pyscenedetect:scene_manager.py:576 Detecting scenes...
+INFO     pyscenedetect:scene_manager.py:576 Detecting scenes...
+INFO     pyscenedetect:scene_manager.py:576 Detecting scenes...
+INFO     pyscenedetect:scene_manager.py:576 Detecting scenes...
+INFO     pyscenedetect:scene_manager.py:576 Detecting scenes...
+INFO     pyscenedetect:scene_manager.py:576 Detecting scenes...
+============================== warnings summary ===============================
+<scratch>\venv\Lib\site-packages\fastapi\testclient.py:1
+  <scratch>\venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+app/tests/test_ai_budget.py: 1 warning
+app/tests/test_api_routes.py: 5 warnings
+app/tests/test_auth.py: 6 warnings
+app/tests/test_dashboard_api.py: 17 warnings
+app/tests/test_media_management.py: 1 warning
+app/tests/test_owner_control.py: 14 warnings
+app/tests/test_phase6.py: 2 warnings
+app/tests/test_phase7.py: 2 warnings
+app/tests/test_research.py: 9 warnings
+  <scratch>\venv\Lib\site-packages\jwt\api_jwt.py:149: InsecureKeyLengthWarning: The HMAC key is 30 bytes long, which is below the minimum recommended length of 32 bytes for SHA256. See RFC 7518 Section 3.2.
+    return self._jws.encode(
+
+app/tests/test_ai_budget.py: 2 warnings
+app/tests/test_api_routes.py: 16 warnings
+app/tests/test_auth.py: 10 warnings
+app/tests/test_dashboard_api.py: 32 warnings
+app/tests/test_media_management.py: 2 warnings
+app/tests/test_owner_control.py: 40 warnings
+app/tests/test_phase6.py: 5 warnings
+app/tests/test_phase7.py: 5 warnings
+app/tests/test_research.py: 20 warnings
+  <scratch>\venv\Lib\site-packages\jwt\api_jwt.py:370: InsecureKeyLengthWarning: The HMAC key is 30 bytes long, which is below the minimum recommended length of 32 bytes for SHA256. See RFC 7518 Section 3.2.
+    decoded = self.decode_complete(
+
+app/tests/test_api_routes.py::test_every_route_answers_without_a_5xx
+app/tests/test_api_routes.py::test_every_route_answers_without_a_5xx
+app/tests/test_owner_control.py::test_a_change_request_needs_a_reason_and_reaches_the_agent
+app/tests/test_owner_control.py::test_agent_settings_reject_unsafe_values
+app/tests/test_owner_control.py::test_render_api_accepts_only_this_projects_cleared_files
+app/tests/test_research.py::test_owner_runs_reviews_and_approves_a_report
+app/tests/test_research.py::test_wikipedia_route_is_refused_while_switched_off
+app/tests/test_shared_infrastructure.py::test_two_versions_of_a_step_can_be_compared_and_other_steps_cannot
+  <scratch>\venv\Lib\site-packages\fastapi\telemetry\_api.py:251: StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT' instead.
+    return function(**arguments)
+
+app/tests/test_core_defects.py::test_scene_cuts_are_found_where_the_footage_changes
+app/tests/test_core_defects.py::test_scene_cuts_are_found_where_the_footage_changes
+app/tests/test_core_defects.py::test_scene_cuts_are_found_where_the_footage_changes
+  <home>\Desktop\davance-resolve\backend\app\media\engine.py:229: DeprecationWarning: get_seconds() is deprecated, use the `seconds` property instead.
+    start = scene[0].get_seconds()
+
+app/tests/test_qc_render_delivery.py::test_delivery_report_contains_export_settings_and_manifest
+  <scratch>\venv\Lib\site-packages\fitz\__init__.py:17: FutureWarning: The `fitz` API is deprecated and will be removed in future. Use `import pymupdf` instead.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED app/tests/test_core_defects.py::test_multi_clip_render_contains_every_planned_shot
+1 failed, 586 passed, 9 deselected, 202 warnings in 641.27s (0:10:41)

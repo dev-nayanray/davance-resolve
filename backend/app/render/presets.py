@@ -55,6 +55,15 @@ PRESETS: Dict[str, RenderPreset] = {
         container="mp4",
         vertical=True,
     ),
+    # Agent 4's ~2-minute highlight: the YouTube format, its own versions and file names.
+    "highlight_16x9": RenderPreset(
+        name="highlight_16x9",
+        label="Highlight 16:9",
+        width=1920, height=1080, fps=30.0,
+        video_codec="h264", audio_codec="aac",
+        video_bitrate="10M", audio_bitrate="192k",
+        container="mp4",
+    ),
     "master": RenderPreset(
         name="master",
         label="Master (ProRes 422 HQ)",

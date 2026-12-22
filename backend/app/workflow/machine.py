@@ -926,12 +926,13 @@ def complete_task(
         if isinstance(metadata, dict) and metadata.get("render_id"):
             render = db.get(Render, metadata["render_id"])
         if render is None:
+            from app.render.dispatcher import main_renders
+
             render = (
-                db.query(Render)
-                .filter(
+                main_renders(db.query(Render).filter(
                     Render.project_id == task.project_id,
                     Render.status == RenderStatus.COMPLETED,
-                )
+                ))
                 .order_by(Render.version.desc(), Render.id.desc())
                 .first()
             )

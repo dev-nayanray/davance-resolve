@@ -34,6 +34,13 @@ starts only when all three are set, and otherwise refuses with the reason:
 source (free, no key; it records the page revision and its CC BY-SA licence). `RESEARCH_WIKIPEDIA_LANGUAGE`
 picks the language edition (default `en`). Nothing else in research calls the internet.
 
+### Proxy files (Phase 6)
+
+`MEDIA_PROXIES_ENABLED=true` by default. The media scan writes a small H.264 proxy of each video into the
+project's `08_Proxy_Media` folder (originals are only read) and the shot check reads the proxy, which is
+faster. Proxies are reused and can be deleted at any time. Set `false` to save disk space; the shot check then
+reads the originals.
+
 ## 2. Start Compose stack
 
 ```bash

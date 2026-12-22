@@ -1,0 +1,42 @@
+== fresh: upgrade head
+INFO  [alembic.runtime.migration] Running upgrade 0007_manual_work_lock -> 0008_controller_heartbeats, What each Resolve controller last reported: when, and what its probe verified.
+INFO  [alembic.runtime.migration] Running upgrade 0008_controller_heartbeats -> 0009_research_and_ai_spending, Research sources and reports, and the spending ledger for a real AI provider.
+INFO  [alembic.runtime.migration] Running upgrade 0009_research_and_ai_spending -> 0010_shot_labels, Shot labels: a person's good / bad judgement of each clip, to compare with Agent 3.
+0010_shot_labels (head)
+== shot_labels
+                                        Table "public.shot_labels"
+    Column     |           Type           | Collation | Nullable |                 Default                 
+---------------+--------------------------+-----------+----------+-----------------------------------------
+ id            | integer                  |           | not null | nextval('shot_labels_id_seq'::regclass)
+ project_id    | character varying(36)    |           | not null | 
+ sha256        | character varying(64)    |           | not null | 
+ label         | character varying(8)     |           | not null | 
+ note          | text                     |           |          | 
+ agent_verdict | character varying(8)     |           |          | 
+ labelled_by   | integer                  |           |          | 
+ created_at    | timestamp with time zone |           | not null | 
+Indexes:
+    "shot_labels_pkey" PRIMARY KEY, btree (id)
+    "ix_shot_labels_project_id" btree (project_id)
+    "ix_shot_labels_sha256" btree (sha256)
+Foreign-key constraints:
+    "shot_labels_labelled_by_fkey" FOREIGN KEY (labelled_by) REFERENCES users(id) ON DELETE SET NULL
+    "shot_labels_project_id_fkey" FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+
+== downgrade -1
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 0010_shot_labels -> 0009_research_and_ai_spending, Shot labels: a person's good / bad judgement of each clip, to compare with Agent 3.
+0009_research_and_ai_spending
+
+== upgrade head again
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade 0009_research_and_ai_spending -> 0010_shot_labels, Shot labels: a person's good / bad judgement of each clip, to compare with Agent 3.
+0010_shot_labels (head)
+== check (models match migrations)
+INFO  [alembic.ddl.postgresql] Detected sequence named 'ai_usage_id_seq' as owned by integer column 'ai_usage(id)', assuming SERIAL and omitting
+No new upgrade operations detected.
+== Phase 5 live copy: upgrade
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade 0009_research_and_ai_spending -> 0010_shot_labels, Shot labels: a person's good / bad judgement of each clip, to compare with Agent 3.
+0010_shot_labels (head)
+54 projects kept

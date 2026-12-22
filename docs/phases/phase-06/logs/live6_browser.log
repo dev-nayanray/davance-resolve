@@ -1,0 +1,40 @@
+1. Owner opens the plan
+  ok   plan page shows Direction
+  ok   plan page shows Script
+  ok   plan page shows Storyboard
+  ok   plan page shows Schedule
+  ok   the script uses the approved research finding (harbour built in 1850)
+  ok   the legend is not passed off as a fact
+  ok   the script says the hook's fact once
+  ok   schedule names read cleanly (Pre-render QC, SEO)
+  ok   the schedule lists the final render step
+2. Owner opens the shot check
+  ok   five clips listed
+  ok   summary: 2 keep, 1 to check, 2 rejected
+  ok   every clip shows its middle frame ([True, True, True, True, True])
+  ok   the lens-cap clip is rejected as black
+  ok   the soft clip is rejected for focus
+  ok   the copy says which clip it repeats
+  ok   a kept clip shows its measures
+  ok   agreement card starts empty
+3. Owner labels four clips
+  agreement: Agent 3 compared with your labels |  | 4 labelled. Where Agent 3 decided (keep or reject), it agreed with you on 3 of 4 (75 %). 0 clips it asked you to check. |  | Kept, but you said bad: b_coast_pan.mp4 (Pan too fast for this film)
+  ok   agreement: 3 of 4 (75 %)
+  ok   the disagreement is listed with the owner's note
+  ok   'Not labelled' filter leaves only the copy
+  ok   'Reject' filter shows the two rejected clips
+  ok   clearing a label takes it out of the count
+4. Editor and viewer
+  ok   editor can label
+  ok   editor's label counts
+  ok   viewer sees no label buttons
+  ok   viewer sees the labels
+  ok   labelling a clip that is not in the analysis is refused (404)
+  ok   the API refuses a viewer's label
+  ok   cross-project agreement counts 8 of the 100 target
+5. Phone
+  ok   shots page fits a phone (390 <= 390)
+  ok   plan page fits a phone (390 <= 390)
+
+problems seen by the browser: none
+RESULT: PASS

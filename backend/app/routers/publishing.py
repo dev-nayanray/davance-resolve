@@ -230,9 +230,10 @@ def pending_publish(
             continue
         # Find the rendered file path (the approved render).
         from app.db.models import Render, Approval as ApprovalModel, ApprovalDecision
+        from app.render.dispatcher import main_renders
+
         approved_render = (
-            db.query(Render)
-            .filter(Render.project_id == pub.project_id)
+            main_renders(db.query(Render).filter(Render.project_id == pub.project_id))
             .order_by(Render.created_at.desc())
             .first()
         )

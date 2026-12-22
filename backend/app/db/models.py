@@ -653,3 +653,45 @@ class ResearchReport(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     __table_args__ = (UniqueConstraint("project_id", "version", name="uq_research_reports_project_version"),)
+
+
+class ShotLabel(Base):
+    """The owner's or an editor's judgement of one clip: GOOD, BAD, or CLEARED (label taken back).
+
+    Every label is a new row, so the history stays; the newest row for a clip is its label. Used to compare
+    Agent 3's shot check with a person's judgement.
+    """
+
+    __tablename__ = "shot_labels"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    label: Mapped[str] = mapped_column(String(8), nullable=False)  # GOOD, BAD, CLEARED
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # what Agent 3 said when the label was given, so later re-runs do not rewrite the comparison
+    agent_verdict: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)
+    labelled_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class EditChange(Base):
+    """A person's change to how Agent 4 uses one clip: role, storyboard panel, in and out points.
+
+    Every change is a new row, so the history stays; the newest row for a clip is the change in force, and a row
+    with `cleared` set takes it back. Agent 4 applies the changes in force every time it makes the edit.
+    """
+
+    __tablename__ = "edit_changes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    role: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)  # A_ROLL, B_ROLL, EXCLUDE or none
+    panel: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)  # a plan section id
+    in_seconds: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    out_seconds: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    cleared: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    changed_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)

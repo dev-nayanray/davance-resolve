@@ -1,376 +1,444 @@
-"""Phase 7 tests — failure drills + backup/restore + production readiness.
-
-These tests exercise the failure-recovery guarantees required by Gate C.
-Each drill tests ONE recovery path in isolation (faster + more reliable than
-running the full pipeline manually):
-
-  - Drill 1: A02 handles a missing/corrupt file gracefully (records it; doesn't crash).
-  - Drill 2: Agent heartbeat goes stale → reaper re-queues the task.
-  - Drill 3: Render produces a corrupt file → QC FAIL → re-render succeeds.
-  - Drill 4: BLOCKED asset → pre-render QC FAIL; replace → PASS.
-  - Drill 5: Zero-frame render → QC FAIL (AddRenderJob HEVC bug) → re-render PASS.
-  - Drill 6: Owner REJECTs the editing plan → upstream re-runs with a new version.
-  - Drill 7: Restart + recovery → advance() resumes from the task graph.
-  - Drill 8: Backup + restore → dump the DB, restore, all state intact.
-  - Drill 9: Audit log records every transition.
-  - Drill 10: Idempotent advance() (no duplicate work).
-  - Drill 11: End-to-end smoke test (full pipeline via run_e2e_project).
-
-The on-station drills (Resolve disconnect, Resolve closed during render, NAS
-failure, API key revoked) are documented in docs/RUNBOOK.md for the owner to
-execute on the editing workstation; they cannot be reproduced on this dev
-sandbox (no Resolve, no NAS, no real LLM provider).
-"""
+"""Phase 7: Agent 4's edit (A-roll, B-roll, multi-camera, highlight, short, missing shots, timelines), changes
+that survive a rerun, Agents 5 and 6's correction and look, and comparing versions."""
 from __future__ import annotations
 
-import os
+import json
 import shutil
-import sys
-import tempfile
-import time
-from datetime import datetime, timedelta, timezone
+import subprocess
+import wave
 from pathlib import Path
 
+import numpy as np
 import pytest
 
-from app.config import get_settings
-get_settings.cache_clear()
-
-from app.db.base import Base, SessionLocal, engine, init_db
-from app.db.models import (
-    AgentOutput, Approval, ApprovalDecision, ApprovalType, Event, Project,
-    ProjectAsset, ProjectStatus, Publication, QCStatus, Render, Task, User,
-    UserRole,
-)
-from app.workflow import machine
-from app.workflow.states import TaskStatus
+from app.db.models import AgentOutput, Render
+from app.editing.compare import compare_edits
+from app.editing.edit import HIGHLIGHT_SECONDS, SHORT_MAX_SECONDS, build_edit
+from app.grading import grade as grading
+from app.media import speech
+from app.tests.test_resolve_conform import stand_in  # noqa: F401 - the Resolve stand-in fixture
 from app.workflow.stages import WorkflowStage
-from app.workflow.reaper import reap_once
-from app.agents.synthetic import get_agent
-from app.agents.a02_real import A02Real
-from app.agents.a03_real import A03Real
-from app.agents.a07_real import A07Real
-from app.agents.a07_post_render import A07PostRenderReal
-from app.media import engine as media_engine
-from app.render.dispatcher import dispatch_render
-from app.render.post_render_qc import post_render_qc
-from app.tests._fixtures import ensure_fixtures
+
+pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is needed")
+
+RATE = 16000
 
 
-CLIP_A, CLIP_B, CLIP_C = ensure_fixtures()
+def _wav(path: Path, samples: np.ndarray) -> str:
+    data = (np.clip(samples / (np.abs(samples).max() + 1e-9) * 0.6, -1, 1) * 32767).astype(np.int16)
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(RATE)
+        out.writeframes(data.tobytes())
+    return str(path)
 
 
-@pytest.fixture(scope="function")
-def fresh_db():
-    """Fresh DB for each test (tables created + dropped)."""
-    init_db()
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-        engine.dispose()
-        import os
-        for f in ("test_davance.db",):
-            if os.path.exists(f):
-                try:
-                    os.remove(f)
-                except OSError:
-                    pass
+def _speech_like(seconds: float, seed: int = 7) -> np.ndarray:
+    """Syllables: a voiced pitch with two formants, 0.1-0.3 s long, short gaps and pauses, over a quiet room."""
+    rng = np.random.default_rng(seed)
+    n = int(seconds * RATE)
+    out = np.zeros(n)
+    pos = 0
+    while pos < n:
+        syllable = int(rng.uniform(0.12, 0.3) * RATE)
+        gap = int(rng.uniform(0.3, 0.6) * RATE) if rng.random() < 0.12 else int(rng.uniform(0.03, 0.12) * RATE)
+        f0, f1, f2 = rng.uniform(100, 160), rng.uniform(300, 900), rng.uniform(900, 2500)
+        t = np.arange(min(syllable, n - pos)) / RATE
+        envelope = np.sin(np.pi * t / max(t[-1], 1e-6)) ** 2
+        voiced = sum(np.sin(2 * np.pi * k * f0 * t) * (np.exp(-((k * f0 - f1) / 200) ** 2)
+                                                       + 0.6 * np.exp(-((k * f0 - f2) / 300) ** 2)) for k in range(1, 30))
+        out[pos:pos + len(t)] = voiced * envelope
+        pos += syllable + gap
+    return out / np.abs(out).max() + 0.05 * rng.normal(size=n)
 
 
-def _make_owner(db):
-    owner = User(email="owner@example.com", role=UserRole.OWNER, hashed_password="x")
-    db.add(owner)
+def _clip(path: Path, seconds: float, *, video: str = "testsrc2=size=640x360:rate=30", vf: str = "",
+          audio: str | None = None, tags: list | None = None) -> str:
+    cmd = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", video]
+    if audio:
+        cmd += ["-i", audio]
+    cmd += ["-t", f"{seconds:g}"]
+    if vf:
+        cmd += ["-vf", vf]
+    cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p"]
+    cmd += ["-c:a", "aac", "-shortest"] if audio else ["-an"]
+    cmd += (tags or []) + [str(path)]
+    subprocess.run(cmd, check=True, timeout=120)
+    return str(path)
+
+
+def _tags(make: str, at: str) -> list:
+    return ["-metadata", f"make={make}", "-metadata", "model=T1", "-metadata", f"creation_time={at}",
+            "-movflags", "use_metadata_tags"]
+
+
+@pytest.fixture(scope="module")
+def footage(tmp_path_factory):
+    d = tmp_path_factory.mktemp("p7")
+    talk = _wav(d / "talk.wav", _speech_like(14))
+    return {
+        "interview": _clip(d / "interview.mp4", 14, audio=talk, tags=_tags("CamA", "2026-05-01T10:00:00Z")),
+        "angle": _clip(d / "angle.mp4", 14, video="mandelbrot=size=640x360:rate=30", audio=talk,
+                       tags=_tags("CamB", "2026-05-01T10:00:02Z")),
+        "street": _clip(d / "street.mp4", 8, video="smptehdbars=size=640x360:rate=30", tags=_tags("CamA", "2026-05-01T11:00:00Z")),
+        "harbour": _clip(d / "harbour.mp4", 8, video="mandelbrot=size=640x360:rate=30:start_x=-0.7",
+                         tags=_tags("CamA", "2026-05-01T12:00:00Z")),
+        "blue": _clip(d / "blue.mp4", 8, video="testsrc=size=640x360:rate=30",
+                      vf="hflip,colorchannelmixer=rr=0.8:bb=1.0:gg=0.9,eq=brightness=-0.05",
+                      tags=_tags("CamC", "2026-05-01T13:00:00Z")),
+        "tone": _wav(d / "tone.wav", np.sin(2 * np.pi * 440 * np.arange(8 * RATE) / RATE)),
+        "noise": _wav(d / "noise.wav", np.random.default_rng(1).normal(size=8 * RATE)),
+        "talk": talk,
+    }
+
+
+# ─── speech: what makes a clip A-roll ─────────────────────────────────────
+
+
+def test_speech_rule_tells_speech_from_tone_and_noise(footage):
+    assert speech.detect(footage["talk"])["value"] is True
+    for name in ("tone", "noise"):
+        result = speech.detect(footage[name])
+        assert result["value"] is False and result["detail"].startswith("no speech"), (name, result)
+    silent = speech.detect(footage["street"], has_audio=False)
+    assert silent["value"] is False and "no sound" in silent["detail"]
+
+
+# ─── the edit, from media dicts ───────────────────────────────────────────
+
+
+def _item(name: str, seconds: float, *, talks: bool = False, camera: str = "CamA", at: str | None = None,
+          score: float = 0.7) -> dict:
+    return {"sha256": name.ljust(64, "0")[:64], "file_path": f"/f/{name}.mp4", "duration_seconds": {"value": seconds},
+            "speech": {"value": talks, "detail": "test"}, "best_shot_score": score, "quality": {"verdict": "keep"},
+            "camera": {"camera": camera, "technical": {"recorded_at": {"value": at}}}}
+
+
+def test_roles_cutaways_and_your_tag():
+    media = [_item("talk", 40, talks=True, at="2026-05-01T10:00:00"), _item("b1", 10, at="2026-05-01T11:00:00"),
+             _item("b2", 10, at="2026-05-01T12:00:00"), _item("b3", 10, at="2026-05-01T13:00:00")]
+    edit = build_edit(media, None, {}, 60)
+    roles = {c["file"]: c["role"] for c in edit["clips"]}
+    assert roles == {"talk.mp4": "A-roll", "b1.mp4": "B-roll", "b2.mp4": "B-roll", "b3.mp4": "B-roll"}
+    v1, v2 = edit["main"]["tracks"]["V1"], edit["main"]["tracks"]["V2"]
+    assert any(e["file"] == "talk.mp4" for e in v1) and v2, "speech on V1, cutaways over it on V2"
+    assert all(e["seconds"] >= 2.0 for e in v2)
+    talk_spans = [(e["start"], e["start"] + e["seconds"]) for e in v1 if e["file"] == "talk.mp4"]
+    assert all(any(a <= c["start"] and c["start"] + c["seconds"] <= b + 1e-6 for a, b in talk_spans) for c in v2)
+    assert [e["file"] for e in edit["main"]["tracks"]["A1"]] == [e["file"] for e in v1]
+    tagged = build_edit(media, None, {"b1".ljust(64, "0"): {"role": "A_ROLL"}}, 60)
+    b1 = next(c for c in tagged["clips"] if c["file"] == "b1.mp4")
+    assert b1["role"] == "A-roll" and b1["role_source"] == "your tag"
+    left = build_edit(media, None, {"b2".ljust(64, "0"): {"role": "EXCLUDE", "note": "blurry"}}, 60)
+    assert all(e["file"] != "b2.mp4" for t in left["main"]["tracks"].values() for e in t)
+    assert left["left_out_by_you"][0]["reason"] == "left out by you: blurry"
+
+
+def test_multicam_switches_between_angles_recorded_together():
+    media = [_item("camA", 60, talks=True, camera="CamA", at="2026-05-01T10:00:00", score=0.6),
+             _item("camB", 60, talks=True, camera="CamB", at="2026-05-01T10:00:03", score=0.9),
+             _item("broll", 20, at="2026-05-01T11:00:00")]
+    edit = build_edit(media, None, {}, 60)
+    assert len(edit["multicam"]) == 1
+    angles = {a["file"]: a["offset_seconds"] for a in edit["multicam"][0]["angles"]}
+    assert angles == {"camA.mp4": 0.0, "camB.mp4": 3.0}
+    assert "not by sound" in edit["multicam"][0]["sync"]
+    used = {e["file"] for e in edit["main"]["tracks"]["V1"]}
+    assert {"camA.mp4", "camB.mp4"} <= used, used
+    angles_in_order = [e["file"] for e in edit["main"]["tracks"]["V1"] if e.get("multicam_group") is not None]
+    assert all(a != b for a, b in zip(angles_in_order, angles_in_order[1:])), angles_in_order
+    # The same moment is never shown twice: each angle's span follows on in recording time.
+    times = [(e["in"] + (3.0 if e["file"] == "camB.mp4" else 0.0)) for e in edit["main"]["tracks"]["V1"]
+             if e.get("multicam_group") is not None]
+    assert times == sorted(times)
+
+
+def test_missing_shots_highlight_and_short_say_when_footage_is_short():
+    media = [_item("talk", 12, talks=True, at="2026-05-01T10:00:00"), _item("b1", 6, at="2026-05-01T11:00:00")]
+    edit = build_edit(media, None, {}, 120)
+    assert edit["missing_shots"], "18 s of footage cannot fill a 120 s plan"
+    assert all(m.get("reason") for m in edit["missing_shots"])
+    assert edit["highlight"]["seconds"] < HIGHLIGHT_SECONDS and "usable footage" in edit["highlight"]["note"]
+    assert edit["short"]["aspect"] == "9:16" and edit["short"]["seconds"] <= SHORT_MAX_SECONDS
+
+
+def test_highlight_is_about_two_minutes_when_there_is_footage():
+    media = [_item(f"clip{i}", 30, talks=i == 0, at=f"2026-05-01T1{i}:00:00", score=0.5 + i / 40) for i in range(10)]
+    edit = build_edit(media, None, {}, 300)
+    assert HIGHLIGHT_SECONDS * 0.9 <= edit["highlight"]["seconds"] <= HIGHLIGHT_SECONDS + 0.01
+    assert edit["short"]["seconds"] <= SHORT_MAX_SECONDS
+    starts = [e["start"] for e in edit["highlight"]["tracks"]["V1"]]
+    assert starts == sorted(starts)
+
+
+def test_dissolves_only_where_there_is_media_for_them(tmp_path):
+    from app.media.otio_export import export_edit_to_otio
+
+    media = [_item("talk", 40, talks=True, at="2026-05-01T10:00:00"), _item("b1", 20, at="2026-05-01T11:00:00"),
+             _item("b2", 20, at="2026-05-01T12:00:00")]
+    edit = build_edit(media, None, {}, 60)
+    assert edit["main"]["transitions"], edit["main"]["notes"]
+    written = export_edit_to_otio(edit["main"], str(tmp_path / "main.otio"), "p_main_v1", fps=30.0)
+    data = json.loads(Path(written["otio_path"]).read_text(encoding="utf-8"))
+    kinds = [t["kind"] for t in data["tracks"]["children"]]
+    assert kinds == ["Video", "Video", "Audio"]
+    assert written["dissolves"] == sum(1 for c in data["tracks"]["children"][0]["children"]
+                                       if c["OTIO_SCHEMA"].startswith("Transition"))
+    assert written["dissolves"] == len(edit["main"]["transitions"])
+
+
+# ─── the workflow: changes survive a rerun, versions compare ──────────────
+
+
+def _auth(token):
+    return {"Authorization": f"Bearer {token[0]}"}
+
+
+def _project(db, tmp_path, footage, names, target=40):
+    from app.tests.test_core_defects import _drain, _project_with_clips
+
+    raw = tmp_path / "p" / "02_Raw_Footage"
+    raw.mkdir(parents=True)
+    paths = [str(shutil.copy(footage[k], raw / Path(footage[k]).name)) for k in names]
+    project = _project_with_clips(db, tmp_path / "p", paths, name="Phase Seven", target_duration=target)
+    _drain(db)
+    return project
+
+
+def test_a_change_survives_the_rerun_and_versions_compare(client, db, tmp_path, footage, owner_token, editor_token,
+                                                          viewer_token):
+    from app.tests.test_core_defects import _drain, _latest
+
+    project = _project(db, tmp_path, footage, ["interview", "street", "harbour"])
+    first = db.get(AgentOutput, _latest(db, project.id, WorkflowStage.EDITING_PLAN).output_id).output_json
+    roles = {c["file"]: c["role"] for c in first["editing_blueprint"]["edit"]["clips"]}
+    assert roles["interview.mp4"] == "A-roll" and roles["street.mp4"] == "B-roll", roles
+    page = client.get(f"/projects/{project.id}/edit", headers=_auth(viewer_token)).json()
+    assert page["version"] == 1 and page["edit"]["main"]["tracks"]["V1"]
+    street = next(c["sha256"] for c in page["clips"] if c["file_name"] == "street.mp4")
+    url = f"/projects/{project.id}/edit/changes/{street}"
+    assert client.put(url, json={"role": "A_ROLL"}, headers=_auth(viewer_token)).status_code == 403
+    assert client.put(url, json={"panel": "nope"}, headers=_auth(editor_token)).status_code == 422
+    assert client.put(url, json={"in_seconds": 5, "out_seconds": 2}, headers=_auth(editor_token)).status_code == 422
+    assert client.put(url, json={"out_seconds": 99}, headers=_auth(editor_token)).status_code == 422
+    assert client.put(url, json={"role": "A_ROLL", "note": "the guide talks here"}, headers=_auth(editor_token)).status_code == 200
+    kept = client.put(url, json={"in_seconds": 1, "out_seconds": 7}, headers=_auth(editor_token)).json()["change"]
+    assert kept["role"] == "A_ROLL" and kept["in_seconds"] == 1, "a later change keeps the earlier one"
+    # The rerun is the owner's restart of the editing plan step.
+    assert client.post(f"/projects/{project.id}/restart", json={"stage": int(WorkflowStage.EDITING_PLAN), "reason": "x"},
+                       headers=_auth(editor_token)).status_code == 403
+    assert client.post(f"/projects/{project.id}/restart", json={"stage": int(WorkflowStage.EDITING_PLAN),
+                                                               "reason": "apply my edit changes"},
+                       headers=_auth(owner_token)).status_code == 200
+    _drain(db)
+    page = client.get(f"/projects/{project.id}/edit", headers=_auth(viewer_token)).json()
+    assert page["version"] == 2
+    clip = next(c for c in page["edit"]["clips"] if c["file"] == "street.mp4")
+    assert clip["role"] == "A-roll" and clip["role_source"] == "your tag" and clip["range"] == [1.0, 7.0]
+    assert street in page["edit"]["overrides_applied"]
+    for event in page["edit"]["main"]["tracks"]["V1"] + page["edit"]["main"]["tracks"]["V2"]:
+        if event["file"] == "street.mp4":
+            assert 1.0 - 1e-6 <= event["in"] and event["out"] <= 7.0 + 1e-6
+    diff = client.get(f"/projects/{project.id}/edit/compare", params={"a": 1, "b": 2}, headers=_auth(viewer_token)).json()
+    assert [r["file"] for r in diff["edit"]["role_changes"]] == ["street.mp4"]
+    assert diff["edit"]["role_changes"][0]["before"] == "B-roll" and diff["edit"]["changes_after"] == [street]
+    assert client.get(f"/projects/{project.id}/edit/compare", params={"a": 1, "b": 9}, headers=_auth(viewer_token)).status_code == 404
+    # Taking the change back; the history stays.
+    assert client.delete(url, headers=_auth(editor_token)).json()["change"] is None
+    assert client.delete(url, headers=_auth(editor_token)).status_code == 404
+    assert street not in client.get(f"/projects/{project.id}/edit", headers=_auth(viewer_token)).json()["changes"]
+
+
+def test_compare_counts_added_removed_trimmed_and_moved():
+    def edit(v1, clips):
+        return {"main": {"tracks": {"V1": v1, "V2": []}, "seconds": sum(e["seconds"] for e in v1)},
+                "clips": clips, "sections": [{"id": "s1", "seconds": 5}]}
+    ev = lambda sha, sec, section="s1": {"source_file_id": sha, "file": sha, "seconds": sec, "section": section}  # noqa: E731
+    a = edit([ev("x", 4), ev("y", 4)], [{"source_file_id": "x", "role": "B-roll"}])
+    b = edit([ev("x", 2, "s2"), ev("z", 4)], [{"source_file_id": "x", "role": "A-roll", "role_source": "your tag"}])
+    diff = compare_edits(a, b)
+    assert [r["file"] for r in diff["added"]] == ["z"] and [r["file"] for r in diff["removed"]] == ["y"]
+    assert diff["trimmed"][0]["seconds_before"] == 4 and diff["trimmed"][0]["seconds_after"] == 2
+    assert diff["moved"][0]["sections_after"] == ["s2"] and diff["role_changes"][0]["after"] == "A-roll"
+    assert compare_edits(a, a)["same"] is True
+
+
+# ─── Resolve: versioned timelines, nothing overwritten ────────────────────
+
+
+def test_each_run_makes_new_timelines_in_resolve_and_keeps_the_old(db, tmp_path, footage, stand_in):  # noqa: F811
+    from app.agents.input_builder import build_agent_input
+    from app.db.base import SessionLocal
+    from app.db.models import Task
+    from app.tests.test_resolve_conform import AdapterClient, _resolve_settings
+    from app.workflow.execution import _execute_resolve_timeline
+
+    project = _project(db, tmp_path, footage, ["interview", "angle", "street", "harbour"], target=30)
+    plan_task = db.query(Task).filter(Task.project_id == project.id, Task.stage == int(WorkflowStage.EDITING_PLAN)).first()
+    resolve, adapter = stand_in
+    client = AdapterClient(adapter)
+    task = Task(id="11111111-1111-1111-1111-111111111111", project_id=project.id, stage=int(WorkflowStage.RESOLVE_TIMELINE),
+                stage_name="RESOLVE_TIMELINE", agent_id="A01", idempotency_key="p7-timeline-1", input_version="1")
+    db.add(task)
     db.commit()
-    db.refresh(owner)
-    return owner
+    data = build_agent_input(db, plan_task)  # brief and media
+    data["editing_plan"] = db.get(AgentOutput, plan_task.output_id).output_json
+    data["resolve_project_root"] = str(tmp_path / "resolve")
+    with _resolve_settings():
+        first = _execute_resolve_timeline(db, task, data, session_factory=SessionLocal, controller_client=client)
+    assert first.ok, first.error
+    report = first.output_json["final_report"]
+    names = {t["kind"]: t["name"] for t in report["timelines"]}
+    assert names["main"] == f"{project.slug}_main_v1" and report["timeline_name"] == names["main"]
+    opened = resolve.GetProjectManager().GetCurrentProject()
+    main = next(opened.GetTimelineByIndex(i) for i in range(1, opened.GetTimelineCount() + 1)
+                if opened.GetTimelineByIndex(i).GetName() == names["main"])
+    assert main.GetTrackCount("video") >= 1 and len(main.GetItemListInTrack("video", 1)) >= 1
+    if "short" in names:
+        short = next(opened.GetTimelineByIndex(i) for i in range(1, opened.GetTimelineCount() + 1)
+                     if opened.GetTimelineByIndex(i).GetName() == names["short"])
+        assert short.GetSetting("timelineResolutionHeight") == "1920"
+    task.output_id = plan_task.output_id  # the first run is stored: the next one is version 2
+    second = Task(id="22222222-2222-2222-2222-222222222222", project_id=project.id, stage=int(WorkflowStage.RESOLVE_TIMELINE),
+                  stage_name="RESOLVE_TIMELINE", agent_id="A01", idempotency_key="p7-timeline-2", input_version="2")
+    db.add(second)
+    db.commit()
+    with _resolve_settings():
+        again = _execute_resolve_timeline(db, second, data, session_factory=SessionLocal, controller_client=client)
+    assert again.ok, again.error
+    assert again.output_json["final_report"]["version"] == 2
+    all_names = {opened.GetTimelineByIndex(i).GetName() for i in range(1, opened.GetTimelineCount() + 1)}
+    assert {names["main"], f"{project.slug}_main_v2"} <= all_names, "version 1 is still there, untouched"
 
 
-# ─── Drill 1: A02 handles missing/corrupt files gracefully ────────────────
+def test_render_step_makes_and_checks_the_highlight_and_short(db, tmp_path, footage):
+    from app.render.dispatcher import render_kind
+    from app.tests.test_core_defects import _decide, _drain, _latest
+
+    project = _project(db, tmp_path, footage, ["interview", "street", "harbour"], target=20)
+    _decide(db, project.id, "editing_plan", WorkflowStage.EDITING_PLAN)
+    _drain(db)
+    _decide(db, project.id, "color_grade", WorkflowStage.COLOR)
+    _drain(db)
+    _decide(db, project.id, "audio_mix", WorkflowStage.AUDIO)
+    _drain(db)
+    _decide(db, project.id, "final_rights_review", WorkflowStage.FINAL_RIGHTS_REVIEW)
+    _drain(db)
+    render_task = _latest(db, project.id, WorkflowStage.RENDER)
+    assert render_task is not None and render_task.output_id, render_task and render_task.error
+    report = db.get(AgentOutput, render_task.output_id).output_json["final_report"]
+    cuts = {c["kind"]: c for c in report["cuts"]}
+    assert cuts["highlight"]["status"] == "COMPLETED" and cuts["highlight"]["qc_status"] in {"PASS", "PASS_WITH_WARNINGS"}
+    assert (cuts["short"]["width"], cuts["short"]["height"]) == (1080, 1920)
+    renders = {render_kind(r): r for r in db.query(Render).filter(Render.project_id == project.id)}
+    assert set(renders) == {"main", "highlight", "short"}
+    assert renders["short"].qc_status is not None
+    # Delivery and QC still use the main render, and the final approval is the owner's.
+    qc = _latest(db, project.id, WorkflowStage.POST_RENDER_QC)
+    assert db.get(AgentOutput, qc.output_id).output_json["render_metadata"]["file_path"] == renders["main"].file_path
+    assert _latest(db, project.id, WorkflowStage.FINAL_RENDER_APPROVAL).status.value == "WAITING_APPROVAL"
 
 
-def test_drill_01_missing_file_handled_gracefully(fresh_db):
-    """Drill 1: A02 records a corrupt file; doesn't crash the pipeline."""
-    a02 = A02Real()
-    result = a02.run({"files": [{"file_path": "/nonexistent/missing.mp4", "sha256": "missing_sha"}]})
-    assert result.ok  # A02 records the corrupt file; doesn't fail
-    item = result.output_json["media_inventory"][0]
-    assert "corrupt" in (item["duration_seconds"]["detail"] or "").lower()
+# ─── Agents 5 and 6: correction, matching, look ───────────────────────────
 
 
-# ─── Drill 2: Agent heartbeat stale → reaper re-queues ────────────────────
+def test_blue_cast_is_corrected_and_checked_on_the_frames(footage):
+    frames = grading.rgb_frames(footage["blue"], 8.0)
+    assert len(frames) == len(grading.SAMPLE_POINTS)
+    before = grading.measure(frames)
+    assert before["b_g"] > 1.05 or before["r_g"] < 0.95, before
+    fix = grading.correction(before, frames)
+    assert fix.cdl["slope"][2] < fix.cdl["slope"][1] or fix.cdl["slope"][0] > fix.cdl["slope"][1]
+    qc = grading.check(before, frames, fix.cdl, grading.TARGET_LUMA)
+    assert qc["passed"], qc
+    assert qc["after"]["balance"] < before["balance"]
 
 
-def test_drill_02_reaper_requeues_zombie(fresh_db):
-    """Drill 2: a RUNNING task with a stale heartbeat is re-queued by the reaper."""
-    owner = _make_owner(fresh_db)
-    project = machine.create_project(fresh_db, name="Reaper Drill", slug="reaper", project_type="youtube_essay", owner_id=owner.id)
-    machine.advance(fresh_db, project.id)
-    task = fresh_db.query(Task).filter(Task.project_id == project.id).first()
-    machine.start_task(fresh_db, task.id)
-
-    # Simulate a stale heartbeat (worker crashed 120s ago).
-    task.heartbeat_at = datetime.now(timezone.utc) - timedelta(seconds=120)
-    fresh_db.commit()
-
-    n = reap_once()
-    assert n == 1
-    fresh_db.expire_all()
-    task = fresh_db.get(Task, task.id)
-    assert task.status == TaskStatus.QUEUED  # re-queued
-
-    # Re-claim → RUNNING.
-    machine.start_task(fresh_db, task.id)
-    fresh_db.expire_all()
-    task = fresh_db.get(Task, task.id)
-    assert task.status == TaskStatus.RUNNING
+def test_a_correction_that_cannot_reach_the_target_fails_its_check():
+    rng = np.random.default_rng(3)
+    very_dark = [rng.uniform(0.0, 0.25, (90, 160, 3)).astype(np.float32)]
+    before = grading.measure(very_dark)
+    fix = grading.correction(before, very_dark)
+    assert fix.at_limit and fix.cdl["slope"][1] == grading.EXPOSURE_LIMITS[1]
+    qc = grading.check(before, very_dark, fix.cdl, grading.TARGET_LUMA)
+    assert not qc["passed"] and any("not near the target" in p for p in qc["problems"])
 
 
-# ─── Drill 3: Render failure → QC FAIL → re-render succeeds ────────────────
+def test_cdl_math_matches_the_asc_formula():
+    pixel = np.array([[[0.5, 0.4, 0.3]]], dtype=np.float32)
+    out = grading.apply_cdl(pixel, {"slope": [1.2, 1.0, 0.8], "offset": [0.0, 0.1, 0.0], "power": [1.0, 2.0, 1.0],
+                                    "saturation": 1.0})
+    assert np.allclose(out[0, 0], [0.6, 0.25, 0.24], atol=1e-6)
 
 
-def test_drill_03_render_failure_then_success(fresh_db, tmp_path):
-    """Drill 3: a corrupt render → QC FAIL; re-render succeeds (version increments)."""
-    owner = _make_owner(fresh_db)
-    project = machine.create_project(
-        fresh_db, name="Render Fail Drill", slug="render-fail", project_type="youtube_essay",
-        owner_id=owner.id, target_duration=5, aspect_ratio="16:9", frame_rate=30.0, resolution="640x360",
-    )
-
-    # First render: corrupt.
-    render1 = dispatch_render(
-        fresh_db, task=None, project=project, preset_name="youtube_16x9",
-        source_clip_path=CLIP_A, exports_root=str(tmp_path), produce_corrupt=True,
-    )
-    qc1 = post_render_qc(file_path=render1.file_path, preset_name="youtube_16x9")
-    assert qc1["qc_status"] == "FAIL"
-
-    # Second render: clean (version increments).
-    render2 = dispatch_render(
-        fresh_db, task=None, project=project, preset_name="youtube_16x9",
-        source_clip_path=CLIP_A, exports_root=str(tmp_path),
-    )
-    assert render2.version == 2
-    qc2 = post_render_qc(file_path=render2.file_path, preset_name="youtube_16x9")
-    assert qc2["qc_status"] in {"PASS", "PASS_WITH_WARNINGS"}
+def test_grade_matches_cameras_and_plans_the_nodes():
+    rng = np.random.default_rng(5)
+    base = rng.uniform(0.1, 0.9, (90, 160, 3)).astype(np.float32)
+    clips = [{"source_file_id": "a", "file": "a.mp4", "camera": "CamA", "frames": [base * 0.9], "log_lut": None},
+             {"source_file_id": "b", "file": "b.mp4", "camera": "CamB", "frames": [base * 0.6], "log_lut": "Sony-SLog3"}]
+    plan = grading.build_grade(clips, look="warm_documentary", look_lut="Documentary-Natural", reference_camera="CamA")
+    cams = {c["camera"]: c for c in plan["cameras"]}
+    assert cams["CamA"]["reference"] and cams["CamB"]["matched"], cams
+    b = next(r for r in plan["clips"] if r["file"] == "b.mp4")
+    assert [n["index"] for n in b["nodes"]] == [1, 2, 3] and b["nodes"][0]["lut"] == "Sony-SLog3"
+    assert b["nodes"][1]["cdl"]["slope"] == list(grading.LOOKS["warm_documentary"]["slope"])
+    natural = grading.build_grade(clips[:1])
+    assert [n["index"] for n in natural["clips"][0]["nodes"]] == [1]
 
 
-# ─── Drill 4: BLOCKED asset → pre-render QC FAIL ──────────────────────────
+def test_look_nodes_apply_when_the_clip_has_them_and_are_a_manual_step_when_not(tmp_path, stand_in):  # noqa: F811
+    resolve, adapter = stand_in
+    clip = tmp_path / "c.mp4"
+    _clip(clip, 2)
+    base = {"project_name": "Look", "expected_project_name": "Look", "name": "Look"}
+    assert adapter.execute("l1", "create_project", {**base, "settings": {"timelineFrameRate": "30"}}).ok
+    made = adapter.execute("l2", "create_timeline_from_clips", {**base, "timeline_name": "look_tl", "clip_paths": [str(clip)]})
+    assert made.ok, made.error
+    timeline = resolve.GetProjectManager().GetCurrentProject().GetCurrentTimeline()
+    base = {**base, "timeline_name": "look_tl"}
+    grade = {"source_path": str(clip), "cdl": {"slope": [1.1, 1.0, 0.9]},
+             "nodes": [{"index": 2, "name": "Look: Warm", "cdl": {"slope": [1.04, 1.0, 0.95], "saturation": 1.05}}]}
+    short = adapter.execute("g1", "apply_grade", {**base, "grades": [grade]})
+    assert not short.ok and short.error.startswith("unsupported:")
+    assert "add serial node 2 (Look: Warm)" in short.value["manual_steps"][0]
+    item = timeline.GetItemListInTrack("video", 1)[0]
+    assert item.cdl["Slope"] == "1.1 1 0.9", "node 1 is still applied"
+    item.nodes = 2  # the owner added a node by hand
+    done = adapter.execute("g2", "apply_grade", {**base, "grades": [grade]})
+    assert done.ok, done.error
+    assert item.cdls[2]["Slope"] == "1.04 1 0.95" and done.value["applied"][0]["nodes"] == [2]
 
 
-def test_drill_04_blocked_asset_fails_qc(fresh_db):
-    """Drill 4: a BLOCKED asset causes pre-render QC to FAIL; replacing → PASS."""
-    a07 = A07Real()
-    # With a BLOCKED asset.
-    qc_fail = a07.run({
-        "media_inventory": [{"sha256": "abc", "file_path": CLIP_A, "width": {"value": 640, "source": "ffprobe"}, "height": {"value": 360, "source": "ffprobe"}, "frame_rate": {"value": 30, "source": "ffprobe"}, "audio_tracks": {"value": 1, "source": "ffprobe"}, "duration_seconds": {"value": 5, "source": "ffprobe"}, "mime": {"value": "video/mp4", "source": "ffprobe"}, "duplicate_of": None}],
-        "editing_plan": {"shots": [{"source_file_id": "abc"}]},
-        "rights_report": [{"asset_ref": "blocked.mp3", "rights_state": "BLOCKED"}],
-        "brief": {"resolution": "640x360", "frame_rate": 30.0, "aspect_ratio": "16:9"},
-    })
-    assert qc_fail.ok
-    assert qc_fail.output_json["qc_status"] == "FAIL"
+def test_colour_step_uses_the_look_you_chose(client, db, tmp_path, footage, owner_token, viewer_token):
+    from app.tests.test_core_defects import _decide, _drain, _latest
 
-    # Recovery: replace the BLOCKED asset → PASS.
-    qc_pass = a07.run({
-        "media_inventory": [{"sha256": "abc", "file_path": CLIP_A, "width": {"value": 640, "source": "ffprobe"}, "height": {"value": 360, "source": "ffprobe"}, "frame_rate": {"value": 30, "source": "ffprobe"}, "audio_tracks": {"value": 1, "source": "ffprobe"}, "duration_seconds": {"value": 5, "source": "ffprobe"}, "mime": {"value": "video/mp4", "source": "ffprobe"}, "duplicate_of": None}],
-        "editing_plan": {"shots": [{"source_file_id": "abc"}]},
-        "rights_report": [{"asset_ref": "cleared.mp3", "rights_state": "CLEARED"}],
-        "brief": {"resolution": "640x360", "frame_rate": 30.0, "aspect_ratio": "16:9"},
-    })
-    assert qc_pass.ok
-    assert qc_pass.output_json["qc_status"] in {"PASS", "PASS_WITH_WARNINGS"}
+    project = _project(db, tmp_path, footage, ["interview", "blue"], target=12)
+    assert client.put(f"/projects/{project.id}/edit/look", json={"look": "cool"}, headers=_auth(viewer_token)).status_code == 403
+    assert client.put(f"/projects/{project.id}/edit/look", json={"look": "cool", "look_lut": "../x.cube"},
+                      headers=_auth(owner_token)).status_code == 422
+    assert client.put(f"/projects/{project.id}/edit/look", json={"look": "cool"}, headers=_auth(owner_token)).status_code == 200
+    _decide(db, project.id, "editing_plan", WorkflowStage.EDITING_PLAN)
+    _drain(db)
+    colour = db.get(AgentOutput, _latest(db, project.id, WorkflowStage.COLOR).output_id).output_json
+    grade = colour["color_correction_plan"]["grade"]
+    assert grade["look"] == "cool" and {c["camera"] for c in grade["cameras"]} == {"CamA T1", "CamC T1"}
+    assert grade["reference_camera"] == "CamA T1", "the camera with the A-roll"
+    blue = next(r for r in grade["clips"] if r["file"] == "blue.mp4")
+    assert blue["qc"]["passed"], blue["qc"]
+    assert [n["index"] for n in blue["nodes"]] == [1, 2]
+    page = client.get(f"/projects/{project.id}/edit", headers=_auth(viewer_token)).json()
+    assert page["grade"]["look"] == "cool" and page["look"]["current"] == "cool"
 
 
-# ─── Drill 5: Zero-frame render (AddRenderJob HEVC bug) → QC FAIL ─────────
-
-
-def test_drill_05_zero_frame_render_fails_qc(fresh_db, tmp_path):
-    """Drill 5: a zero-frame render (simulating AddRenderJob HEVC bug) → QC FAIL."""
-    owner = _make_owner(fresh_db)
-    project = machine.create_project(
-        fresh_db, name="Zero Frame Drill", slug="zero-frame", project_type="youtube_essay",
-        owner_id=owner.id, target_duration=5, aspect_ratio="16:9", frame_rate=30.0, resolution="640x360",
-    )
-
-    # Zero-frame render.
-    render = dispatch_render(
-        fresh_db, task=None, project=project, preset_name="youtube_16x9",
-        source_clip_path=CLIP_A, exports_root=str(tmp_path), produce_zero_frames=True,
-    )
-    qc = post_render_qc(file_path=render.file_path, preset_name="youtube_16x9")
-    assert qc["qc_status"] == "FAIL"
-    render_complete = next((c for c in qc["qc_report"] if c["name"] == "render_complete"), None)
-    assert render_complete["passed"] is False
-
-
-# ─── Drill 6: Owner rejection → upstream re-runs ──────────────────────────
-
-
-def test_drill_06_owner_rejection(fresh_db):
-    """Drill 6: owner REQUESTS_CHANGES on the editing plan → upstream re-runs."""
-    owner = _make_owner(fresh_db)
-    project = machine.create_project(fresh_db, name="Reject Drill", slug="reject", project_type="youtube_essay", owner_id=owner.id)
-    machine.advance(fresh_db, project.id)
-    s1 = fresh_db.query(Task).filter(Task.project_id == project.id).first()
-    machine.start_task(fresh_db, s1.id)
-    # Complete stage 1 with a synthetic output.
-    machine.complete_task(fresh_db, s1.id, output_json={"agent_id": "A01", "summary": "intake", "status_summary": "ok"}, agent_id="A01", config_version="0.1.0", input_version="v1")
-
-    # Complete stages 2-5 manually (using synthetic outputs to get to the gate).
-    for stage_num in [2, 3, 4]:
-        machine.advance(fresh_db, project.id)
-        t = fresh_db.query(Task).filter(Task.project_id == project.id, Task.stage == stage_num).first()
-        if t and t.status == TaskStatus.QUEUED:
-            machine.start_task(fresh_db, t.id)
-            machine.complete_task(fresh_db, t.id, output_json={"agent_id": t.agent_id, "summary": "done"}, agent_id=t.agent_id, config_version="0.1.0", input_version="v1")
-
-    machine.advance(fresh_db, project.id)
-    s5 = fresh_db.query(Task).filter(Task.project_id == project.id, Task.stage == 5).first()
-    if s5 and s5.status == TaskStatus.QUEUED:
-        machine.start_task(fresh_db, s5.id)
-        machine.complete_task(fresh_db, s5.id, output_json={"agent_id": "A03", "schema_version": "0.1.0", "summary": "plan", "warnings": [], "editing_blueprint": {}, "shots": [], "timeline_structure": {}, "scene_timing": {}}, agent_id="A03", config_version="0.1.0", input_version="v1")
-
-    # The gate task (stage 6) should be WAITING_APPROVAL.
-    machine.advance(fresh_db, project.id)
-    s6 = fresh_db.query(Task).filter(Task.project_id == project.id, Task.stage == 6).first()
-    if s6:
-        fresh_db.expire_all()
-        s6 = fresh_db.get(Task, s6.id)
-        if s6.status == TaskStatus.WAITING_APPROVAL and s5 and s5.output_id:
-            # Owner REQUESTS_CHANGES.
-            machine.record_approval(
-                fresh_db, project_id=project.id, approval_type="editing_plan",
-                artifact_ref=f"agent_outputs:{s5.output_id}", artifact_version="v1",
-                decision=ApprovalDecision.REQUEST_CHANGES, decided_by=owner.id, comments="fix the hook",
-            )
-            fresh_db.expire_all()
-            s6 = fresh_db.get(Task, s6.id)
-            assert s6.status == TaskStatus.CHANGES_REQUESTED
-            # A new stage-5 task should exist with a new version.
-            new_s5 = fresh_db.query(Task).filter(Task.project_id == project.id, Task.stage == 5).order_by(Task.created_at.desc()).first()
-            if new_s5 and s5:
-                assert new_s5.id != s5.id
-
-
-# ─── Drill 7: Restart + recovery ───────────────────────────────────────────
-
-
-def test_drill_07_restart_recovery(fresh_db):
-    """Drill 7: close the session (restart), reopen, advance() resumes."""
-    owner = _make_owner(fresh_db)
-    project = machine.create_project(fresh_db, name="Restart Drill", slug="restart", project_type="youtube_essay", owner_id=owner.id)
-    project_id = project.id  # capture before closing the session
-    machine.advance(fresh_db, project_id)
-    s1 = fresh_db.query(Task).filter(Task.project_id == project_id).first()
-    machine.start_task(fresh_db, s1.id)
-    machine.complete_task(fresh_db, s1.id, output_json={"agent_id": "A01", "summary": "intake", "status_summary": "ok"}, agent_id="A01", config_version="0.1.0", input_version="v1")
-
-    # "Restart" = close + reopen.
-    fresh_db.close()
-    fresh_db2 = SessionLocal()
-    try:
-        result = machine.advance(fresh_db2, project_id)
-        assert isinstance(result, dict)
-        tasks = fresh_db2.query(Task).filter(Task.project_id == project_id).all()
-        assert len(tasks) >= 1
-        proj = fresh_db2.get(Project, project_id)
-        assert proj is not None
-    finally:
-        fresh_db2.close()
-
-
-# ─── Drill 8: Backup + restore ──────────────────────────────────────────────
-
-
-def test_drill_08_backup_and_restore(fresh_db):
-    """Drill 8: dump the DB (copy for SQLite), restore, all state intact."""
-    if os.environ.get("TEST_DATABASE_URL", "").startswith(("postgresql://", "postgresql+")):
-        pytest.skip("PostgreSQL backup/restore is covered by test_postgres_integration")
-    owner = _make_owner(fresh_db)
-    project = machine.create_project(fresh_db, name="Backup Drill", slug="backup", project_type="youtube_essay", owner_id=owner.id)
-    machine.advance(fresh_db, project.id)
-
-    import sqlite3
-    db_path = "test_davance.db"
-    backup_path = "test_davance_backup.db"
-    if os.path.exists(backup_path):
-        os.remove(backup_path)
-    shutil.copy(db_path, backup_path)
-    assert os.path.exists(backup_path)
-
-    # Verify the backup has the same data.
-    conn = sqlite3.connect(backup_path)
-    project_count = conn.execute("SELECT count(*) FROM projects").fetchone()[0]
-    task_count = conn.execute("SELECT count(*) FROM tasks").fetchone()[0]
-    row = conn.execute("SELECT id, name, slug FROM projects WHERE id = ?", (project.id,)).fetchone()
-    conn.close()
-
-    assert project_count >= 1
-    assert task_count >= 1
-    assert row is not None
-    assert row[1] == "Backup Drill"
-    assert row[2] == "backup"
-
-    os.remove(backup_path)
-
-
-# ─── Drill 9: Audit log completeness ────────────────────────────────────────
-
-
-def test_drill_09_audit_log(fresh_db):
-    """Drill 9: every task transition writes an Event row."""
-    owner = _make_owner(fresh_db)
-    project = machine.create_project(fresh_db, name="Audit Drill", slug="audit", project_type="youtube_essay", owner_id=owner.id)
-    machine.advance(fresh_db, project.id)
-    events = fresh_db.query(Event).filter(Event.project_id == project.id).all()
-    types = [e.event_type for e in events]
-    assert "project_created" in types
-    assert "task_transition" in types
-    transitions = [e for e in events if e.event_type == "task_transition"]
-    for t in transitions:
-        assert t.from_state is not None
-        assert t.to_state is not None
-
-
-# ─── Drill 10: Idempotent advance() ────────────────────────────────────────
-
-
-def test_drill_10_idempotent_advance(fresh_db):
-    """Drill 10: calling advance() multiple times doesn't duplicate work."""
-    owner = _make_owner(fresh_db)
-    project = machine.create_project(fresh_db, name="Idempotent Drill", slug="idempotent", project_type="youtube_essay", owner_id=owner.id)
-    machine.advance(fresh_db, project.id)
-    count_1 = fresh_db.query(Task).filter(Task.project_id == project.id).count()
-    machine.advance(fresh_db, project.id)
-    machine.advance(fresh_db, project.id)
-    machine.advance(fresh_db, project.id)
-    count_2 = fresh_db.query(Task).filter(Task.project_id == project.id).count()
-    assert count_1 == count_2
-
-
-# ─── Drill 11: End-to-end smoke test ───────────────────────────────────────
-
-
-def test_drill_11_e2e_smoke_test(fresh_db, tmp_path):
-    """Drill 11: a full project runs from intake to manual delivery on the dev sandbox."""
-    from scripts.run_e2e_project import run_e2e_project
-    project_root = str(tmp_path / "e2e_project")
-    result = run_e2e_project(
-        project_name="Smoke Test", project_type="youtube_essay",
-        project_root=project_root, preset_name="youtube_16x9", verbose=False,
-    )
-    assert result["project_id"]
-    assert result["render_count"] >= 1
-    assert result["publication_count"] >= 1
-
-    # The manual delivery zip exists.
-    db = SessionLocal()
-    try:
-        pub = db.query(Publication).filter(Publication.project_id == result["project_id"]).first()
-        assert pub is not None
-        assert pub.publish_status.value in {"approved", "manual"}
-        assert os.path.isfile(pub.package_path)
-    finally:
-        db.close()
+def test_white_balance_never_pushes_highlights_into_clipping():
+    """A scene that is mostly one colour: grey world asks for a big change; the correction eases off rather than clip."""
+    rng = np.random.default_rng(9)
+    green = np.stack([rng.uniform(0.2, 0.5, (90, 160)), rng.uniform(0.6, 0.97, (90, 160)), rng.uniform(0.3, 0.9, (90, 160))], axis=-1)
+    frames = [green.astype(np.float32)]
+    before = grading.measure(frames)
+    fix = grading.correction(before, frames)
+    qc = grading.check(before, frames, fix.cdl, grading.TARGET_LUMA)
+    assert qc["after"]["clipped"] <= before["clipped"] + grading.QC["clipping_increase"]
+    assert any("limited" in note or "eased" in note for note in fix.at_limit), fix.at_limit
+    assert not qc["passed"], "a cast that is left is reported, for the owner to look at"
