@@ -50,6 +50,12 @@ class A01Synthetic(BaseAgent):
 
     def produce_output(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
         brief = input_data.get("brief", {})
+        plan = None
+        if input_data.get("stage_name", "PROJECT_INTAKE") == "PROJECT_INTAKE":
+            from app.planning.production import build_plan
+
+            # Agent 1's production plan, from the brief and the research the owner approved.
+            plan = build_plan(brief, input_data.get("research"))
         # Phase L: use the LLM for the project brief + status summary.
         try:
             from app.ai.client import get_llm
@@ -66,14 +72,21 @@ class A01Synthetic(BaseAgent):
                 facts=brief,
             )
             if result.ok and result.output:
-                return result.output.model_dump()
+                answer = result.output.model_dump()
+                # The plan stays the rule-built one: an AI may not add facts the owner did not approve.
+                answer["production_plan"] = plan
+                if plan:
+                    answer["warnings"] = list(answer.get("warnings") or []) + plan["warnings"]
+                return answer
         except Exception:
             pass  # fall through to the deterministic fallback
         return {
             "agent_id": "A01",
             "schema_version": "0.1.0",
-            "summary": f"Project intake complete for '{brief.get('name', 'project')}'.",
-            "warnings": [],
+            "summary": f"Project intake complete for '{brief.get('name', 'project')}'."
+                       + (f" Production plan: {len(plan['script']['sections'])} sections, {len(plan['storyboard'])} storyboard panels." if plan else ""),
+            "warnings": list(plan["warnings"]) if plan else [],
+            "production_plan": plan,
             "project_brief": brief,
             "status_summary": "Project created. Ready for media intake.",
             "approval_request": None,

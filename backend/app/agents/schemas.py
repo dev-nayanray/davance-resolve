@@ -65,6 +65,7 @@ class A01Output(_BaseAgentOutput):
     status_summary: str
     approval_request: Optional[Dict[str, Any]] = None
     final_report: Optional[Dict[str, Any]] = None
+    production_plan: Optional[Dict[str, Any]] = None  # Agent 1: direction, script outline, storyboard, schedule
 
 
 # ─── A02 Footage Analysis ──────────────────────────────────────────────────
@@ -83,7 +84,11 @@ class MediaItem(BaseModel):
     mime: SourcedValue
     duplicate_of: Optional[SourcedValue] = None
     scene_cuts: Optional[SourcedValue] = None
-    best_shot_score: Optional[float] = None  # 0..1, agent judgment
+    best_shot_score: Optional[float] = None  # 0..1, computed from `quality` (Agent 3); never invented
+    camera: Optional[Dict[str, Any]] = None  # Agent 2: make, model, picture profile and technical fields, each with its source
+    proxy_path: Optional[str] = None  # Agent 2: H.264 proxy in 08_Proxy_Media
+    quality: Optional[Dict[str, Any]] = None  # Agent 3: measures, verdict (keep / check / reject), reasons
+    near_duplicate_of: Optional[str] = None  # Agent 3: sha256 of the better clip showing the same pictures
 
 
 class A02Output(_BaseAgentOutput):

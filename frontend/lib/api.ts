@@ -268,6 +268,93 @@ export interface AIMonth {
   by_model: { model: string; cost_usd: number; calls: number }[];
 }
 
+// ─── Shots and plan (Phase 6) ─────────────────────────────────────────────
+
+export type Verdict = "keep" | "check" | "reject";
+
+export interface Shot {
+  sha256: string;
+  file_name: string;
+  duration_seconds: number;
+  resolution: string;
+  camera: string | null;
+  profile: string | null;
+  verdict: Verdict | null;
+  score: number | null;
+  reasons: string[];
+  measures: Record<string, any> | null;
+  near_duplicate_of: string | null;
+  frame_url: string | null;
+  label: "GOOD" | "BAD" | null;
+  label_note: string | null;
+  labelled_at: string | null;
+}
+
+export interface AgreementPair {
+  project_id: string;
+  project_name: string;
+  sha256: string;
+  name: string;
+  verdict: string;
+  label: string;
+  reasons: string[];
+  note: string | null;
+}
+
+export interface Agreement {
+  labelled: number;
+  table: Record<"keep" | "check" | "reject" | "none", { GOOD: number; BAD: number }>;
+  decided_by_agent: number;
+  agreed: number;
+  agreement: number | null;
+  kept_but_you_said_bad: AgreementPair[];
+  rejected_but_you_said_good: AgreementPair[];
+  check: AgreementPair[];
+  target: number;
+}
+
+export interface ShotsOverview {
+  project_id: string;
+  project_name: string;
+  analysed_at: string | null;
+  output_id: number | null;
+  shots: Shot[];
+  agreement: Agreement;
+}
+
+export interface ScriptLine {
+  kind: "fact" | "interpretation" | "legend" | "disputed";
+  text: string;
+  finding: string;
+  sources: string[];
+}
+
+export interface PlanOverview {
+  project_id: string;
+  project_name: string;
+  task_id: string | null;
+  made_at: string | null;
+  plan: ProductionPlan | null;
+  stored_research_version: number | null;
+}
+
+export interface ProductionPlan {
+  made_by: string;
+  direction: {
+    title: string;
+    goal: string;
+    audience: string;
+    tone: string;
+    length_seconds: number;
+    format: { aspect_ratio: string | null; frame_rate: number | null; resolution: string | null; platforms: string[] };
+    research_report: { report_id: number; version: number } | null;
+  };
+  script: { sections: { id: string; title: string; seconds: number; purpose: string; lines: ScriptLine[] }[]; rule: string | null; credits: string[] };
+  storyboard: { panel: number; section: string; seconds: number; shots_needed: string[]; narration: string | null }[];
+  schedule: { step: number; name: string; done_by: string; your_approval: boolean }[];
+  warnings: string[];
+}
+
 // ─── Research ─────────────────────────────────────────────────────────────
 
 export type SourceCheck = "UNCHECKED" | "RELIABLE" | "QUESTIONABLE";
@@ -685,6 +772,15 @@ export const api = {
     }),
   downloadManualDelivery: (projectId: string) =>
     download(`/projects/${projectId}/publishing/manual_delivery/download`, "manual-delivery.zip"),
+  // ─── Shots and plan ──────────────────────────────────────────
+  shots: (projectId: string) => apiFetch<ShotsOverview>(`/projects/${projectId}/shots`),
+  labelShot: (projectId: string, sha256: string, label: "GOOD" | "BAD" | null, note = "") =>
+    apiFetch<Shot>(`/projects/${projectId}/shots/${sha256}/label`, { method: "POST", body: JSON.stringify({ label, note }) }),
+  shotAgreement: () => apiFetch<Agreement>("/shots/agreement"),
+  productionPlan: (projectId: string) =>
+    apiFetch<PlanOverview>(
+      `/projects/${projectId}/plan`,
+    ),
   // ─── Research ─────────────────────────────────────────────────
   research: (projectId: string) => apiFetch<ResearchOverview>(`/projects/${projectId}/research`),
   addResearchSource: (projectId: string, data: SourceInput) =>

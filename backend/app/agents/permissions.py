@@ -20,7 +20,7 @@ from app.workflow.stages import WorkflowStage
 ORIGINAL_FOLDERS = ("02_Raw_Footage", "03_Audio", "04_Images", "05_Stock_Media")
 
 # Output fields that name a file the agent created.
-_CREATED_FILE_KEYS = {"processed_path", "manual_delivery_path", "otio_path", "delivery_report_path", "delivery_zip_path"}
+_CREATED_FILE_KEYS = {"processed_path", "manual_delivery_path", "otio_path", "delivery_report_path", "delivery_zip_path", "proxy_path"}
 
 
 class PermissionDenied(RuntimeError):

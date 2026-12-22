@@ -1,0 +1,23 @@
+making clips
+intake {'scanned': 5, 'assets_created': 5, 'folders_scanned': ['02_Raw_Footage']}
+research before step 1, so the plan can use it
+approve research (test approval, throwaway database): 200
+  state: READY_FOR_APPROVAL EDITING_PLAN_APPROVAL WAITING_APPROVAL 
+project 70bfbbd6-ba54-4433-82ac-b8f8ad9ccd04
+  state: READY_FOR_APPROVAL EDITING_PLAN_APPROVAL WAITING_APPROVAL 
+A. What the agents produced (API)
+  ok   Agent 2 reads the codec of every clip from the file
+  ok   Agent 2 made a proxy of every clip in 08_Proxy_Media
+  verdicts: {'a_harbour.mp4': 'keep', 'b_coast_pan.mp4': 'keep', 'c_lens_cap.mp4': 'reject', 'd_out_of_focus.mp4': 'reject', 'e_harbour_copy.mp4': 'check'}
+  ok   the sharp clip and the smooth pan are kept
+  ok   the lens-cap clip and the soft clip are rejected
+  ok   the 720p copy is a near-duplicate to check
+  editing plan shots: 2 left out: {'c_lens_cap.mp4': 'black or nearly black (100% of sampled frames)', 'd_out_of_focus.mp4': 'blurred (sharpness 8, below 25)', 'e_harbour_copy.mp4': 'duplicate of a_harbour.mp4'}
+  ok   the editing plan uses only the two kept clips
+  ok   and says why it left out the other three
+  ok   step 1 ran when the project was made, before the research existed
+  ok   the plan the page shows uses the research approved afterwards (report v1)
+  ok   the project waits for the owner (READY_FOR_APPROVAL)
+
+problems seen by the browser: none
+RESULT: PASS

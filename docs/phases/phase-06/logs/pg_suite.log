@@ -1,0 +1,7 @@
+== alembic upgrade head
+INFO  [alembic.runtime.migration] Running upgrade 0009_research_and_ai_spending -> 0010_shot_labels, Shot labels: a person's good / bad judgement of each clip, to compare with Agent 3.
+0010_shot_labels (head)
+== postgres-marked
+9 passed, 1 warning in 4.00s
+== rest on postgres
+569 passed, 1 skipped, 9 deselected, 195 warnings in 310.12s (0:05:10)

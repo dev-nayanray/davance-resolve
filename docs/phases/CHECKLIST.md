@@ -11,8 +11,8 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 | 3 Shared infrastructure | `phase/03-shared-infrastructure` | **Acceptance passed** (Resolve, real camera files, off-site backups, Docker, CI not verified) | [phase-03/REPORT.md](phase-03/REPORT.md) |
 | 4 DaVinci Resolve | `phase/04-davinci-resolve` | **Acceptance passed against the stand-in** (real Resolve on the Mac mini, Docker, CI not verified) | [phase-04/REPORT.md](phase-04/REPORT.md) |
 | 5 Research agent | `phase/05-research` | **Acceptance passed with the built-in rules** (real AI provider, live Wikipedia fetch, Docker, CI not verified) | [phase-05/REPORT.md](phase-05/REPORT.md) |
-| 6 Agents 1–3 | `phase/06-agents-1-3` | In progress; acceptance needs about 100 of your shots labelled | |
-| 7 Agents 4–6 | | Not started | |
+| 6 Agents 1–3 | `phase/06-agents-1-3` | **Acceptance passed on test clips** (agreement with your ~100 labelled shots, real camera files, Docker, CI not verified) | [phase-06/REPORT.md](phase-06/REPORT.md) |
+| 7 Agents 4–6 | | Next | |
 | 8 Agents 7–9 | | Not started; voice needs your decision | |
 | 9 Agents 10–12 | | Not started | |
 | 10 Photo agents 13–18 | | Not started; needs your choice of photo software | |
@@ -95,6 +95,20 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 - [ ] Docker stack started with the changes: NOT VERIFIED (database not backed up yet)
 - [ ] GitHub CI run: NOT VERIFIED (billing lock)
 
+## Phase 6 items
+
+- [x] Agent 1: production plan (direction, script outline from approved research only, storyboard, schedule); the Plan page follows the research approved now
+- [x] Agent 2: camera, picture profile and technical fields from the file, each with its source; "unknown" never guessed
+- [x] Agent 2: proxies in 08_Proxy_Media, reused, originals untouched
+- [x] Agent 3: focus, exposure, black frames, shake, motion and near-duplicates measured with OpenCV; keep / check / reject with reasons
+- [x] The made-up best-shot score replaced; the editing plan leaves out rejected clips and duplicates and says why
+- [x] Shots page with Good / Bad labels (history kept) and the agreement report, per project and across projects
+- [x] Migration 0010; full suite on SQLite and PostgreSQL; browser test as owner, editor and viewer, on desktop and phone
+- [ ] Agreement with your judgement on ~100 of your own shots: NOT VERIFIED (needs your labels)
+- [ ] Real camera files: NOT VERIFIED (FFmpeg-tagged test clips only)
+- [ ] Docker stack started with the changes: NOT VERIFIED (database not backed up yet)
+- [ ] GitHub CI run: NOT VERIFIED (billing lock)
+
 ## Decisions needed from you
 
 1. Is there real data in the Docker database? If yes, may I back it up (with the new `scripts.backup` command) before Docker is touched?
@@ -105,4 +119,4 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 6. Which AI provider, which model, and what monthly limit? (Phase 5 is built and runs free on built-in rules until then; paid, so not chosen without you)
 7. Which photo software? (Phase 10)
 8. Where should backup copies be kept (external drive, NAS, a cloud service)? (Phase 3; nothing is sent anywhere until you choose)
-9. About 100 of your own shots, each labelled good or bad, to test Agent 3's shot scoring against your judgement. (Phase 6)
+9. About 100 of your own shots, each labelled good or bad on the project's Shots page, to test Agent 3's shot check against your judgement. (Phase 6 is built; the page is ready)

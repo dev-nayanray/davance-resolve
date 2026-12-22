@@ -24,6 +24,7 @@ Hard rule (enforced by the schema validator):
 """
 from __future__ import annotations
 
+import os
 from typing import Any, Dict, List
 
 from loguru import logger
@@ -48,24 +49,40 @@ class A03Real(BaseAgent):
         brief = input_data.get("brief", {})
         project_name = brief.get("name", "Untitled Project")
 
-        # Filter to unique (non-duplicate) video files with a non-zero duration.
-        usable = [
-            m
-            for m in media
-            if m.get("duplicate_of") is None
-            and (m.get("duration_seconds") or {}).get("value", 0) > 0
-            and (m.get("width") or {}).get("value", 0) > 0
-        ]
-        usable.sort(key=lambda m: (m.get("duration_seconds") or {}).get("value", 0), reverse=True)
+        # Unique video files with a non-zero duration that Agent 3 did not reject; near-duplicates of a
+        # better clip are left out too. Each clip left out is listed with its reason.
+        usable: List[Dict[str, Any]] = []
+        left_out: List[Dict[str, Any]] = []
+        for m in media:
+            if not (m.get("duration_seconds") or {}).get("value", 0) > 0 or not (m.get("width") or {}).get("value", 0) > 0:
+                continue
+            if m.get("duplicate_of") is not None:
+                twin = m["duplicate_of"].get("value") if isinstance(m["duplicate_of"], dict) else m["duplicate_of"]
+                left_out.append({"source_file_id": m.get("sha256"), "file": os.path.basename(m.get("file_path", "")),
+                                 "reason": f"duplicate of {os.path.basename(str(twin))}"})
+                continue
+            quality = m.get("quality") or {}
+            if quality.get("verdict") == "reject":
+                left_out.append({"source_file_id": m.get("sha256"), "file": os.path.basename(m.get("file_path", "")),
+                                 "reason": "; ".join(quality.get("reasons") or ["rejected by the shot check"])})
+            elif m.get("near_duplicate_of"):
+                left_out.append({"source_file_id": m.get("sha256"), "file": os.path.basename(m.get("file_path", "")),
+                                 "reason": f"near-duplicate of {m['near_duplicate_of'][:12]}"})
+            else:
+                usable.append(m)
+        # Best measured shots first (when Agent 3 scored them), then the longest.
+        usable.sort(key=lambda m: (m.get("best_shot_score") if m.get("best_shot_score") is not None else -1,
+                                   (m.get("duration_seconds") or {}).get("value", 0)), reverse=True)
+        notes = [f"left out {x['file']}: {x['reason']}" for x in left_out]
 
         # If no usable footage, produce an empty (but valid) blueprint.
         if not usable:
             return {
                 "agent_id": "A03",
                 "schema_version": "0.1.0",
-                "summary": "No usable footage found (no unique video files with non-zero duration).",
-                "warnings": ["no usable footage — provide raw video files in 02_Raw_Footage"],
-                "editing_blueprint": {"structure": "empty", "reason": "no usable footage"},
+                "summary": "No usable footage found (no unique video files with non-zero duration that passed the shot check).",
+                "warnings": ["no usable footage — provide raw video files in 02_Raw_Footage"] + notes,
+                "editing_blueprint": {"structure": "empty", "reason": "no usable footage", "left_out": left_out},
                 "shots": [],
                 "timeline_structure": {"tracks": [], "clip_count": 0},
                 "scene_timing": {},
@@ -99,6 +116,8 @@ class A03Real(BaseAgent):
                         "target_duration": brief.get("target_duration", 60),
                         # research the owner approved: facts, and labelled interpretations, legends, disputes
                         "research": input_data.get("research"),
+                        # Agent 1's production plan: direction, script outline, storyboard
+                        "production_plan": (input_data.get("project_intake") or {}).get("production_plan"),
                     },
                 )
                 if result.ok and result.output:
@@ -116,12 +135,18 @@ class A03Real(BaseAgent):
                             f"shot(s) with unknown sha256; filtering to valid shots only"
                         )
                         output_dict["shots"] = valid_shots
+                    output_dict["warnings"] = list(output_dict.get("warnings") or []) + notes
+                    if isinstance(output_dict.get("editing_blueprint"), dict):
+                        output_dict["editing_blueprint"]["left_out"] = left_out
                     return output_dict
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"A03 LLM call failed: {exc!r}; falling back to deterministic heuristic")
 
         # Deterministic heuristic fallback (the original Phase 3 implementation).
-        return self._deterministic_blueprint(usable, project_name)
+        plan = self._deterministic_blueprint(usable, project_name)
+        plan["warnings"] += notes
+        plan["editing_blueprint"]["left_out"] = left_out
+        return plan
 
     def _deterministic_blueprint(self, usable: List[Dict[str, Any]], project_name: str) -> Dict[str, Any]:
         """The original Phase 3 deterministic heuristic (no LLM)."""

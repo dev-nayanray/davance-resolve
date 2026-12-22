@@ -653,3 +653,23 @@ class ResearchReport(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     __table_args__ = (UniqueConstraint("project_id", "version", name="uq_research_reports_project_version"),)
+
+
+class ShotLabel(Base):
+    """The owner's or an editor's judgement of one clip: GOOD, BAD, or CLEARED (label taken back).
+
+    Every label is a new row, so the history stays; the newest row for a clip is its label. Used to compare
+    Agent 3's shot check with a person's judgement.
+    """
+
+    __tablename__ = "shot_labels"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    label: Mapped[str] = mapped_column(String(8), nullable=False)  # GOOD, BAD, CLEARED
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # what Agent 3 said when the label was given, so later re-runs do not rewrite the comparison
+    agent_verdict: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)
+    labelled_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)

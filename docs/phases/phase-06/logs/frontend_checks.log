@@ -1,0 +1,8 @@
+> davance-frontend@0.2.0 lint
+> eslint .
+
+> davance-frontend@0.2.0 type-check
+> tsc --noEmit
+
+✓ Compiled successfully in 380ms
+├ ○ /errors

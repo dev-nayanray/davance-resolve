@@ -326,14 +326,12 @@ def _validate_required(task: Task, input_data: Dict[str, Any]) -> None:
         raise AgentInputValidationError(task, missing)
 
 
-def build_agent_input(db: Session, task: Task) -> Dict[str, Any]:
-    """Build and validate the complete input for one workflow task."""
-    project = db.get(Project, task.project_id)
-    if project is None:
-        raise AgentInputValidationError(task, ["project"])
+def project_brief(project: Project) -> Dict[str, Any]:
+    """The brief every agent gets: the brief JSON, with the project's own identity fields on top.
 
-    # Brief JSON may add creative context, but canonical project identity
-    # fields always win so stale JSON cannot overwrite slug/paths/spec.
+    Brief JSON may add creative context, but canonical project identity fields
+    always win so stale JSON cannot overwrite slug/paths/spec.
+    """
     brief: Dict[str, Any] = dict(project.brief or {})
     brief.update(
         {
@@ -349,6 +347,16 @@ def build_agent_input(db: Session, task: Task) -> Dict[str, Any]:
             "root_path": project.root_path,
         }
     )
+    return brief
+
+
+def build_agent_input(db: Session, task: Task) -> Dict[str, Any]:
+    """Build and validate the complete input for one workflow task."""
+    project = db.get(Project, task.project_id)
+    if project is None:
+        raise AgentInputValidationError(task, ["project"])
+
+    brief = project_brief(project)
 
     assets = (
         db.query(ProjectAsset)

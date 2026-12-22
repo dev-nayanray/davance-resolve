@@ -104,6 +104,10 @@ SMOKE_ROUTES = [
     ("POST", RS + "/reports/{report_id}/claims/{claim_id}/review", {"review": "VERIFIED"}, None, OWNER),
     ("POST", RS + "/reports/{report_id}/decision", {"decision": "APPROVED"}, None, OWNER),
     ("GET", RS + "/reports/{report_id}/export", None, None, OWNER),
+    ("GET", P + "/shots", None, None, OWNER),
+    ("POST", P + "/shots/{sha256}/label", {"label": "GOOD"}, None, OWNER),
+    ("GET", "/shots/agreement", None, None, OWNER),
+    ("GET", P + "/plan", None, None, OWNER),
 ]
 
 # Reachable without credentials by design.
@@ -157,6 +161,9 @@ UNKNOWN_ID_ROUTES = {
     "POST " + RS + "/reports/{report_id}/claims/{claim_id}/review": {"review": None},
     "POST " + RS + "/reports/{report_id}/decision": {"decision": "APPROVED"},
     "GET " + RS + "/reports/{report_id}/export": None,
+    "GET " + P + "/shots": None,
+    "POST " + P + "/shots/{sha256}/label": {"label": "BAD"},
+    "GET " + P + "/plan": None,
 }
 SERVICE_ONLY = ("/publishing/result", "/publishing/pending", "/workers/", "/controller/")
 
@@ -224,6 +231,7 @@ def completed_project(db, owner_token, tmp_path):
         "source_id": 0,  # research: unknown ids, so the routes answer 404
         "report_id": 0,
         "claim_id": "c1",
+        "sha256": "0" * 64,  # shots: a clip that is not in the analysis, so the label route answers 404
         "evidence": os.path.join(project_root, "12_License_Evidence", "owner-owned.txt"),
         "_status": db.get(Project, project_id).status.value,
     }

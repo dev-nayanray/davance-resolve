@@ -68,6 +68,8 @@ class Settings(BaseSettings):
 
     # ── Research ────────────────────────────────────────────────────────
     # Fetching from Wikipedia is free and needs no key, but it is an outside call: off until you switch it on.
+    # Agent 2 makes a small H.264 proxy of each video in 08_Proxy_Media (originals are only read).
+    MEDIA_PROXIES_ENABLED: bool = True
     RESEARCH_WIKIPEDIA_ENABLED: bool = False
     RESEARCH_WIKIPEDIA_LANGUAGE: str = "en"
     # A research report still RUNNING after this many seconds is handed to the next worker.
