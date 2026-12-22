@@ -226,6 +226,21 @@ def _kind_shots(input_data: Dict[str, Any], kind: str) -> List[Dict[str, Any]]:
     ]
 
 
+def finishing_for(input_data: Dict[str, Any], kind: str = "main") -> Dict[str, Any]:
+    """The approved finished sound and the graphics of one cut, as files that exist."""
+    audio = input_data.get("audio_plan") or {}
+    mix = ((audio.get("mixes") or {}).get(kind) or {}).get("mix_path")
+    overlays = [
+        g for g in ((input_data.get("fusion_plan") or {}).get("graphics") or {}).get(kind) or []
+        if isinstance(g, dict) and g.get("png") and os.path.isfile(g["png"])
+    ]
+    overlays += [
+        c for c in ((audio.get("subtitles") or {}).get(kind) or {}).get("burn_cards") or []
+        if isinstance(c, dict) and c.get("png") and os.path.isfile(c["png"])
+    ]
+    return {"mix_path": mix if mix and os.path.isfile(mix) else None, "overlays": overlays}
+
+
 def _planned_segments(input_data: Dict[str, Any], kind: str = "main") -> Optional[List[Segment]]:
     """The approved shot list as render segments, or None when there is no plan."""
     shots = _kind_shots(input_data, kind)
@@ -538,6 +553,7 @@ def _dispatch_mock(
     produce_zero_frames: bool,
     segments: Optional[List[Segment]] = None,
     fill: bool = False,
+    finishing: Optional[Dict[str, Any]] = None,
 ) -> Render:
     render = _update_render(
         db,
@@ -557,6 +573,8 @@ def _dispatch_mock(
             produce_zero_frames=produce_zero_frames,
             segments=segments,
             fill=fill,
+            mix_path=(finishing or {}).get("mix_path"),
+            overlays=(finishing or {}).get("overlays"),
         )
     except Exception as exc:  # noqa: BLE001
         failed = _fail_render(db, render, RenderStatus.FAILED, f"mock render failed: {exc!r}")
@@ -599,6 +617,7 @@ def _conform_in_resolve(
     project: Project,
     input_data: Dict[str, Any],
     base_payload: Dict[str, Any],
+    kind: str = "main",
 ) -> Render:
     """Send the conform commands one by one; stop the render on any real failure.
 
@@ -609,7 +628,7 @@ def _conform_in_resolve(
     from app.resolve.conform import build_conform_plan
 
     settings = get_settings()
-    plan = build_conform_plan(input_data, project.name, settings.LUT_LIBRARY_DIR)
+    plan = build_conform_plan(input_data, project.name, settings.LUT_LIBRARY_DIR, kind=kind)
     summary: Dict[str, Any] = {"steps": {}, "manual_steps": list(plan.manual_steps)}
     for step in plan.steps:
         command = new_command(step.command, **base_payload, **step.payload)
@@ -763,7 +782,7 @@ def _dispatch_resolve(
     # 0) Conform: apply the approved colour, title, audio and markers in Resolve first.
     render = _conform_in_resolve(
         db, render, controller=controller, task=task, project=project,
-        input_data=input_data, base_payload=base_payload,
+        input_data=input_data, base_payload=base_payload, kind=kind,
     )
 
     # 1) Add job and wait for its exact acknowledgement/job ID.
@@ -1057,6 +1076,7 @@ def dispatch_render(
             produce_zero_frames=produce_zero_frames,
             segments=None if source_clip_path else _planned_segments(input_data, kind),
             fill=kind == "short",  # the short is cropped to fill 9:16, not letterboxed
+            finishing=None if source_clip_path else finishing_for(input_data, kind),
         )
     return _dispatch_resolve(
         db,

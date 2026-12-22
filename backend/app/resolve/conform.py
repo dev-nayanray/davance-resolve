@@ -120,25 +120,74 @@ def _titles(input_data: Dict[str, Any], project_name: str, plan: ConformPlan) ->
             "and trim it to the edit."
         )
     graphics = fusion.get("motion_graphics_plan") or {}
-    for third in graphics.get("lower_thirds") or []:
+    drawn = bool((fusion.get("graphics") or {}).get("main"))
+    for third in [] if drawn else graphics.get("lower_thirds") or []:
         if isinstance(third, dict):
             plan.manual_steps.append(
                 f"Edit page: add the lower third '{third.get('template')}' at {third.get('at_seconds')} s "
                 "(Fusion templates are not inserted automatically yet)."
             )
     outro = graphics.get("outro") or {}
-    if outro.get("template"):
+    if outro.get("template") and not drawn:
         plan.manual_steps.append(f"Edit page: add the end card '{outro['template']}' over the last seconds.")
 
 
-def _audio(input_data: Dict[str, Any], plan: ConformPlan) -> None:
+def _graphics(input_data: Dict[str, Any], kind: str, plan: ConformPlan) -> None:
+    """Agent 9's drawn graphics (name captions, place cards, end card) on a track above the picture.
+
+    The title stays a Text+ title (editable in Resolve), so its drawn copy is not placed.
+    """
+    fusion = input_data.get("fusion_plan") or {}
+    items = [
+        {"path": g["png"], "record_seconds": g["start"], "seconds": round(float(g["end"]) - float(g["start"]), 3),
+         "kind": g.get("kind")}
+        for g in (fusion.get("graphics") or {}).get(kind) or []
+        if isinstance(g, dict) and g.get("png") and g.get("kind") != "title" and os.path.isfile(g["png"])
+    ]
+    if items:
+        plan.steps.append(ConformStep("graphics", "place_graphics", {"graphics": items}))
+    for step in fusion.get("manual_steps") or []:
+        if kind == "main" and step not in plan.manual_steps:
+            plan.manual_steps.append(step)
+
+
+def _subtitles(input_data: Dict[str, Any], kind: str, plan: ConformPlan) -> None:
+    entry = ((input_data.get("audio_plan") or {}).get("subtitles") or {}).get(kind) or {}
+    srt = ((entry.get("files") or {}).get("original") or {}).get("srt")
+    if srt:
+        plan.manual_steps.append(
+            f"Edit page: File > Import > Subtitle, choose {os.path.basename(srt)} (in 06_AI_Assets/subtitles) and drag it "
+            "to the start of the subtitle track (Resolve's scripting cannot place subtitles)."
+        )
+
+
+def _mix(input_data: Dict[str, Any], kind: str, plan: ConformPlan) -> bool:
+    """The finished stems of this cut; True when they replace the per-clip cleaned audio."""
+    mix = ((input_data.get("audio_plan") or {}).get("mixes") or {}).get(kind) or {}
+    stems = [
+        {"path": path, "record_seconds": 0.0, "seconds": mix.get("seconds"), "stem": name}
+        for name, path in (mix.get("stems") or {}).items()
+        if path and os.path.isfile(path) and mix.get("seconds")
+    ]
+    if len(stems) == 3:
+        plan.steps.append(ConformStep("mix", "place_mix", {"stems": stems}))
+        return True
+    return False
+
+
+def _audio(input_data: Dict[str, Any], plan: ConformPlan, kind: str = "main") -> None:
     audio = input_data.get("audio_plan") or {}
     editing = audio.get("audio_editing_plan") or {}
-    placements = [
-        {"source_path": item["source_path"], "cleaned_path": item["processed_path"]}
-        for item in editing.get("processed_audio_files") or []
-        if isinstance(item, dict) and item.get("source_path") and item.get("processed_path")
-    ]
+    if _mix(input_data, kind, plan):
+        placements = []
+    else:
+        placements = None
+    if placements is None:
+        placements = [
+            {"source_path": item["source_path"], "cleaned_path": item["processed_path"]}
+            for item in editing.get("processed_audio_files") or []
+            if isinstance(item, dict) and item.get("source_path") and item.get("processed_path")
+        ]
     if placements:
         plan.steps.append(ConformStep("audio", "place_audio", {"placements": placements}))
     markers = [m for m in (audio.get("sound_design_blueprint") or {}).get("timeline_markers") or [] if isinstance(m, dict)]
@@ -156,9 +205,12 @@ def _audio(input_data: Dict[str, Any], plan: ConformPlan) -> None:
         plan.steps.append(ConformStep("markers", "add_markers", {"markers": merged}))
 
 
-def build_conform_plan(input_data: Dict[str, Any], project_name: str, lut_folder: Optional[str]) -> ConformPlan:
+def build_conform_plan(input_data: Dict[str, Any], project_name: str, lut_folder: Optional[str],
+                       kind: str = "main") -> ConformPlan:
     plan = ConformPlan()
     _colour(input_data, lut_folder, plan)
     _titles(input_data, project_name, plan)
-    _audio(input_data, plan)
+    _graphics(input_data, kind, plan)
+    _audio(input_data, plan, kind)
+    _subtitles(input_data, kind, plan)
     return plan

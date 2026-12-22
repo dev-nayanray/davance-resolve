@@ -140,6 +140,12 @@ class A05Output(_BaseAgentOutput):
     motion_graphics_plan: Dict[str, Any]
     title_design: Dict[str, Any]
     template_recommendations: List[Dict[str, Any]]
+    # Phase 8: graphics drawn for each cut (Agent 9).
+    graphics: Dict[str, Any] = Field(default_factory=dict)
+    graphics_notes: List[str] = Field(default_factory=list)
+    graphics_checks: Dict[str, Any] = Field(default_factory=dict)
+    manual_steps: List[str] = Field(default_factory=list)
+    credits: List[str] = Field(default_factory=list)
 
 
 # ─── A06 Audio & Sound Design ──────────────────────────────────────────────
@@ -155,6 +161,14 @@ class A06Output(_BaseAgentOutput):
     loudness_lufs: Optional[SourcedValue] = None
     true_peak_dbtp: Optional[SourcedValue] = None
     audio_level_report: Optional[List[Dict[str, Any]]] = None  # Task 05
+    # Phase 8: the finished sound and subtitles of each cut (Agents 7 and 8).
+    mixes: Dict[str, Any] = Field(default_factory=dict)
+    subtitles: Dict[str, Any] = Field(default_factory=dict)
+    transcripts: List[Dict[str, Any]] = Field(default_factory=list)
+    narration: Dict[str, Any] = Field(default_factory=dict)
+    sound_library: Dict[str, Any] = Field(default_factory=dict)
+    pronunciation_review: Dict[str, Any] = Field(default_factory=dict)
+    notes: List[str] = Field(default_factory=list)  # information for the owner; unlike warnings, it does not stop AUTO mode
 
 
 # ─── A07 QC & Delivery ────────────────────────────────────────────────────
@@ -216,6 +230,12 @@ class ThumbnailVariation(BaseModel):
     model: Optional[str] = None
     seed: Optional[int] = None
     error: Optional[str] = None
+    # Phase 8: thumbnails from real frames of the render.
+    source_video: Optional[str] = None
+    source_seconds: Optional[float] = None
+    score: Optional[float] = None
+    measures: Optional[Dict[str, Any]] = None
+    checks: Optional[Dict[str, Any]] = None
 
 
 class A09Output(_BaseAgentOutput):

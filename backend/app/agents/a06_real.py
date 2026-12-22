@@ -29,6 +29,7 @@ from app.agents.base import BaseAgent
 from app.agents.schemas import A06Output
 from app.media import audio as audio_engine
 from app.media.audio_cleanup import cleanup_audio
+from app.sound.library import kind_of
 
 AUDIO_EXTENSIONS = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".aif", ".aiff"}
 CLEARED_STATES = {"CLEARED", "CLEARED_WITH_ATTRIBUTION"}
@@ -62,10 +63,12 @@ class A06Real(BaseAgent):
         target_lufs = -23.0 if preset == "master" else -16.0
 
         # Filter to unique video/audio files with audio tracks.
+        # Library sounds (music, ambient, effects, narration) are placed by the mix, not cleaned as clips.
         with_audio = [
             m for m in media
             if m.get("duplicate_of") is None
             and (m.get("audio_tracks") or {}).get("value", 0) > 0
+            and kind_of(m.get("file_path") or "") is None
         ]
         if not with_audio:
             return self._no_sound("None of the clips has an audio track.", [])
@@ -111,8 +114,8 @@ class A06Real(BaseAgent):
             if cleaned.error:
                 warnings.append(f"audio clean-up failed for {name}: {cleaned.error}; the original audio is used")
             else:
-                if not cleaned.noise_reduction_applied:
-                    warnings.append(f"noise reduction was skipped for {name}: it removed the recording itself")
+                if cleaned.reduction_rejected:  # a clean recording needs none: that is not a warning
+                    warnings.append(f"{name}: {cleaned.reduction_reason}")
                 processed_files.append({
                     "source_path": source,
                     "source_sha256": item.get("sha256"),
@@ -120,6 +123,7 @@ class A06Real(BaseAgent):
                     "target_lufs": cleaned.target_lufs,
                     "measured_lufs": cleaned.measured_lufs,
                     "noise_reduction_applied": cleaned.noise_reduction_applied,
+                    "noise_reduction": cleaned.report(),
                 })
 
             # Timeline markers for manual-assisted mixing (Resolve markers).
@@ -135,12 +139,24 @@ class A06Real(BaseAgent):
         if first_loudness is None or first_features is None:
             return self._no_sound("Every audio track is silent.", level_report)
 
+        # Agents 7 and 8 on the edit: mixes, narration and subtitles of every cut.
+        from app.sound.finish import finish_sound
+
+        finished = finish_sound(input_data, processed_files, preset)
+        warnings.extend(finished.pop("warnings", []))
+        notes = finished.pop("notes", [])
+
         # One music bed under the whole edit, only from a rights-cleared music file.
         music = sorted(
             r["asset_ref"] for r in rights_report
             if r.get("rights_state") in CLEARED_STATES and _is_music(r["asset_ref"])
         )
         music_placement: List[Dict[str, Any]] = []
+        chosen = finished.get("music_path")
+        if chosen:
+            music = [chosen]
+        if music and finished.get("sound_library", {}).get("music", {}).get("reason") == "the brief asks for no music":
+            music = []
         if music:
             timeline = (input_data.get("editing_plan") or {}).get("timeline_structure") or {}
             clip_total = sum(float((m.get("duration_seconds") or {}).get("value") or 0) for m in with_audio)
@@ -203,12 +219,21 @@ class A06Real(BaseAgent):
             "music_placement": music_placement,
             "sfx_list": [],
             "audio_qc": {
+                "mixes_within_target": {k: m.get("within_target") for k, m in (finished.get("mixes") or {}).items()},
+                "subtitle_timing": {k: v["timing"]["status"] for k, v in (finished.get("subtitles") or {}).items()},
                 "status": status,
                 "lufs": worst_lufs,
                 "target_range": [low, high],
                 "within_target": status == "PASS",
             },
             "audio_level_report": level_report,
+            "mixes": finished.get("mixes") or {},
+            "subtitles": finished.get("subtitles") or {},
+            "transcripts": finished.get("transcripts") or [],
+            "narration": finished.get("narration") or {},
+            "sound_library": finished.get("sound_library") or {},
+            "pronunciation_review": finished.get("pronunciation_review") or {},
+            "notes": notes,
             "loudness_lufs": sourced_first["loudness_lufs"],
             "true_peak_dbtp": sourced_first["true_peak_dbtp"],
         }

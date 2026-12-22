@@ -76,6 +76,13 @@ class A09Real(BaseAgent):
         if not hook_text:
             hook_text = project_name
 
+        # Phase 8: real frames of the verified main render, when there is one.
+        video = input_data.get("render_file_path") or (input_data.get("render_metadata") or {}).get("file_path")
+        if video and os.path.isfile(video):
+            made = self._from_frames(input_data, video, project_name, project_slug, hook_text, thumbnails_root)
+            if made is not None:
+                return made
+
         # Phase L: use the LLM for the creative thumbnail concepts + text.
         llm_concepts: List[Dict[str, Any]] = []
         try:
@@ -155,7 +162,7 @@ class A09Real(BaseAgent):
                     }
                 )
 
-        summary = f"Produced 3 thumbnail variations for {project_name} ({aspect})."
+        summary = f"Produced 3 thumbnail variations for {project_name} ({aspect}) on drawn backgrounds (no render to take frames from)."
 
         return {
             "agent_id": "A09",
@@ -168,4 +175,50 @@ class A09Real(BaseAgent):
                 "reason": "v1 is bold + high-contrast (click-friendly)",
                 "variations_produced": len(thumbnails),
             },
+        }
+
+    def _from_frames(self, input_data: Dict[str, Any], video: str, title: str, slug: str, hook: str,
+                     out_dir: str) -> Dict[str, Any] | None:
+        from app.graphics.thumbnails import avoid_windows, from_render
+
+        brief = input_data.get("brief", {})
+        shots = (input_data.get("editing_plan") or {}).get("shots") or []
+        cuts, t = [], 0.0
+        for shot in shots:
+            try:
+                t += float(shot["out_point_seconds"]) - float(shot["in_point_seconds"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            cuts.append(t)
+        duration = float((input_data.get("render_metadata") or {}).get("duration_seconds") or t or 0.0)
+        texts = [str(title).upper(), str(hook or title), str(brief.get("thumbnail_text") or title)]
+        made = from_render(video, duration, texts, out_dir, slug, avoid_windows(input_data.get("fusion_plan")), cuts)
+        thumbs = made.get("thumbnails") or []
+        if len(thumbs) < 3:
+            return None
+        concepts = ["Title in capitals on the best-scored frame.", "The opening hook on the second frame.",
+                    "The owner's thumbnail text (or the title) on the third frame."]
+        rows = []
+        for i, thumb in enumerate(thumbs):
+            rows.append({
+                "variation_id": thumb["variation_id"], "file_path": thumb["file_path"], "concept": concepts[i],
+                "text_options": [thumb["text"]], "palette": ["#ffffff", "#080a10"], "aspect_ratio": "16:9",
+                "width": 1280, "height": 720, "provider": "frame from the render", "model": None, "seed": None,
+                "source_video": video, "source_seconds": thumb["source_seconds"], "score": thumb["score"],
+                "measures": thumb["measures"], "checks": thumb["checks"],
+            })
+        warnings = [f"{r['variation_id']} is similar to another (not enough different frames)" for r, t in zip(rows, thumbs)
+                    if t.get("similar_to_another")]
+        warnings += [f"{r['variation_id']}: text needed a panel to reach 4.5:1 contrast" for r in rows if r["checks"]["panel_added"]]
+        best = max(range(len(rows)), key=lambda i: rows[i]["score"])
+        return {
+            "agent_id": "A09",
+            "schema_version": "0.1.0",
+            "summary": (f"3 thumbnails from real frames of the render ({made['candidates']} frames scored on sharpness, "
+                        "exposure, colour and faces)."),
+            "warnings": warnings,
+            "thumbnails": rows,
+            "review_report": {"recommended": best, "reason": f"{rows[best]['variation_id']} has the best frame score "
+                              f"({rows[best]['score']})", "variations_produced": 3, "weights": made["weights"],
+                              "candidates": made["candidates"]},
         }

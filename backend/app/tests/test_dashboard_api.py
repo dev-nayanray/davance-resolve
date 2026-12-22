@@ -205,6 +205,9 @@ def test_each_decision_shows_what_it_is_about(client, db, project, owner_token):
     _drain(db)
     audio = _pending(client, owner_token, "audio_mix")["previews"]
     assert audio and audio[0]["kind"] == "audio" and _fetch(client, audio[0]["url"]).status_code == 200
+    # Phase 8: the finished mix of each cut comes first, with its loudness; then the cleaned clips.
+    assert audio[0]["label"].endswith(" mix") and "main mix" in [p["label"] for p in audio]
+    assert "LUFS" in audio[0]["caption"]
     for approval_type, stage in GATES[2:4]:
         _decide(db, project.id, approval_type, stage)
         _drain(db)

@@ -1,0 +1,9 @@
+  ok   the mixes show loudness and how far the music dips
+  ok   the subtitle timing check is shown
+  ok   the cues are listed with their timing
+  ok   the SRT downloads from the page
+  ok   the graphics load in the page
+  ok   the Finish page fits a phone (390 <= 390)
+
+problems seen by the browser: none
+RESULT: PASS

@@ -49,6 +49,8 @@ ALLOWED_COMMANDS = {
     "apply_grade",
     "insert_title",
     "place_audio",
+    "place_graphics",
+    "place_mix",
     "render_add_job",
     "render_start",
     "render_status",
@@ -63,7 +65,7 @@ FILE_COMMANDS = {"audio_cleanup", "render_proxy"}
 RESOLVE_MUTATING_COMMANDS = ALLOWED_COMMANDS - READ_ONLY_COMMANDS - FILE_COMMANDS
 TIMELINE_COMMANDS = {
     "add_marker", "add_markers", "apply_lut", "apply_cdl", "apply_grade", "insert_title", "place_audio",
-    "render_add_job", "render_start", "render_status", "render_cancel",
+    "place_graphics", "place_mix", "render_add_job", "render_start", "render_status", "render_cancel",
 }
 
 # Checks that must pass before the controller runs anything.
@@ -91,6 +93,7 @@ COMMAND_FEATURES = {
     "apply_lut": {"lut"},
     "insert_title": {"fusion_title"},
     "place_audio": {"audio_placement"},
+    "place_mix": {"audio_placement"},
 }
 MANUAL_STEPS = {
     "cdl": "Color page: for each clip, set the primary wheels from the approved colour plan "
@@ -937,6 +940,79 @@ def _h_place_audio(adapter: ResolveAdapter, payload: Dict[str, Any]) -> Handler:
     return not errors, value, "; ".join(errors) or None, "MediaPool.AppendToTimeline"
 
 
+def _place_on_tracks(adapter: ResolveAdapter, groups: List[List[Dict[str, Any]]], track_type: str) -> Handler:
+    """Lay each group of files on a track of its own, at their times; safe to repeat.
+
+    A track is reused when every clip on it comes from the group's files (this command made it before).
+    """
+    timeline = _timeline(adapter)
+    files = sorted({_norm(i["path"]) for g in groups for i in g})
+    missing = [f for f in files if not os.path.isfile(f)]
+    if missing:
+        return False, None, f"files not found on this workstation: {missing[:5]}", "MediaPool.ImportMedia"
+    items, error = _import(adapter, files)
+    by_path = {_norm(i.GetClipProperty("File Path")): i for i in items}
+    fps = _fps(timeline)
+    origin = int(timeline.GetStartFrame() or 0)
+    media_type = 1 if track_type == "video" else 2
+    placed, errors, used_tracks = [], [], []
+    for group in groups:
+        group_files = {_norm(i["path"]) for i in group}
+        target = None
+        for index in range(2, int(timeline.GetTrackCount(track_type) or 0) + 1):
+            existing = timeline.GetItemListInTrack(track_type, index) or []
+            if existing and all(_source_path(i) in group_files for i in existing) and index not in used_tracks:
+                target = index
+        if target is None:
+            if not timeline.AddTrack(track_type, "stereo" if track_type == "audio" else None):
+                return False, None, f"AddTrack('{track_type}') refused", "Timeline.AddTrack"
+            target = int(timeline.GetTrackCount(track_type))
+        used_tracks.append(target)
+        already = {(int(i.GetStart()), _source_path(i)) for i in timeline.GetItemListInTrack(track_type, target) or []}
+        for item in group:
+            path = _norm(item["path"])
+            media = by_path.get(path)
+            start = origin + int(round(float(item.get("record_seconds") or 0) * fps))
+            frames = max(1, int(round(float(item["seconds"]) * fps)))
+            if media is None:
+                errors.append(f"{os.path.basename(path)} was not imported")
+                continue
+            if (start, path) in already:
+                placed.append({"track": target, "start": start, "file": path, "already_placed": True})
+                continue
+            result = _media_pool(adapter).AppendToTimeline([{
+                "mediaPoolItem": media, "startFrame": 0, "endFrame": frames,
+                "mediaType": media_type, "trackIndex": target, "recordFrame": start,
+            }]) or []
+            if len(result) != 1 or int(result[0].GetStart()) != start:
+                errors.append(f"{os.path.basename(path)} was not placed at frame {start}")
+                continue
+            placed.append({"track": target, "start": start, "frames": frames, "file": path})
+    return not errors, {"tracks": used_tracks, "placed": placed}, "; ".join(errors) or error, "MediaPool.AppendToTimeline"
+
+
+def _h_place_graphics(adapter: ResolveAdapter, payload: Dict[str, Any]) -> Handler:
+    """Graphics (full-frame PNGs with transparency) on one video track above the picture."""
+    graphics = [g for g in payload.get("graphics") or [] if isinstance(g, dict) and g.get("path") and g.get("seconds")]
+    if not graphics:
+        return False, None, "missing 'graphics'", "MediaPool.AppendToTimeline"
+    return _place_on_tracks(adapter, [graphics], "video")
+
+
+def _h_place_mix(adapter: ResolveAdapter, payload: Dict[str, Any]) -> Handler:
+    """The finished stems (voice, music, effects), each on its own audio track from the start; the camera sound off."""
+    stems = [s for s in payload.get("stems") or [] if isinstance(s, dict) and s.get("path") and s.get("seconds")]
+    if not stems:
+        return False, None, "missing 'stems'", "MediaPool.AppendToTimeline"
+    ok, value, error, call = _place_on_tracks(adapter, [[s] for s in stems], "audio")
+    if ok:
+        timeline = _timeline(adapter)
+        value["camera_sound_switched_off"] = bool(timeline.SetTrackEnable("audio", 1, False))
+        if not value["camera_sound_switched_off"]:
+            return False, value, "could not switch off A1 (the camera sound)", "Timeline.SetTrackEnable"
+    return ok, value, error, call
+
+
 _FORMAT_FOR_EXT = {".mp4": "mp4", ".mov": "mov"}
 _CODEC_WORDS = {"h264": "H.264", "h265": "H.265", "prores": "Apple ProRes 422 HQ"}
 
@@ -1124,6 +1200,8 @@ _HANDLERS = {
     "apply_lut": _h_apply_lut,
     "insert_title": _h_insert_title,
     "place_audio": _h_place_audio,
+    "place_graphics": _h_place_graphics,
+    "place_mix": _h_place_mix,
     "validate_template": _h_validate_template,
     "render_add_job": _h_render_add_job,
     "render_start": _h_render_start,
