@@ -17,6 +17,7 @@ from app.media import activity
 from app.media.audio import LOUDNESS_TARGETS
 from app.media.audio_cleanup import cleanup_audio
 from app.render.presets import get_preset
+from app.editing.edit import A_ROLL
 from app.sound import library
 from app.sound.mix import build_mix
 from app.voice import narration as voice
@@ -90,10 +91,12 @@ def finish_sound(input_data: Dict[str, Any], processed: List[Dict[str, Any]], ma
     given = input_data.get("transcripts") or {}
     transcripts: Dict[str, Dict[str, Any]] = {}
 
-    def phrases_of(path: str, sha: Optional[str], text: Optional[str] = None) -> List[Dict[str, Any]]:
+    def phrases_of(path: str, sha: Optional[str], text: Optional[str] = None, speech: bool = True) -> List[Dict[str, Any]]:
         if path not in transcripts:
             supplied = given.get(sha or "") or ({"format": "text", "content": text} if text else None)
-            transcripts[path] = transcript_for(path, supplied, use_whisper=bool(brief.get("transcription", True)),
+            # Speech recognition only where speech was found (A-roll) or for narration: on music or background
+            # sound it invents words.
+            transcripts[path] = transcript_for(path, supplied, use_whisper=bool(brief.get("transcription", True)) and speech,
                                                language=brief.get("language"))
             transcripts[path]["file"] = os.path.basename(path)
         return transcripts[path].get("phrases") or []
@@ -119,7 +122,8 @@ def finish_sound(input_data: Dict[str, Any], processed: List[Dict[str, Any]], ma
         # Subtitles through the cuts.
         mapped = []
         for event in cut["a1"]:
-            mapped += subs.map_phrases(phrases_of(event["file_path"], event.get("source_file_id")),
+            mapped += subs.map_phrases(phrases_of(event["file_path"], event.get("source_file_id"),
+                                                  speech=str(event.get("role") or "").startswith(A_ROLL)),
                                        float(event["in"]), float(event["out"]), float(event["start"]))
         for n in narr:
             mapped += subs.map_phrases(phrases_of(n["path"], n.get("sha256"), n.get("script")), 0.0, n["length"], n["at"])

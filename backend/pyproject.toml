@@ -77,6 +77,7 @@ markers = [
     "integration: exercises real application services and database transactions",
     "postgres: requires a real PostgreSQL database via TEST_DATABASE_URL",
     "slow: long-running integration or media test",
+    "whisper: runs faster-whisper speech recognition (skipped when the transcription extra is not installed)",
 ]
 
 [tool.coverage.run]

@@ -1,0 +1,56 @@
+  state: READY_FOR_APPROVAL FINAL_RENDER_APPROVAL SUPERSEDED 
+C. The second audio run (API)
+  guide (noisy): {'reason': '20 dB reduction for a recording 25 dB above its background (floor -40 dBFS)', 'source': 'measured: frame levels before and after', 'reduction_db': 20.0, 'snr_after_db': 30.3, 'snr_before_db': 25.0, 'loudness_within_1lu': True, 'noise_floor_after_db': -45.9, 'noise_floor_before_db': -40.5}
+  second angle (clean): {'reason': 'clean recording (75 dB above its background); no noise reduction', 'source': 'measured: frame levels before and after', 'reduction_db': None, 'snr_after_db': None, 'snr_before_db': 74.6, 'loudness_within_1lu': True, 'noise_floor_after_db': None, 'noise_floor_before_db': -90.0}
+  ok   noise reduction on the noisy clip made the voice stand out more
+  ok   the clean clip got no noise reduction
+  ok   every clip is within 1 LU of the target
+  main: -15.18 LUFS, peak -1.51 dBTP, music dips 15.0 dB, ambient pauses 1
+  ok   the main mix is within 1 LU of its target with peaks at or below -1 dBTP
+  short: -15.15 LUFS, peak -1.51 dBTP, music dips 13.3 dB, ambient pauses 0
+  ok   the short mix is within 1 LU of its target with peaks at or below -1 dBTP
+  highlight: -15.30 LUFS, peak -1.51 dBTP, music dips 12.7 dB, ambient pauses 1
+  ok   the highlight mix is within 1 LU of its target with peaks at or below -1 dBTP
+  ok   the calm, cleared music is used and dips at least 6 dB under the voice
+  ok   the cleared ambient sound plays in the pauses
+  ok   the effect without a licence was not used
+  narration: [{'at': 24.75, 'file': 'vo_01_harbour.wav', 'length': 5.109, 'cleanup': {'reason': 'clean recording (75 dB above its background); no noise reduction', 'source': 'measured: frame levels before and after', 'reduction_db': None, 'snr_after_db': None, 'snr_before_db': 74.9, 'loudness_within_1lu': True, 'noise_floor_after_db': None, 'noise_floor_before_db': -90.0}, 'placement': 'in a pause in the dialogue'}]
+  ok   the narration recording sits in a pause in the dialogue
+  main subtitles: PASS 8/8 median 0.0
+  ok   the main edit has subtitles (8 cues)
+  ok   the subtitle timing check against the finished sound passes
+  ok   the narration has subtitles too (from the script)
+  ok   the Japanese file is made and marked as a mock translation
+  ok   the short gets burned-in subtitles
+  pronunciation: [{'say': 'mat-SOO-shee-ma', 'note': '', 'word': 'Matsushima', 'in_script': False, 'heard_at_seconds': []}, {'say': 'kee', 'note': '', 'word': 'quay', 'in_script': True, 'heard_at_seconds': [26.91]}]
+  ok   the pronunciation list finds where 'quay' is said
+  ok   Matsushima is listed as not heard: the main cut does not use that sentence
+  graphics: ['title', 'lower_third', 'location', 'end_card'] credits: ['Filmed for the Phase 8 test', 'calm_theme.wav — CC-BY-4.0', 'drive_theme.wav — CC-BY-4.0']
+  ok   title, name caption, place card and end card
+  ok   the CC-BY music is credited on the end card
+D. Render (test approvals of the audio and rights only)
+  ok   audio_mix is waiting for the owner
+  test approval audio_mix: 201
+  state: RIGHTS_REVIEW FINAL_RENDER_APPROVAL SUPERSEDED 
+  ok   final_rights_review is waiting for the owner
+  test approval final_rights_review: 201
+  state: READY_FOR_APPROVAL FINAL_RENDER_APPROVAL SUPERSEDED 
+  state: READY_FOR_APPROVAL FINAL_RENDER_APPROVAL SUPERSEDED 
+  ok   the main edit rendered
+  main render: <scratch>/p8live/bay\09_Exports\phase-8-bay-morning-013912\phase-8-bay-morning-013912_v03_youtube_16x9.mp4
+  ok   the main render's sound is the mix (-15.05 vs -15.18 LUFS)
+  ok   the name caption is in the rendered picture
+  ok   the short's subtitle is burned into its picture
+  ok   the short passed post-render QC
+  ok   the project waits at the final render approval for the owner
+E. Thumbnails from the render (Agent 9 run directly: its step comes after the final approval)
+  ok   Agent 9 ran (None)
+  v1: frame from the render at 31.17 s, score 0.87, checks {'text_band': 'top', 'contrast_behind_text': 2.58, 'panel_added': True, 'contrast_with_panel': 14.36, 'size_bytes': 211601, 'jpeg_quality': 92}
+  v2: frame from the render at 25.78 s, score 0.831, checks {'text_band': 'top', 'contrast_behind_text': 2.28, 'panel_added': True, 'contrast_with_panel': 14.02, 'size_bytes': 87166, 'jpeg_quality': 92}
+  v3: frame from the render at 16.09 s, score 0.83, checks {'text_band': 'bottom', 'contrast_behind_text': 3.43, 'panel_added': True, 'contrast_with_panel': 15.37, 'size_bytes': 177666, 'jpeg_quality': 92}
+  ok   three thumbnails from real frames
+  ok   no thumbnail is taken under a graphic
+  ok   every thumbnail is under 2 MB
+
+problems seen by the browser: none
+RESULT: PASS

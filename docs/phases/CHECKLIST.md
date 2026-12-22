@@ -13,7 +13,7 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 | 5 Research agent | `phase/05-research` | **Acceptance passed with the built-in rules** (real AI provider, live Wikipedia fetch, Docker, CI not verified) | [phase-05/REPORT.md](phase-05/REPORT.md) |
 | 6 Agents 1–3 | `phase/06-agents-1-3` | **Acceptance passed on test clips** (agreement with your ~100 labelled shots, real camera files, Docker, CI not verified) | [phase-06/REPORT.md](phase-06/REPORT.md) |
 | 7 Agents 4–6 | `phase/07-agents-4-6` | **Acceptance passed on test clips against the Resolve stand-in** (the Sendai sample, real Resolve, your own recordings, Docker, CI not verified) | [phase-07/REPORT.md](phase-07/REPORT.md) |
-| 8 Agents 7–9 | `phase/08-agents-7-9` | **Acceptance passed on test clips against the Resolve stand-in** (listening by ear, the Sendai sample, real Resolve, paid AI voice, faster-whisper, real translation, Docker, CI not verified) | [phase-08/REPORT.md](phase-08/REPORT.md) |
+| 8 Agents 7–9 | `phase/08-agents-7-9` | **Acceptance passed on test clips against the Resolve stand-in** (listening by ear, the Sendai sample, real Resolve, paid AI voice, real translation, Docker, CI not verified) | [phase-08/REPORT.md](phase-08/REPORT.md) |
 | 9 Agents 10–12 | | Next | |
 | 10 Photo agents 13–18 | | Not started; needs your choice of photo software | |
 | 11 Integration | | Not started | |
@@ -144,7 +144,8 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 - [ ] The Sendai sample: NOT VERIFIED (footage not available to me)
 - [ ] Real DaVinci Resolve (graphics track, stems, SRT import): NOT VERIFIED (stand-in only)
 - [ ] Paid AI voice: NOT VERIFIED (not set up; needs your approval)
-- [ ] faster-whisper and a real translation provider: NOT VERIFIED (not installed / not chosen)
+- [x] faster-whisper (after your approval): your words timed by speech recognition, only on clips with speech; subtitle timing PASS on all three cuts
+- [ ] A real translation provider: NOT VERIFIED (not chosen)
 - [ ] An animated map: NOT VERIFIED (needs your Fusion template)
 - [ ] Docker stack started with the changes: NOT VERIFIED (database not backed up yet)
 - [ ] GitHub CI run: NOT VERIFIED (billing lock)
@@ -163,4 +164,4 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 10. The Sendai sample footage, to run Phase 7's own test (edit and grade it, change it, rerun). (Phase 7)
 11. Listen to the three mixes on the Finish page and say whether the music level, the dip and the cleaning are right. (Phase 8)
 12. A paid AI voice (for example ElevenLabs): yes or no, and a monthly limit. Until then your own recording or the free draft voice is used. (Phase 8)
-13. May I install faster-whisper (free, runs on this computer, about 1 GB of model files) for transcripts with word times? (Phase 8)
+13. ~~May I install faster-whisper?~~ Yes (2026-12-23); installed and verified, see the Phase 8 addendum.

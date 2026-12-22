@@ -322,9 +322,18 @@ def _project_with_sound(db, tmp_path, target=20):
 
 
 def test_audio_step_makes_mixes_and_subtitles_and_the_render_uses_them(db, tmp_path, client, owner_token, editor_token,
-                                                                         viewer_token):
+                                                                         viewer_token, monkeypatch):
+    import app.sound.finish as finish_module
     from app.tests.test_core_defects import _decide, _drain, _latest
 
+    asked = {}
+    real = finish_module.transcript_for
+
+    def spy(path, given, *args, use_whisper=True, **kwargs):
+        asked[os.path.basename(path)] = use_whisper
+        return real(path, given, *args, use_whisper=use_whisper, **kwargs)
+
+    monkeypatch.setattr(finish_module, "transcript_for", spy)
     project, music = _project_with_sound(db, tmp_path)
     _decide(db, project.id, "editing_plan", WorkflowStage.EDITING_PLAN)
     _drain(db)
@@ -334,6 +343,9 @@ def test_audio_step_makes_mixes_and_subtitles_and_the_render_uses_them(db, tmp_p
     assert audio_task.output_id, audio_task.error
     audio = db.get(AgentOutput, audio_task.output_id).output_json
     assert set(audio["mixes"]) >= {"main", "short"}
+    # Speech recognition is asked only for clips where speech was found: never for B-roll sound.
+    assert asked.get("interview.mp4") is True and asked, asked
+    assert not any(use for name, use in asked.items() if name in {"harbour.mp4", "street.mp4"}), asked
     for kind, mix in audio["mixes"].items():
         assert os.path.isfile(mix["mix_path"]) and mix["within_target"], (kind, mix)
     main_subs = audio["subtitles"]["main"]
@@ -511,3 +523,46 @@ def test_burned_subtitles_stay_inside_the_frame(tmp_path):
             assert card["fits"], (width, height, card["lines"], card["font_size"])
             assert columns.min() >= int(width * 0.05) - 1 and columns.max() <= width - int(width * 0.05), \
                 (width, height, columns.min(), columns.max())
+
+
+def test_your_words_get_the_times_speech_recognition_heard():
+    text = "We come to the bay every morning. Matsushima has two hundred islands. It is never the same."
+    heard = [("We", 0.1, 0.3), ("come", 0.3, 0.5), ("to", 0.5, 0.6), ("the", 0.6, 0.7), ("bay", 0.7, 0.9),
+             ("every", 0.9, 1.2), ("morning.", 1.2, 1.6), ("Matsuzima", 4.0, 4.6), ("has", 4.6, 4.8), ("200", 4.8, 5.3),
+             ("islands.", 5.3, 5.9), ("It", 8.2, 8.3), ("is", 8.3, 8.4), ("never", 8.4, 8.7), ("the", 8.7, 8.8),
+             ("same.", 8.8, 9.2)]
+    words = [{"word": w, "start": s, "end": e} for w, s, e in heard]
+    phrases, missing = transcripts.align_to_words(text, words)
+    assert missing == 0
+    # Your words are kept (not the misheard name or the digits); the times are the heard words' times.
+    assert [p["text"] for p in phrases] == ["We come to the bay every morning.", "Matsushima has two hundred islands.",
+                                            "It is never the same."]
+    assert [(p["start"], p["end"]) for p in phrases] == [(0.1, 1.6), (4.6, 5.9), (8.2, 9.2)]
+    # A sentence nobody said gets no made-up time: it is counted as missing.
+    _, missing = transcripts.align_to_words(text + " Fish swim deep.", words)
+    assert missing == 1
+
+
+@pytest.mark.whisper
+def test_speech_recognition_times_your_text_on_a_real_voice(tmp_path):
+    pytest.importorskip("faster_whisper")
+    if not narration.system_voice_available():
+        pytest.skip("no computer voice on this machine to make test speech")
+    first, second = "The harbour wakes slowly.", "Fishing boats leave the quay one by one."
+    a, b = str(tmp_path / "a.wav"), str(tmp_path / "b.wav")
+    assert narration.draft_voice(first, a) is None and narration.draft_voice(second, b) is None
+    gap = 2.5
+    joined = str(tmp_path / "joined.wav")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", a, "-f", "lavfi", "-t", str(gap), "-i", "anullsrc=r=48000:cl=mono",
+                    "-i", b, "-filter_complex", "[0:a]aformat=sample_rates=48000:channel_layouts=mono[x];"
+                    "[2:a]aformat=sample_rates=48000:channel_layouts=mono[z];[x][1:a][z]concat=n=3:v=0:a=1", joined],
+                   check=True)
+    result = transcripts.transcript_for(joined, {"format": "text", "content": f"{first} {second}"}, use_whisper=True)
+    assert result["timing"] == "your words; times from speech recognition", result
+    one, two = result["phrases"]
+    assert (one["text"], two["text"]) == (first, second)
+    second_starts = sf.info(a).duration + gap
+    sound = activity.analyse(joined)
+    onset = min((s for s, _ in sound.segments if s >= second_starts - 0.5), key=lambda s: abs(s - second_starts))
+    assert abs(two["start"] - onset) <= 0.3, (two, onset)
+    assert one["end"] <= second_starts - 1.0, "the first sentence ends before the pause"

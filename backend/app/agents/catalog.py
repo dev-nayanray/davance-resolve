@@ -152,8 +152,10 @@ MAIN_AGENTS: Tuple[Component, ...] = (
     _agent(8, "Voiceover & Subtitle", "video", "Voiceover, transcription, subtitles and translation.", [
         ("AI Voiceover", PARTIAL, None, "Your own recording, placed in the pauses, or a free draft computer voice. "
                                         "A paid AI voice needs your approval and is not set up."),
-        ("Speech Recognition", PARTIAL, None, "Optional faster-whisper is used when installed; not installed or "
-                                              "verified here. Transcripts you give are used first."),
+        ("Speech Recognition", VERIFIED, "test_phase8.py::test_speech_recognition_times_your_text_on_a_real_voice",
+         "faster-whisper (optional `transcription` extra, model WHISPER_MODEL, default small), only on clips where "
+         "speech was found. Your text keeps its words and takes the heard words' times. The test skips where the "
+         "extra is not installed (CI)."),
         ("Subtitle Generation", VERIFIED, "test_phase8.py::test_subtitles_follow_the_cut_and_the_rules"),
         ("Translation", PARTIAL, None, "Through the AI adapter; only the free mock provider is tested, so no real "
                                        "translation is verified."),

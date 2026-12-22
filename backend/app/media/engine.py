@@ -293,33 +293,62 @@ def extract_frame(file_path: str, output_path: str, time_seconds: float, width: 
 # ─── Whisper transcription ────────────────────────────────────────────────
 
 
-def transcribe_audio(file_path: str, language: Optional[str] = None) -> Dict[str, Any]:
-    """Transcribe audio using faster-whisper. Run on the PROXY (not the original).
+_WHISPER_MODELS: Dict[str, Any] = {}
+
+
+def _whisper_model(name: str):
+    """The model, loaded once per process (loading takes most of a minute on CPU)."""
+    if name not in _WHISPER_MODELS:
+        from faster_whisper import WhisperModel
+
+        _WHISPER_MODELS[name] = WhisperModel(name, device="cpu", compute_type="int8")
+    return _WHISPER_MODELS[name]
+
+
+def _samples_16k(file_path: str):
+    """Mono 16 kHz float samples decoded by FFmpeg (avoids faster-whisper's own decoder, which breaks with
+    some PyAV versions)."""
+    import numpy as np
+
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", file_path, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
+                         capture_output=True, check=True, timeout=600).stdout
+    return np.frombuffer(raw, np.float32)
+
+
+def transcribe_audio(file_path: str, language: Optional[str] = None, model: Optional[str] = None) -> Dict[str, Any]:
+    """Transcribe audio using faster-whisper, on this machine, with word times.
 
     Returns:
       {
         "text": "full transcript",
-        "segments": [{"start": 0.0, "end": 2.5, "text": "..."}],
+        "segments": [{"start": 0.0, "end": 2.5, "text": "...", "words": [{"word", "start", "end"}]}],
+        "language": "en", "model": "small",
       }
     Returns empty text if transcription fails or no speech is detected.
     """
     try:
-        from faster_whisper import WhisperModel
+        import faster_whisper  # noqa: F401
     except ImportError as exc:
         raise MediaEngineError(f"faster-whisper not installed: {exc}")
+    if model is None:
+        from app.config import get_settings
+
+        model = get_settings().WHISPER_MODEL
     try:
-        # tiny model for speed; CPU mode. Phase 4+ can upgrade to a larger model.
-        model = WhisperModel("tiny", device="cpu", compute_type="int8")
-        segments, info = model.transcribe(file_path, language=language, vad_filter=True)
+        audio = _samples_16k(file_path)
+        segments, info = _whisper_model(model).transcribe(audio, language=language, vad_filter=True, word_timestamps=True)
         segs = []
         full_text = []
         for s in segments:
-            segs.append({"start": round(s.start, 3), "end": round(s.end, 3), "text": s.text.strip()})
+            words = [{"word": w.word.strip(), "start": round(float(w.start), 3), "end": round(float(w.end), 3)}
+                     for w in (s.words or []) if w.word.strip()]
+            segs.append({"start": round(float(s.start), 3), "end": round(float(s.end), 3), "text": s.text.strip(),
+                         "words": words})
             full_text.append(s.text.strip())
-        return {"text": " ".join(full_text).strip(), "segments": segs, "language": info.language}
+        return {"text": " ".join(full_text).strip(), "segments": segs, "language": info.language, "model": model}
     except Exception as exc:  # noqa: BLE001
         logger.warning(f"whisper transcription failed for {file_path}: {exc!r}")
-        return {"text": "", "segments": [], "language": None}
+        return {"text": "", "segments": [], "language": None, "model": model}
 
 
 # ─── Folder scan (Media Intake) ──────────────────────────────────────────
