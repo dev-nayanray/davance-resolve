@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from app.workflow.stages import STAGE_AGENTS, WorkflowStage
+from app.workflow.stages import STAGE_AGENTS, VIDEO_STAGES, WorkflowStage
 
 TONES = {
     "documentary": "calm, observational, respectful of the place and its people",
@@ -107,7 +107,7 @@ def build_plan(brief: Dict[str, Any], research: Optional[Dict[str, Any]]) -> Dic
                            "narration": " ".join(line["text"] for line in section["lines"]) or None})
 
     schedule = []
-    for stage in WorkflowStage:
+    for stage in VIDEO_STAGES:
         agents = STAGE_AGENTS.get(stage) or []
         step_name = stage.name.replace("_", " ").lower().capitalize()
         step_name = step_name.replace("Seo", "SEO").replace(" qc", " QC").replace("Pre render", "Pre-render").replace("Post render", "Post-render")

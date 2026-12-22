@@ -22,13 +22,14 @@ export default function NewProjectPage() {
     setError(null);
     setLoading(true);
     try {
+      const video = type !== "photo"; // a photo project has no duration, frame rate or video size
       const project = await api.createProject({
         name,
         type,
-        target_duration: targetDuration ? parseInt(targetDuration) : undefined,
-        aspect_ratio: aspectRatio || undefined,
-        frame_rate: frameRate ? parseFloat(frameRate) : undefined,
-        resolution: resolution || undefined,
+        target_duration: video && targetDuration ? parseInt(targetDuration) : undefined,
+        aspect_ratio: video ? aspectRatio || undefined : undefined,
+        frame_rate: video && frameRate ? parseFloat(frameRate) : undefined,
+        resolution: video ? resolution || undefined : undefined,
         operating_mode: mode,
       });
       router.push(`/projects/${project.id}`);
@@ -54,33 +55,42 @@ export default function NewProjectPage() {
             <option value="short">Short / Reel (9:16)</option>
             <option value="documentary">Documentary</option>
             <option value="tutorial">Tutorial</option>
+            <option value="photo">Photos (retouch, design, export)</option>
           </select>
         </div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
-          <div>
-            <label htmlFor="duration">Target Duration (seconds)</label>
-            <input
-              id="duration"
-              type="number"
-              value={targetDuration}
-              onChange={(e) => setTargetDuration(e.target.value)}
-            />
+        {type === "photo" ? (
+          <p className="muted" style={{ fontSize: "0.85rem" }}>
+            Put the photos in the project&apos;s 04_Images folder. Formats, text and export settings are chosen on the Photos page.
+          </p>
+        ) : (
+          <>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
+            <div>
+              <label htmlFor="duration">Target Duration (seconds)</label>
+              <input
+                id="duration"
+                type="number"
+                value={targetDuration}
+                onChange={(e) => setTargetDuration(e.target.value)}
+              />
+            </div>
+            <div>
+              <label htmlFor="aspect">Aspect Ratio</label>
+              <input id="aspect" value={aspectRatio} onChange={(e) => setAspectRatio(e.target.value)} />
+            </div>
           </div>
-          <div>
-            <label htmlFor="aspect">Aspect Ratio</label>
-            <input id="aspect" value={aspectRatio} onChange={(e) => setAspectRatio(e.target.value)} />
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
+            <div>
+              <label htmlFor="fps">Frame Rate</label>
+              <input id="fps" type="number" step="0.01" value={frameRate} onChange={(e) => setFrameRate(e.target.value)} />
+            </div>
+            <div>
+              <label htmlFor="res">Resolution</label>
+              <input id="res" value={resolution} onChange={(e) => setResolution(e.target.value)} />
+            </div>
           </div>
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
-          <div>
-            <label htmlFor="fps">Frame Rate</label>
-            <input id="fps" type="number" step="0.01" value={frameRate} onChange={(e) => setFrameRate(e.target.value)} />
-          </div>
-          <div>
-            <label htmlFor="res">Resolution</label>
-            <input id="res" value={resolution} onChange={(e) => setResolution(e.target.value)} />
-          </div>
-        </div>
+          </>
+        )}
         <div>
           <label htmlFor="mode">Operating mode</label>
           <ModeSelect id="mode" value={mode} allowCustom showHelp onChange={(m) => m && setMode(m)} />

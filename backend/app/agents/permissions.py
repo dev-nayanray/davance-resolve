@@ -20,7 +20,8 @@ from app.workflow.stages import WorkflowStage
 ORIGINAL_FOLDERS = ("02_Raw_Footage", "03_Audio", "04_Images", "05_Stock_Media")
 
 # Output fields that name a file the agent created.
-_CREATED_FILE_KEYS = {"processed_path", "manual_delivery_path", "otio_path", "delivery_report_path", "delivery_zip_path", "proxy_path"}
+_CREATED_FILE_KEYS = {"processed_path", "manual_delivery_path", "otio_path", "delivery_report_path", "delivery_zip_path", "proxy_path",
+                     "preview", "fusion_comp", "report"}
 
 
 class PermissionDenied(RuntimeError):
@@ -70,6 +71,8 @@ def _created_files(value: Any) -> Iterator[str]:
         for key, item in value.items():
             if key in _CREATED_FILE_KEYS and isinstance(item, str) and item:
                 yield item
+            elif key == "design_previews" and isinstance(item, list):
+                yield from (p for p in item if isinstance(p, str) and p)
             elif key == "thumbnails" and isinstance(item, list):
                 yield from (t["file_path"] for t in item if isinstance(t, dict) and t.get("file_path"))
             else:

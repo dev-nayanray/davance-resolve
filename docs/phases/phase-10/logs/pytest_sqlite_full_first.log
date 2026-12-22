@@ -1,0 +1,391 @@
+........................................................................ [  9%]
+............................F........................................... [ 19%]
+........................................................................ [ 29%]
+.....F.................................................................. [ 39%]
+........................................................................ [ 49%]
+...............................EEEEEEEEEF............................... [ 59%]
+........................................................................ [ 69%]
+........................................................................ [ 79%]
+........................................................................ [ 88%]
+........................................................................ [ 98%]
+.........                                                                [100%]
+=================================== ERRORS ====================================
+______ ERROR at setup of test_postgres_migration_head_and_jsonb_columns _______
+
+    @pytest.fixture(scope="function")
+    def pg_db():
+        url = os.environ.get("TEST_DATABASE_URL", "")
+        if not url.startswith(("postgresql://", "postgresql+")):
+>           pytest.fail("TEST_DATABASE_URL must point to PostgreSQL for postgres-marked tests")
+E           Failed: TEST_DATABASE_URL must point to PostgreSQL for postgres-marked tests
+
+app\tests\test_postgres_integration.py:49: Failed
+________ ERROR at setup of test_postgres_enum_labels_match_the_models _________
+
+    @pytest.fixture(scope="function")
+    def pg_db():
+        url = os.environ.get("TEST_DATABASE_URL", "")
+        if not url.startswith(("postgresql://", "postgresql+")):
+>           pytest.fail("TEST_DATABASE_URL must point to PostgreSQL for postgres-marked tests")
+E           Failed: TEST_DATABASE_URL must point to PostgreSQL for postgres-marked tests
+
+app\tests\test_postgres_integration.py:49: Failed
+_______ ERROR at setup of test_postgres_unique_idempotency_and_rollback _______
+
+    @pytest.fixture(scope="function")
+    def pg_db():
+        url = os.environ.get("TEST_DATABASE_URL", "")
+        if not url.startswith(("postgresql://", "postgresql+")):
+>           pytest.fail("TEST_DATABASE_URL must point to PostgreSQL for postgres-marked tests")
+E           Failed: TEST_DATABASE_URL must point to PostgreSQL for postgres-marked tests
+
+app\tests\test_postgres_integration.py:49: Failed
+__________ ERROR at setup of test_postgres_concurrent_task_claiming ___________
+
+    @pytest.fixture(scope="function")
+    def pg_db():
+        url = os.environ.get("TEST_DATABASE_URL", "")
+        if not url.startswith(("postgresql://", "postgresql+")):
+>           pytest.fail("TEST_DATABASE_URL must point to PostgreSQL for postgres-marked tests")
+E           Failed: TEST_DATABASE_URL must point to PostgreSQL for postgres-marked tests
+
+app\tests\test_postgres_integration.py:49: Failed
+_____ ERROR at setup of test_postgres_concurrent_approvals_are_idempotent _____
+
+    @pytest.fixture(scope="function")
+    def pg_db():
+        url = os.environ.get("TEST_DATABASE_URL", "")
+        if not url.startswith(("postgresql://", "postgresql+")):
+>           pytest.fail("TEST_DATABASE_URL must point to PostgreSQL for postgres-marked tests")
+E           Failed: TEST_DATABASE_URL must point to PostgreSQL for postgres-marked tests
+
+app\tests\test_postgres_integration.py:49: Failed
+______ ERROR at setup of test_postgres_worker_recovery_and_reconnection _______
+
+    @pytest.fixture(scope="function")
+    def pg_db():
+        url = os.environ.get("TEST_DATABASE_URL", "")
+        if not url.startswith(("postgresql://", "postgresql+")):
+>           pytest.fail("TEST_DATABASE_URL must point to PostgreSQL for postgres-marked tests")
+E           Failed: TEST_DATABASE_URL must point to PostgreSQL for postgres-marked tests
+
+app\tests\test_postgres_integration.py:49: Failed
+_ ERROR at setup of test_postgres_append_only_events_and_exact_command_result _
+
+    @pytest.fixture(scope="function")
+    def pg_db():
+        url = os.environ.get("TEST_DATABASE_URL", "")
+        if not url.startswith(("postgresql://", "postgresql+")):
+>           pytest.fail("TEST_DATABASE_URL must point to PostgreSQL for postgres-marked tests")
+E           Failed: TEST_DATABASE_URL must point to PostgreSQL for postgres-marked tests
+
+app\tests\test_postgres_integration.py:49: Failed
+_____________ ERROR at setup of test_postgres_backup_and_restore ______________
+
+    @pytest.fixture(scope="function")
+    def pg_db():
+        url = os.environ.get("TEST_DATABASE_URL", "")
+        if not url.startswith(("postgresql://", "postgresql+")):
+>           pytest.fail("TEST_DATABASE_URL must point to PostgreSQL for postgres-marked tests")
+E           Failed: TEST_DATABASE_URL must point to PostgreSQL for postgres-marked tests
+
+app\tests\test_postgres_integration.py:49: Failed
+_ ERROR at setup of test_postgres_backup_command_restores_into_a_new_database_only _
+
+    @pytest.fixture(scope="function")
+    def pg_db():
+        url = os.environ.get("TEST_DATABASE_URL", "")
+        if not url.startswith(("postgresql://", "postgresql+")):
+>           pytest.fail("TEST_DATABASE_URL must point to PostgreSQL for postgres-marked tests")
+E           Failed: TEST_DATABASE_URL must point to PostgreSQL for postgres-marked tests
+
+app\tests\test_postgres_integration.py:49: Failed
+================================== FAILURES ===================================
+___________________ test_smoke_list_matches_the_app_routes ____________________
+
+client = <starlette.testclient.TestClient object at 0x0000029180522450>
+
+    def test_smoke_list_matches_the_app_routes(client):
+        """The smoke list covers every declared route, so a new route cannot ship unexercised."""
+        from app.main import app
+    
+        # The OpenAPI document is FastAPI's public description of its routes. The
+        # internal `app.routes` list changed shape between releases.
+        declared = {
+            (method.upper(), path)
+            for path, operations in app.openapi()["paths"].items()
+            for method in operations
+        }
+        covered = {(method, path) for method, path, _, _, _ in SMOKE_ROUTES}
+>       assert covered == declared, (
+            f"routes missing from SMOKE_ROUTES: {sorted(declared - covered)}\n"
+            f"routes in SMOKE_ROUTES but not in the app: {sorted(covered - declared)}"
+        )
+E       AssertionError: routes missing from SMOKE_ROUTES: [('GET', '/projects/{project_id}/photos'), ('GET', '/projects/{project_id}/photos/download'), ('GET', '/projects/{project_id}/photos/file'), ('POST', '/projects/{project_id}/photos/decision'), ('POST', '/projects/{project_id}/photos/revision'), ('PUT', '/projects/{project_id}/photos/choices')]
+E         routes in SMOKE_ROUTES but not in the app: []
+E       assert {('DELETE', '...rovals'), ...} == {('DELETE', '...rovals'), ...}
+E         
+E         Extra items in the right set:
+E         ('GET', '/projects/{project_id}/photos')
+E         ('POST', '/projects/{project_id}/photos/decision')
+E         ('POST', '/projects/{project_id}/photos/revision')
+E         ('GET', '/projects/{project_id}/photos/file')
+E         ('PUT', '/projects/{project_id}/photos/choices')
+E         ('GET', '/projects/{project_id}/photos/download')
+E         Use -v to get more diff
+
+app\tests\test_api_routes.py:283: AssertionError
+---------------------------- Captured stderr setup ----------------------------
+2026-12-23 04:58:39.748 +06:00 | INFO     | app.main:lifespan:44 - Davance backend starting (env=test)
+2026-12-23 04:58:39.751 +06:00 | INFO     | app.main:lifespan:52 - SQLite tables created
+-------------------------- Captured stderr teardown ---------------------------
+2026-12-23 04:58:40.146 +06:00 | INFO     | app.main:lifespan:54 - Davance backend shutting down
+________ test_no_mode_can_approve_rights_render_package_or_publishing _________
+
+db = <sqlalchemy.orm.session.Session object at 0x00000291AE6DC980>
+project = <app.db.models.Project object at 0x00000291AE8C23F0>
+
+    def test_no_mode_can_approve_rights_render_package_or_publishing(db, project):
+        machine.set_project_mode(db, project.id, "AUTO", by="1")
+        _drain(db)
+        automatic = {a.approval_type.value for a in db.query(Approval).all()}
+        assert automatic == {"editing_plan", "color_grade", "audio_mix"}
+        assert all(a.decided_by is None for a in db.query(Approval).all())
+        rights = _latest(db, project.id, WorkflowStage.FINAL_RIGHTS_REVIEW)
+        assert rights.status == TaskStatus.SUCCEEDED
+        assert _latest(db, project.id, WorkflowStage.RENDER) is None
+>       assert OWNER_ONLY_GATES | {
+            WorkflowStage.EDITING_PLAN_APPROVAL, WorkflowStage.COLOR_APPROVAL, WorkflowStage.AUDIO_APPROVAL
+        } == set(APPROVAL_GATES)
+E       assert frozenset({<W...AL: 21>, ...}) == {<WorkflowSta...VAL: 21>, ...}
+E         
+E         Extra items in the right set:
+E         <WorkflowStage.PHOTO_EDIT_APPROVAL: 108>
+E         <WorkflowStage.PHOTO_PLAN_APPROVAL: 103>
+E         Use -v to get more diff
+
+app\tests\test_owner_control.py:228: AssertionError
+---------------------------- Captured stderr call -----------------------------
+2026-12-23 05:01:54.691 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task bd11530c (stage 1, agent A01)
+2026-12-23 05:01:54.704 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task bd11530c -> SUCCEEDED
+2026-12-23 05:01:54.713 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task a153d332 (stage 2, agent A02)
+2026-12-23 05:01:55.312 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task a153d332 -> SUCCEEDED
+2026-12-23 05:01:55.322 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task 593cc2c4 (stage 3, agent A08)
+2026-12-23 05:01:55.335 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task 593cc2c4 -> SUCCEEDED
+2026-12-23 05:01:55.342 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task a4a13fa0 (stage 4, agent A02)
+2026-12-23 05:01:55.734 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task a4a13fa0 -> SUCCEEDED
+2026-12-23 05:01:55.743 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task f36c125a (stage 5, agent A03)
+2026-12-23 05:01:55.756 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task f36c125a -> SUCCEEDED
+2026-12-23 05:01:55.776 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task 018059f1 (stage 7, agent A01)
+2026-12-23 05:01:55.787 +06:00 | INFO     | app.media.otio_export:export_edit_to_otio:185 - exported OTIO defects_main_v1 to <temp>\pytest-of-<user>\pytest-208\test_no_mode_can_approve_right0\p\07_Resolve_Project\defects_main_v1.otio: V1 4, V2 0, A1 4, 1 dissolve(s)
+2026-12-23 05:01:55.788 +06:00 | INFO     | app.media.otio_export:export_edit_to_otio:185 - exported OTIO defects_highlight_v1 to <temp>\pytest-of-<user>\pytest-208\test_no_mode_can_approve_right0\p\07_Resolve_Project\defects_highlight_v1.otio: V1 1, V2 0, A1 1, 0 dissolve(s)
+2026-12-23 05:01:55.793 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task 018059f1 -> SUCCEEDED
+2026-12-23 05:01:55.802 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task f8c99ba0 (stage 8, agent A04)
+2026-12-23 05:01:56.098 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task f8c99ba0 -> SUCCEEDED
+2026-12-23 05:01:56.117 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task d266cf9f (stage 10, agent A05)
+2026-12-23 05:01:56.144 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task d266cf9f -> SUCCEEDED
+2026-12-23 05:01:56.152 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task 7d9c5ff7 (stage 11, agent A06)
+2026-12-23 05:01:57.890 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task 7d9c5ff7 -> SUCCEEDED
+2026-12-23 05:01:57.911 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker defect-worker claimed task 047f2d86 (stage 13, agent A08)
+2026-12-23 05:01:57.926 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker defect-worker task 047f2d86 -> SUCCEEDED
+------------------------------ Captured log call ------------------------------
+INFO     pyscenedetect:scene_manager.py:576 Detecting scenes...
+INFO     pyscenedetect:scene_manager.py:576 Detecting scenes...
+__________________ test_scenarios_a_b_c_full_production_path __________________
+
+db = <sqlalchemy.orm.session.Session object at 0x00000291ACE62660>
+tmp_path = WindowsPath('<temp>/pytest-of-<user>/pytest-208/test_scenarios_a_b_c_full_prod0')
+
+    def test_scenarios_a_b_c_full_production_path(db, tmp_path):
+        owner, project, root, asset = _setup_project(db, tmp_path)
+        original_hash = hashlib.sha256(open(asset.file_path, "rb").read()).hexdigest()
+    
+        # Scenario A: intake, media, rights, analysis, editing plan, approval.
+        _run_worker(db, 5)  # stages 1, 2, 3, 4, 5
+        for stage in [
+            WorkflowStage.PROJECT_INTAKE,
+            WorkflowStage.MEDIA_SCAN,
+            WorkflowStage.RIGHTS_INTAKE,
+            WorkflowStage.FOOTAGE_ANALYSIS,
+            WorkflowStage.EDITING_PLAN,
+        ]:
+            assert _latest_task(db, project.id, stage).status == TaskStatus.SUCCEEDED
+        assert _latest_task(db, project.id, WorkflowStage.EDITING_PLAN_APPROVAL).status == TaskStatus.WAITING_APPROVAL
+        _approve(db, project, owner, "editing_plan", WorkflowStage.EDITING_PLAN)
+        assert _latest_task(db, project.id, WorkflowStage.RESOLVE_TIMELINE).status == TaskStatus.QUEUED
+    
+        # Scenario B: timeline, color/Fusion/audio, rights, and gates.
+        _run_worker(db, 2)  # Resolve timeline (mock OTIO), color
+        assert (root / "07_Resolve_Project" / f"{project.slug}_main_v1.otio").is_file()  # versioned main timeline (Phase 7)
+        _approve(db, project, owner, "color_grade", WorkflowStage.COLOR)
+        _run_worker(db, 2)  # Fusion and audio
+        _approve(db, project, owner, "audio_mix", WorkflowStage.AUDIO)
+        _run_worker(db, 1)  # final rights review
+        assert _latest_task(db, project.id, WorkflowStage.FINAL_RIGHTS_REVIEW).status == TaskStatus.SUCCEEDED
+        _approve(db, project, owner, "final_rights_review", WorkflowStage.FINAL_RIGHTS_REVIEW)
+        assert _latest_task(db, project.id, WorkflowStage.FINAL_RIGHTS_REVIEW).status == TaskStatus.APPROVED
+    
+        # Scenario C: pre-QC, explicit mock render, post-QC, package, delivery.
+        _run_worker(db, 3)  # pre-render QC, render, post-render QC
+        from app.render.dispatcher import main_renders, render_kind
+    
+        # Phase 7: the render step also renders Agent 4's highlight and short; delivery uses the main render.
+        render = main_renders(db.query(Render).filter(Render.project_id == project.id)).one()
+        cuts = {render_kind(r): r for r in db.query(Render).filter(Render.project_id == project.id)}
+        assert set(cuts) <= {"main", "highlight", "short"}
+        for kind, cut in cuts.items():
+            assert cut.status == RenderStatus.COMPLETED, (kind, cut.error)
+        if "short" in cuts:
+            assert (cuts["short"].width, cuts["short"].height) == (1080, 1920)
+        assert render.status == RenderStatus.COMPLETED
+        assert render.sha256 and len(render.sha256) == 64
+        assert render.size and render.size > 0
+        assert render.width == 1920 and render.height == 1080
+        assert _output(db, project.id, WorkflowStage.POST_RENDER_QC)["qc_status"] in {
+            "PASS", "PASS_WITH_WARNINGS"
+        }
+        _approve(db, project, owner, "final_render", WorkflowStage.POST_RENDER_QC)
+        _run_worker(db, 3)  # thumbnail, SEO, social package
+        thumbnails = _output(db, project.id, WorkflowStage.THUMBNAIL)["thumbnails"]
+        assert len(thumbnails) == 3
+        assert all(os.path.isfile(item["file_path"]) and os.path.getsize(item["file_path"]) > 0 for item in thumbnails)
+        seo = _output(db, project.id, WorkflowStage.SEO)
+        assert seo["titles"] and seo["description"] and seo["tags"]
+        package = _output(db, project.id, WorkflowStage.SOCIAL_PUBLISHING_PACKAGE)
+        assert len(package["platform_packages"]) == 3
+        assert os.path.isfile(package["manual_delivery_path"])
+        _approve(db, project, owner, "package", WorkflowStage.SOCIAL_PUBLISHING_PACKAGE)
+        _approve(db, project, owner, "publish", WorkflowStage.SOCIAL_PUBLISHING_PACKAGE)
+        _run_worker(db, 2)  # publishing preparation, final delivery
+    
+        db.expire_all()
+        project = db.get(Project, project.id)
+        assert project.status == ProjectStatus.COMPLETED
+        latest_by_stage = {}
+        for task in db.query(Task).filter(Task.project_id == project.id).order_by(Task.created_at, Task.id):
+            latest_by_stage[task.stage] = task
+>       assert set(latest_by_stage) == {int(stage) for stage in WorkflowStage}
+E       AssertionError: assert {1, 2, 3, 4, 5, 6, ...} == {1, 2, 3, 4, 5, 6, ...}
+E         
+E         Extra items in the right set:
+E         101
+E         102
+E         103
+E         104
+E         105...
+E         
+E         ...Full output truncated, use '-vv' to show
+
+app\tests\test_production_integration.py:219: AssertionError
+---------------------------- Captured stderr call -----------------------------
+2026-12-23 05:05:30.890 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker integration-worker claimed task 480585f2 (stage 1, agent A01)
+2026-12-23 05:05:30.905 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker integration-worker task 480585f2 -> SUCCEEDED
+2026-12-23 05:05:30.916 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker integration-worker claimed task 4693b610 (stage 2, agent A02)
+2026-12-23 05:05:31.548 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker integration-worker task 4693b610 -> SUCCEEDED
+2026-12-23 05:05:31.563 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker integration-worker claimed task c4f33bae (stage 3, agent A08)
+2026-12-23 05:05:31.580 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker integration-worker task c4f33bae -> SUCCEEDED
+2026-12-23 05:05:31.589 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker integration-worker claimed task 6dff3b90 (stage 4, agent A02)
+2026-12-23 05:05:31.999 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker integration-worker task 6dff3b90 -> SUCCEEDED
+2026-12-23 05:05:32.011 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker integration-worker claimed task 2cd53475 (stage 5, agent A03)
+2026-12-23 05:05:32.027 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker integration-worker task 2cd53475 -> SUCCEEDED
+2026-12-23 05:05:32.053 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker integration-worker claimed task ae14925f (stage 7, agent A01)
+2026-12-23 05:05:32.065 +06:00 | INFO     | app.media.otio_export:export_edit_to_otio:185 - exported OTIO production-integration_main_v1 to <temp>\pytest-of-<user>\pytest-208\test_scenarios_a_b_c_full_prod0\production-integration\07_Resolve_Project\production-integration_main_v1.otio: V1 3, V2 0, A1 3, 0 dissolve(s)
+2026-12-23 05:05:32.066 +06:00 | INFO     | app.media.otio_export:export_edit_to_otio:185 - exported OTIO production-integration_highlight_v1 to <temp>\pytest-of-<user>\pytest-208\test_scenarios_a_b_c_full_prod0\production-integration\07_Resolve_Project\production-integration_highlight_v1.otio: V1 1, V2 0, A1 1, 0 dissolve(s)
+2026-12-23 05:05:32.072 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker integration-worker task ae14925f -> SUCCEEDED
+2026-12-23 05:05:32.083 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker integration-worker claimed task c487aaf6 (stage 8, agent A04)
+2026-12-23 05:05:32.393 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker integration-worker task c487aaf6 -> SUCCEEDED
+2026-12-23 05:05:32.414 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker integration-worker claimed task 9fada273 (stage 11, agent A06)
+2026-12-23 05:05:34.123 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker integration-worker task 9fada273 -> SUCCEEDED
+2026-12-23 05:05:34.134 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker integration-worker claimed task a6a260fc (stage 10, agent A05)
+2026-12-23 05:05:34.163 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker integration-worker task a6a260fc -> SUCCEEDED
+2026-12-23 05:05:34.180 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker integration-worker claimed task 0b6a36ac (stage 13, agent A08)
+2026-12-23 05:05:34.196 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker integration-worker task 0b6a36ac -> SUCCEEDED
+2026-12-23 05:05:34.215 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker integration-worker claimed task f4c20afb (stage 14, agent A07)
+2026-12-23 05:05:34.230 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker integration-worker task f4c20afb -> SUCCEEDED
+2026-12-23 05:05:34.240 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker integration-worker claimed task cda5c322 (stage 15, agent A01)
+2026-12-23 05:05:34.263 +06:00 | INFO     | app.render.dispatcher:dispatch_render:1068 - dispatching mock render 1 v1 -> <temp>\pytest-of-<user>\pytest-208\test_scenarios_a_b_c_full_prod0\production-integration\09_Exports\production-integration\production-integration_v01_youtube_16x9.mp4
+2026-12-23 05:05:34.962 +06:00 | INFO     | app.render.dispatcher:dispatch_render:1068 - dispatching mock render 2 v1 -> <temp>\pytest-of-<user>\pytest-208\test_scenarios_a_b_c_full_prod0\production-integration\09_Exports\production-integration\production-integration_v01_highlight_16x9.mp4
+2026-12-23 05:05:36.770 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker integration-worker task cda5c322 -> SUCCEEDED
+2026-12-23 05:05:36.780 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker integration-worker claimed task 8dd52ea5 (stage 16, agent A07)
+2026-12-23 05:05:37.504 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker integration-worker task 8dd52ea5 -> SUCCEEDED
+2026-12-23 05:05:37.525 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker integration-worker claimed task 0f56767b (stage 19, agent A10)
+2026-12-23 05:05:37.542 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker integration-worker task 0f56767b -> SUCCEEDED
+2026-12-23 05:05:37.551 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker integration-worker claimed task ec421d59 (stage 18, agent A09)
+2026-12-23 05:05:37.886 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker integration-worker task ec421d59 -> SUCCEEDED
+2026-12-23 05:05:37.895 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker integration-worker claimed task c5c070d7 (stage 20, agent A11)
+2026-12-23 05:05:37.966 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker integration-worker task c5c070d7 -> SUCCEEDED
+2026-12-23 05:05:37.998 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker integration-worker claimed task 100d2f4f (stage 23, agent A11)
+2026-12-23 05:05:38.019 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker integration-worker task 100d2f4f -> SUCCEEDED
+2026-12-23 05:05:38.029 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker integration-worker claimed task ac48f648 (stage 24, agent A01)
+2026-12-23 05:05:38.049 +06:00 | INFO     | app.render.delivery_report:generate_delivery_report:267 - generated delivery report: <temp>\pytest-of-<user>\pytest-208\test_scenarios_a_b_c_full_prod0\production-integration\13_Reports\delivery_production-integration.pdf
+2026-12-23 05:05:38.096 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker integration-worker task ac48f648 -> SUCCEEDED
+------------------------------ Captured log call ------------------------------
+INFO     pyscenedetect:scene_manager.py:576 Detecting scenes...
+INFO     pyscenedetect:scene_manager.py:576 Detecting scenes...
+============================== warnings summary ===============================
+app/tests/test_ai_budget.py: 1 warning
+app/tests/test_api_routes.py: 5 warnings
+app/tests/test_auth.py: 6 warnings
+app/tests/test_dashboard_api.py: 17 warnings
+app/tests/test_media_management.py: 1 warning
+app/tests/test_owner_control.py: 14 warnings
+app/tests/test_phase10.py: 2 warnings
+app/tests/test_phase6.py: 2 warnings
+app/tests/test_phase7.py: 2 warnings
+app/tests/test_phase8.py: 2 warnings
+app/tests/test_phase9.py: 2 warnings
+app/tests/test_research.py: 9 warnings
+  <scratch>\venv\Lib\site-packages\jwt\api_jwt.py:149: InsecureKeyLengthWarning: The HMAC key is 30 bytes long, which is below the minimum recommended length of 32 bytes for SHA256. See RFC 7518 Section 3.2.
+    return self._jws.encode(
+
+app/tests/test_ai_budget.py: 2 warnings
+app/tests/test_api_routes.py: 16 warnings
+app/tests/test_auth.py: 10 warnings
+app/tests/test_dashboard_api.py: 32 warnings
+app/tests/test_media_management.py: 2 warnings
+app/tests/test_owner_control.py: 40 warnings
+app/tests/test_phase10.py: 2 warnings
+app/tests/test_phase6.py: 5 warnings
+app/tests/test_phase7.py: 5 warnings
+app/tests/test_phase8.py: 4 warnings
+app/tests/test_phase9.py: 3 warnings
+app/tests/test_research.py: 20 warnings
+  <scratch>\venv\Lib\site-packages\jwt\api_jwt.py:370: InsecureKeyLengthWarning: The HMAC key is 30 bytes long, which is below the minimum recommended length of 32 bytes for SHA256. See RFC 7518 Section 3.2.
+    decoded = self.decode_complete(
+
+app/tests/test_api_routes.py::test_every_route_answers_without_a_5xx
+app/tests/test_api_routes.py::test_every_route_answers_without_a_5xx
+app/tests/test_owner_control.py::test_a_change_request_needs_a_reason_and_reaches_the_agent
+app/tests/test_owner_control.py::test_agent_settings_reject_unsafe_values
+app/tests/test_owner_control.py::test_render_api_accepts_only_this_projects_cleared_files
+app/tests/test_research.py::test_owner_runs_reviews_and_approves_a_report
+app/tests/test_research.py::test_wikipedia_route_is_refused_while_switched_off
+app/tests/test_shared_infrastructure.py::test_two_versions_of_a_step_can_be_compared_and_other_steps_cannot
+  <scratch>\venv\Lib\site-packages\fastapi\telemetry\_api.py:251: StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT' instead.
+    return function(**arguments)
+
+app/tests/test_core_defects.py::test_scene_cuts_are_found_where_the_footage_changes
+app/tests/test_core_defects.py::test_scene_cuts_are_found_where_the_footage_changes
+app/tests/test_core_defects.py::test_scene_cuts_are_found_where_the_footage_changes
+  <home>\Desktop\davance-resolve\backend\app\media\engine.py:229: DeprecationWarning: get_seconds() is deprecated, use the `seconds` property instead.
+    start = scene[0].get_seconds()
+
+app/tests/test_qc_render_delivery.py::test_delivery_report_contains_export_settings_and_manifest
+  <scratch>\venv\Lib\site-packages\fitz\__init__.py:17: FutureWarning: The `fitz` API is deprecated and will be removed in future. Use `import pymupdf` instead.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+ERROR app/tests/test_postgres_integration.py::test_postgres_migration_head_and_jsonb_columns
+ERROR app/tests/test_postgres_integration.py::test_postgres_enum_labels_match_the_models
+ERROR app/tests/test_postgres_integration.py::test_postgres_unique_idempotency_and_rollback
+ERROR app/tests/test_postgres_integration.py::test_postgres_concurrent_task_claiming
+ERROR app/tests/test_postgres_integration.py::test_postgres_concurrent_approvals_are_idempotent
+ERROR app/tests/test_postgres_integration.py::test_postgres_worker_recovery_and_reconnection
+ERROR app/tests/test_postgres_integration.py::test_postgres_append_only_events_and_exact_command_result
+ERROR app/tests/test_postgres_integration.py::test_postgres_backup_and_restore
+ERROR app/tests/test_postgres_integration.py::test_postgres_backup_command_restores_into_a_new_database_only
+FAILED app/tests/test_api_routes.py::test_smoke_list_matches_the_app_routes
+FAILED app/tests/test_owner_control.py::test_no_mode_can_approve_rights_render_package_or_publishing
+FAILED app/tests/test_production_integration.py::test_scenarios_a_b_c_full_production_path
+3 failed, 717 passed, 216 warnings, 9 errors in 470.44s (0:07:50)

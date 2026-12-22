@@ -15,8 +15,8 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 | 7 Agents 4–6 | `phase/07-agents-4-6` | **Acceptance passed on test clips against the Resolve stand-in** (the Sendai sample, real Resolve, your own recordings, Docker, CI not verified) | [phase-07/REPORT.md](phase-07/REPORT.md) |
 | 8 Agents 7–9 | `phase/08-agents-7-9` | **Acceptance passed on test clips against the Resolve stand-in** (listening by ear, the Sendai sample, real Resolve, paid AI voice, real translation, Docker, CI not verified) | [phase-08/REPORT.md](phase-08/REPORT.md) |
 | 9 Agents 10–12 | `phase/09-agents-10-12` | **Acceptance passed on test clips** (keyword search volumes, analytics, real AI wording, real platform upload, Docker, CI not verified) | [phase-09/REPORT.md](phase-09/REPORT.md) |
-| 10 Photo agents 13–18 | | Next; needs your choice of photo software | |
-| 11 Integration | | Not started | |
+| 10 Photo agents 13–18 | `phase/10-photo-agents` | **Acceptance passed on generated photos against the Resolve stand-in**; your 16 photos run locally, unchanged (real Resolve, RAW, faces, Docker, CI not verified) | [phase-10/REPORT.md](phase-10/REPORT.md) |
+| 11 Integration | | Next | |
 | 12 Optimization and deployment | | Not started | |
 
 ## Phase 1 items
@@ -167,15 +167,32 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 - [ ] Docker stack started with the changes: NOT VERIFIED (database not backed up yet)
 - [ ] GitHub CI run: NOT VERIFIED (billing lock)
 
+## Phase 10 items
+
+- [x] A photo pipeline (steps 101–112) in the same workflow engine, with every mode and control; the video steps unchanged
+- [x] Agent 13: fingerprints, metadata, measurements (sharpness, exposure, white balance, noise, duplicates), a plan per photo
+- [x] Agent 15: measured exposure and white balance, series matched, looks and crops; Agent 14: natural retouching with a texture check
+- [x] Agent 16: background and marked areas, as separate layers joined by a Fusion composition; Agent 17: designs in your formats with your text
+- [x] Agent 18: export only what was approved, never overwriting; QC including "originals unchanged"
+- [x] Photos page: your choices, three owner decisions with revision and reject; exports locked and the ZIP only after the final approval; the final approval never automatic
+- [x] Resolve commands (album, versions, CDL, crop, look, Face Refinement, Fusion, photo render) tested against the strict stand-in
+- [x] Migration 0014; full suite on SQLite and PostgreSQL; browser test as owner, editor and viewer, on desktop and phone
+- [x] Your 16 photos run through every step on this PC: 32/32 QC pass, 16/16 originals unchanged (nothing of them committed)
+- [ ] The real Resolve photo API: NOT VERIFIED (the free edition refuses outside scripts; Studio on the Mac mini)
+- [ ] RAW: NOT VERIFIED (no RAW files yet)
+- [ ] Faces found automatically: NOT VERIFIED (the free face model is not installed; decision 17)
+- [ ] Docker stack started with the changes: NOT VERIFIED (database not backed up yet)
+- [ ] GitHub CI run: NOT VERIFIED (billing lock)
+
 ## Decisions needed from you
 
 1. Is there real data in the Docker database? If yes, may I back it up (with the new `scripts.backup` command) before Docker is touched?
 2. The GitHub repository is public, but the README says "Proprietary". Should it be private?
 3. GitHub CI cannot run until the account's billing lock is cleared.
-4. Please run the Resolve probe on the Mac mini and send me its report (steps in phase-04/REPORT.md). (Phase 4)
+4. Please run the Resolve probe on the Mac mini and send me its report (steps in phase-04/REPORT.md). (Phase 4; since Phase 10 also with `--test-photo <a photo>`)
 5. Is there a document 001? Only 002, 003 and 004 were provided.
 6. Which AI provider, which model, and what monthly limit? (Phase 5 is built and runs free on built-in rules until then; paid, so not chosen without you)
-7. Which photo software? (Phase 10)
+7. ~~Which photo software?~~ DaVinci Resolve (2026-12-23). (Phase 10)
 8. Where should backup copies be kept (external drive, NAS, a cloud service)? (Phase 3; nothing is sent anywhere until you choose)
 9. About 100 of your own shots, each labelled good or bad on the project's Shots page, to test Agent 3's shot check against your judgement. (Phase 6 is built; the page is ready)
 10. The Sendai sample footage, to run Phase 7's own test (edit and grade it, change it, rerun). (Phase 7)
@@ -184,3 +201,5 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 13. ~~May I install faster-whisper?~~ Yes (2026-12-23); installed and verified, see the Phase 8 addendum.
 14. A keyword tool for search volumes (paid): yes or no. Until then volume is shown as unknown. (Phase 9)
 15. An analytics connection (for example YouTube Analytics, which needs access to your channel) for performance and engagement: yes or no. (Phase 9)
+16. A few RAW files from each of your cameras, for the RAW check. (Phase 10)
+17. May I download the free YuNet face model (OpenCV, MIT licence, about 230 KB) so portraits are found without you marking them? (Phase 10)

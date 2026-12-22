@@ -20,6 +20,12 @@ const PAGES = [
   ["publishing", "Publishing & Review"],
   ["workspace", "Workspace"],
 ];
+/** A photo project has its own steps (101–112); the video pages do not apply to it. Its QC is on the Photos page. */
+const PHOTO_PAGES = [
+  ["photos", "Photos"],
+  ["assets", "Assets & Rights"],
+  ["workspace", "Workspace"],
+];
 
 export default function ProjectTimelinePage() {
   const projectId = useParams<{ id: string }>().id;
@@ -97,7 +103,7 @@ export default function ProjectTimelinePage() {
           </div>
         </div>
         <nav className="row" aria-label="Project pages">
-          {PAGES.map(([path, label]) => (
+          {(project.type === "photo" ? PHOTO_PAGES : PAGES).map(([path, label]) => (
             <Link key={path} href={`/projects/${projectId}/${path}`} className="btn">
               {label}
             </Link>

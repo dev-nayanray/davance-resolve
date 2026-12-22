@@ -37,7 +37,7 @@ from app.media import engine as media_engine
 from app.tests._fixtures import ensure_fixtures
 from app.workflow import machine
 from app.workflow.reaper import reap_once
-from app.workflow.stages import WorkflowStage
+from app.workflow.stages import PHOTO_STAGES, WorkflowStage, pipeline_stages
 from app.workflow.states import ProjectStatus, TaskStatus
 from scripts.worker_loop import run_worker_once
 
@@ -216,7 +216,9 @@ def test_scenarios_a_b_c_full_production_path(db, tmp_path):
     latest_by_stage = {}
     for task in db.query(Task).filter(Task.project_id == project.id).order_by(Task.created_at, Task.id):
         latest_by_stage[task.stage] = task
-    assert set(latest_by_stage) == {int(stage) for stage in WorkflowStage}
+    # Every step of the video pipeline ran, and none of the photo pipeline's (Phase 10).
+    assert set(latest_by_stage) == {int(stage) for stage in pipeline_stages(project.type)}
+    assert not set(latest_by_stage) & {int(stage) for stage in PHOTO_STAGES}
     assert all(
         task.status in {TaskStatus.SUCCEEDED, TaskStatus.APPROVED}
         for task in latest_by_stage.values()

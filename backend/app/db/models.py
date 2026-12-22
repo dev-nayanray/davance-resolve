@@ -63,6 +63,9 @@ class ApprovalType(str, Enum):
     PUBLISH = "publish"
     COLOR_GRADE = "color_grade"
     AUDIO_MIX = "audio_mix"
+    PHOTO_PLAN = "photo_plan"
+    PHOTO_EDIT = "photo_edit"
+    PHOTO_FINAL = "photo_final"
 
 
 class ApprovalDecision(str, Enum):
@@ -734,6 +737,28 @@ class PackageChange(Base):
     value: Mapped[Any] = mapped_column(JsonBIfPostgresElseJson, nullable=True)
     cleared: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     revision: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    changed_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class PhotoChoice(Base):
+    """A person's choice for one photo, or for the whole photo project, from the Photos page (Phase 10).
+
+    `photo` is the original's SHA-256, or "*" for the whole project. `field` is one of the fields in
+    `app.photo.choices.FIELDS` (keep, look, crop, retouch, background, formats, text...). Every change is a new row,
+    so the history stays; the newest row for a (photo, field) is in force, and a row with `cleared` set takes it back.
+    The photo agents apply the choices in force every time they run.
+    """
+
+    __tablename__ = "photo_choices"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    photo: Mapped[str] = mapped_column(String(64), nullable=False, default="*")
+    field: Mapped[str] = mapped_column(String(32), nullable=False)
+    value: Mapped[Any] = mapped_column(JsonBIfPostgresElseJson, nullable=True)
+    cleared: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     changed_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)

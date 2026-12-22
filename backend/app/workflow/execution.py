@@ -33,7 +33,7 @@ from app.render.dispatcher import (
     render_mode,
 )
 from app.workflow import machine
-from app.workflow.stages import WorkflowStage
+from app.workflow.stages import PHOTO_STAGES, WorkflowStage
 
 
 @dataclass
@@ -596,7 +596,9 @@ def execute_task(
         )
     except AgentInputValidationError as exc:
         db.rollback()
-        no_media = stage in {WorkflowStage.MEDIA_SCAN, WorkflowStage.RIGHTS_INTAKE} and not machine.has_media(db, task.project_id)
+        no_media = stage in {
+            WorkflowStage.MEDIA_SCAN, WorkflowStage.RIGHTS_INTAKE, WorkflowStage.PHOTO_INTAKE, WorkflowStage.PHOTO_RIGHTS,
+        } and not machine.has_media(db, task.project_id)
         return ExecutionResult(
             ok=False,
             error=machine.HOLD_NO_MEDIA if no_media else str(exc),
@@ -669,6 +671,15 @@ def _run_stage(
         return _execute_publishing(db, task, input_data)
     if stage == WorkflowStage.FINAL_DELIVERY:
         return _execute_final_delivery(db, task, input_data)
+    if stage in PHOTO_STAGES and stage != WorkflowStage.PHOTO_RIGHTS:
+        from app.photo import runner
+
+        return runner.run(
+            db, task, stage, input_data, factory, controller_client,
+            agent_runner=lambda data: _agent_result(get_agent(task.agent_id).run(data)),
+            validate=_validate_service_output,
+            fail=lambda error, kind: ExecutionResult(ok=False, error=error, error_type=kind, retryable=False),
+        )
     if not task.agent_id:
         return ExecutionResult(
             ok=False,

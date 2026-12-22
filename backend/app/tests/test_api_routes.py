@@ -123,6 +123,13 @@ SMOKE_ROUTES = [
     ("POST", P + "/review/revision", {"comment": "smoke revision"}, None, OWNER),  # nothing waiting: 409
     ("POST", P + "/review/decision", {"gate": "package", "decision": "APPROVE"}, None, OWNER),  # nothing waiting: 409
     ("GET", P + "/review/compare", None, {"a": "{task_id}", "b": "{task_id}"}, OWNER),  # not an SEO version: 404
+    # Photos (Phase 10): the smoke project is a video project, so these answer 409 "not a photo project".
+    ("GET", P + "/photos", None, None, OWNER),
+    ("GET", P + "/photos/file", None, {"path": "{project_root}"}, OWNER),
+    ("PUT", P + "/photos/choices", {"photo": "*", "changes": {"text": "Smoke"}}, None, OWNER),
+    ("POST", P + "/photos/revision", {"gate": "plan", "comment": "smoke revision"}, None, OWNER),
+    ("POST", P + "/photos/decision", {"gate": "plan", "decision": "APPROVE"}, None, OWNER),
+    ("GET", P + "/photos/download", None, None, OWNER),
 ]
 
 # Reachable without credentials by design.
@@ -194,6 +201,12 @@ UNKNOWN_ID_ROUTES = {
     "POST " + P + "/review/revision": {"comment": "smoke revision"},
     "POST " + P + "/review/decision": {"gate": "package", "decision": "APPROVE"},
     "GET " + P + "/review/compare": None,
+    "GET " + P + "/photos": None,
+    "GET " + P + "/photos/file": None,
+    "PUT " + P + "/photos/choices": {"photo": "*", "changes": {"text": "x"}},
+    "POST " + P + "/photos/revision": {"gate": "plan", "comment": "smoke revision"},
+    "POST " + P + "/photos/decision": {"gate": "plan", "decision": "APPROVE"},
+    "GET " + P + "/photos/download": None,
 }
 SERVICE_ONLY = ("/publishing/result", "/publishing/pending", "/workers/", "/controller/")
 

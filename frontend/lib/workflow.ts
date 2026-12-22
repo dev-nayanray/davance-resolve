@@ -28,6 +28,19 @@ export const STAGE_LABELS: Record<number, string> = {
   22: "Publish Approval",
   23: "Publishing / Manual Delivery",
   24: "Final Delivery",
+  // Photo projects
+  101: "Photo Intake and Plan",
+  102: "Photo Rights",
+  103: "Photo Plan Approval",
+  104: "Photo Colour",
+  105: "Photo Retouching",
+  106: "Photo Compositing",
+  107: "Photo Design",
+  108: "Photo Edit Approval",
+  109: "Photo Export",
+  110: "Photo QC",
+  111: "Photo Final Approval",
+  112: "Photo Delivery",
 };
 
 /**

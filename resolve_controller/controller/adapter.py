@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from loguru import logger
 
-from controller.paths import PathMap, PathMapError, localize_otio
+from controller.paths import PathMap, PathMapError, localize_comp, localize_otio
 
 REPORT_SCHEMA_VERSION = 2
 MIN_MAJOR_VERSION = 20
@@ -59,8 +59,14 @@ ALLOWED_COMMANDS = {
     "audio_cleanup",
     "render_proxy",
     "validate_template",
+    # Photo page (Resolve 21.2 Photo API). No delete commands.
+    "photo_album",
+    "photo_apply",
+    "photo_preview",
+    "photo_export",
+    "photo_export_status",
 }
-READ_ONLY_COMMANDS = {"ping", "render_status", "validate_template"}
+READ_ONLY_COMMANDS = {"ping", "render_status", "validate_template", "photo_preview", "photo_export_status"}
 FILE_COMMANDS = {"audio_cleanup", "render_proxy"}
 RESOLVE_MUTATING_COMMANDS = ALLOWED_COMMANDS - READ_ONLY_COMMANDS - FILE_COMMANDS
 TIMELINE_COMMANDS = {
@@ -87,13 +93,18 @@ REQUIRED_CHECKS = {
 }
 # Features that may fail on a given Resolve; a command needing one that did not
 # pass is refused and the owner is told what to do by hand.
-OPTIONAL_FEATURES = {"cdl", "lut", "fusion_title", "audio_placement"}
+OPTIONAL_FEATURES = {"cdl", "lut", "fusion_title", "audio_placement", "photo"}
 COMMAND_FEATURES = {
     "apply_cdl": {"cdl"},
     "apply_lut": {"lut"},
     "insert_title": {"fusion_title"},
     "place_audio": {"audio_placement"},
     "place_mix": {"audio_placement"},
+    "photo_album": {"photo"},
+    "photo_apply": {"photo"},
+    "photo_preview": {"photo"},
+    "photo_export": {"photo"},
+    "photo_export_status": {"photo"},
 }
 MANUAL_STEPS = {
     "cdl": "Color page: for each clip, set the primary wheels from the approved colour plan "
@@ -104,6 +115,9 @@ MANUAL_STEPS = {
                     "track above the picture, and type the project name in the Inspector.",
     "audio_placement": "Edit page: import the cleaned WAV files from 03_Audio/processed, place each one under its "
                        "clip on a new audio track at the same position, then switch off track A1.",
+    "photo": "Photo page: import the photos into an album, set each photo's primaries from the edit plan "
+             "(slope = Gain, offset = Lift, power = Gamma, saturation = Sat), its look and crop, and export the "
+             "album with the settings on the Photos page.",
 }
 
 
@@ -445,7 +459,7 @@ class ResolveAdapter:
                     backup_path = self._backup(command_id, payload.get("archive_folder"))
                     if not backup_path:
                         return finish(False, error="critical .drp backup failed; command not executed")
-        elif command == "render_status" and expected_project:
+        elif command in {"render_status", "photo_preview", "photo_export_status"} and expected_project:
             if not self.verify_project_identity(str(expected_project)):
                 return finish(False, error=f"project identity mismatch: expected {expected_project!r}")
             if expected_timeline and not self.verify_timeline_identity(str(expected_timeline)):
@@ -1182,6 +1196,276 @@ def _h_render_proxy(adapter: ResolveAdapter, payload: Dict[str, Any]) -> Handler
     return _run_file_command(cmd, output_path, "ffmpeg.render_proxy")
 
 
+# ── photo page ─────────────────────────────────────────────────────────
+
+PHOTO_VERSION_PREFIX = "davance-"
+PHOTO_EFFECTS = {"face_refinement": "face refinement"}  # recipe name -> words in Resolve's effect name
+
+
+def _resolve_constant(adapter: ResolveAdapter, name: Any) -> Any:
+    """Resolve's own constants (PHOTO_LOOK_WARM, PHOTO_FORMAT_JPEG, ...) are attributes of the resolve object."""
+    if isinstance(name, str) and name.startswith("PHOTO_"):
+        value = getattr(adapter._resolve, name, None)
+        if value is None:
+            raise ValueError(f"this Resolve has no {name}")
+        return value
+    return name
+
+
+def _albums(project: Any) -> List[Any]:
+    count = int(project.GetPhotoAlbumCount() or 0)
+    return [a for a in (project.GetPhotoAlbumByIndex(i) for i in range(1, count + 1)) if a is not None]
+
+
+def _album(project: Any, name: str) -> Optional[Any]:
+    return next((a for a in _albums(project) if a.GetName() == name), None)
+
+
+def _album_items(album: Any) -> Dict[str, Any]:
+    """{normalised file path: photo album item}."""
+    found = {}
+    for item in album.GetPhotoList() or []:
+        media = item.GetMediaPoolItem()
+        if media is not None:
+            found[_norm(media.GetClipProperty("File Path"))] = item
+    return found
+
+
+def _pool_items(pool: Any, files: List[str]) -> Tuple[Dict[str, Any], Optional[str]]:
+    """Media pool items for the files: those already imported are reused, the rest imported once."""
+    wanted = {_norm(f): f for f in files}
+    have: Dict[str, Any] = {}
+    root = pool.GetRootFolder()
+    stack = [root] if root is not None else []
+    while stack:
+        folder = stack.pop()
+        for clip in folder.GetClipList() or []:
+            path = _norm(clip.GetClipProperty("File Path"))
+            if path in wanted:
+                have[path] = clip
+        stack.extend(folder.GetSubFolderList() or [])
+    missing = [wanted[p] for p in wanted if p not in have]
+    error = None
+    if missing:
+        for clip in pool.ImportMedia(missing) or []:
+            have[_norm(clip.GetClipProperty("File Path"))] = clip
+        absent = [p for p in missing if _norm(p) not in have]
+        error = f"not imported: {absent[:5]}" if absent else None
+    return have, error
+
+
+def _h_photo_album(adapter: ResolveAdapter, payload: Dict[str, Any]) -> Handler:
+    """Import the photos (once) and put them in the album, creating it if needed. Nothing is removed."""
+    name = payload.get("album_name")
+    files = [p.get("path") for p in payload.get("photos") or [] if isinstance(p, dict) and p.get("path")]
+    if not name or not files:
+        return False, None, "missing 'album_name' or 'photos'", "MediaPool.CreatePhotoAlbumFromPhotos"
+    absent = [f for f in files if not os.path.isfile(f)]
+    if absent:
+        return False, None, f"photos do not exist on this workstation: {absent[:5]}", "MediaPool.ImportMedia"
+    project, pool = _project(adapter), _media_pool(adapter)
+    clips, error = _pool_items(pool, files)
+    if error:
+        return False, {"imported": len(clips)}, error, "MediaPool.ImportMedia"
+    album = _album(project, name)
+    created = album is None
+    if created:
+        album = pool.CreatePhotoAlbumFromPhotos(name, [clips[_norm(f)] for f in files])
+        if album is None:
+            return False, None, "CreatePhotoAlbumFromPhotos returned None", "MediaPool.CreatePhotoAlbumFromPhotos"
+    else:
+        present = _album_items(album)
+        to_add = [clips[_norm(f)] for f in files if _norm(f) not in present]
+        if to_add:
+            if not project.SetCurrentPhotoAlbum(album):
+                return False, None, "SetCurrentPhotoAlbum refused the album", "Project.SetCurrentPhotoAlbum"
+            pool.AddToPhotoAlbum(to_add)
+    present = _album_items(album)
+    missing = [f for f in files if _norm(f) not in present]
+    if missing:
+        return False, {"album": name}, f"not in the album: {missing[:5]}", "MediaPool.AddToPhotoAlbum"
+    return True, {"album": name, "created": created, "photos": len(files), "engine": "resolve"}, None, \
+        "MediaPool.CreatePhotoAlbumFromPhotos"
+
+
+def _crop_edges(item: Any, box: List[float]) -> Dict[str, float]:
+    """Pixels cut from each edge (of the upright photo) for a crop box given as fractions."""
+    media = item.GetMediaPoolItem()
+    width, height = (int(v) for v in str(media.GetClipProperty("Resolution") or "0x0").lower().split("x")[:2])
+    props = item.GetProperties() or {}
+    if str(props.get("ImageOrientation", 0)) in {"90", "270", "-90"}:
+        width, height = height, width
+    x0, y0, x1, y1 = (float(v) for v in box)
+    return {"CropLeft": round(x0 * width), "CropRight": round((1 - x1) * width),
+            "CropTop": round(y0 * height), "CropBottom": round((1 - y1) * height)}
+
+
+def _photo_effect(adapter: ResolveAdapter, name: str) -> Optional[Dict[str, Any]]:
+    words = PHOTO_EFFECTS.get(name)
+    effects = adapter._resolve.GetEffectsList("photo") or [] if words else []
+    return next((e for e in effects if words in str(e.get("name", "")).lower()), None)
+
+
+def _apply_one(adapter: ResolveAdapter, item: Any, recipe: Dict[str, Any], version: str) -> Dict[str, Any]:
+    done: Dict[str, Any] = {"photo": recipe.get("photo"), "version": version, "manual_steps": []}
+    if version not in (item.GetVersionNameList() or []):
+        if not item.AddVersion(version):
+            raise RuntimeError(f"AddVersion({version}) refused")
+    if not item.LoadVersionByName(version):
+        raise RuntimeError(f"LoadVersionByName({version}) refused")
+    cdl = {k: str(v) for k, v in (recipe.get("cdl") or {}).items()}
+    if cdl and not item.SetCDL(cdl):
+        raise RuntimeError("SetCDL refused")
+    props = dict(recipe.get("properties") or {})
+    box = props.pop("crop_box", None)
+    if box:
+        props.update(_crop_edges(item, box))
+        props.setdefault("CropRatio", "PHOTO_CROP_RATIO_CUSTOM")
+        props.setdefault("CropLockAspectRatio", False)
+    props = {k: _resolve_constant(adapter, v) for k, v in props.items()}
+    if props and not item.SetProperties(props):
+        raise RuntimeError(f"SetProperties refused {sorted(props)}")
+    done["properties"] = sorted(props)
+    comps = []
+    for comp_path in recipe.get("fusion_comps") or []:
+        stem = Path(comp_path).stem
+        if stem in (item.GetFusionCompNameList() or []):
+            comps.append(stem)
+            continue
+        before = set(item.GetFusionCompNameList() or [])
+        if not os.path.isfile(comp_path) or item.ImportFusionComp(localize_comp(comp_path, adapter.paths)) is None:
+            raise RuntimeError(f"ImportFusionComp refused {comp_path}")
+        added = [n for n in item.GetFusionCompNameList() or [] if n not in before]
+        if added and added[0] != stem:
+            item.RenameFusionCompByName(added[0], stem)
+        comps.append(stem)
+    done["fusion_comps"] = comps
+    effects = []
+    for name in recipe.get("effects") or []:
+        info = _photo_effect(adapter, name)
+        if info is None:
+            done["manual_steps"].append(f"{name.replace('_', ' ')}: not offered by this Resolve; add it by hand")
+            continue
+        present = [e.GetInfo().get("id") for e in item.GetEffects(info.get("category", "ofx")) or []]
+        if info.get("id") not in present and item.AddEffect(info.get("category", "ofx"), info.get("id")) is None:
+            raise RuntimeError(f"AddEffect refused {info.get('name')}")
+        effects.append(info.get("name"))
+    done["effects"] = effects
+    return done
+
+
+def _h_photo_apply(adapter: ResolveAdapter, payload: Dict[str, Any]) -> Handler:
+    """Each recipe as its own colour version ("davance-<version>"); earlier versions stay, so nothing is lost."""
+    name, version = payload.get("album_name"), payload.get("version")
+    recipes = payload.get("recipes") or []
+    if not name or not version or not recipes:
+        return False, None, "missing 'album_name', 'version' or 'recipes'", "PhotoAlbumItem.SetCDL"
+    album = _album(_project(adapter), name)
+    if album is None:
+        return False, None, f"no photo album named {name!r}", "Project.GetPhotoAlbumByIndex"
+    items = _album_items(album)
+    applied = []
+    for recipe in recipes:
+        item = items.get(_norm(recipe.get("file_path")))
+        if item is None:
+            return False, {"applied": applied}, f"{recipe.get('file_path')} is not in the album", "PhotoAlbum.GetPhotoList"
+        try:
+            applied.append(_apply_one(adapter, item, recipe, PHOTO_VERSION_PREFIX + str(version)))
+        except (RuntimeError, ValueError) as exc:
+            return False, {"applied": applied}, f"{os.path.basename(str(recipe.get('file_path')))}: {exc}", \
+                "PhotoAlbumItem.SetCDL"
+    return True, {"album": name, "applied": applied}, None, "PhotoAlbumItem.SetCDL"
+
+
+def _find_item(adapter: ResolveAdapter, file_path: str) -> Optional[Any]:
+    for album in _albums(_project(adapter)):
+        item = _album_items(album).get(_norm(file_path))
+        if item is not None:
+            return item
+    return None
+
+
+def _h_photo_preview(adapter: ResolveAdapter, payload: Dict[str, Any]) -> Handler:
+    """The photo as its current version makes it, as a JPEG."""
+    file_path, output_path = payload.get("file_path"), payload.get("output_path")
+    if not file_path or not output_path:
+        return False, None, "missing 'file_path' or 'output_path'", "PhotoAlbumItem.ExportFrame"
+    item = _find_item(adapter, file_path)
+    if item is None:
+        return False, None, f"{file_path} is in no photo album", "PhotoAlbum.GetPhotoList"
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    result = item.ExportFrame({"outputType": "file", "filePath": output_path,
+                               "maxDimension": int(payload.get("max_dimension") or 1600), "quality": 90}) or {}
+    ok = bool(result.get("success")) and os.path.isfile(output_path) and os.path.getsize(output_path) > 0
+    return ok, {"path": output_path, "width": result.get("width"), "height": result.get("height")}, \
+        None if ok else (result.get("error") or "ExportFrame wrote no file"), "PhotoAlbumItem.ExportFrame"
+
+
+_PHOTO_FORMATS = {"jpeg": ("PHOTO_FORMAT_JPEG", ".jpg"), "png": ("PHOTO_FORMAT_PNG", ".png"),
+                  "tiff": ("PHOTO_FORMAT_TIFF", ".tif")}
+
+
+def _h_photo_export(adapter: ResolveAdapter, payload: Dict[str, Any]) -> Handler:
+    """Export the kept photos: an album of just those, with your settings, as a render job. Returns the job."""
+    name, target = payload.get("album_name"), payload.get("target_dir")
+    files = payload.get("files") or []
+    settings = payload.get("settings") or {}
+    if not name or not target or not files:
+        return False, None, "missing 'album_name', 'target_dir' or 'files'", "Project.AddRenderJob"
+    if settings.get("format", "jpeg") not in _PHOTO_FORMATS:
+        return False, None, f"unknown format {settings.get('format')!r}", "Project.SetPhotoRenderSettings"
+    if os.path.isdir(target) and os.listdir(target):
+        return False, None, f"refusing to export into a folder that has files: {target}", "Project.SetPhotoRenderSettings"
+    ok, value, error, method = _h_photo_album(adapter, {"album_name": name, "photos": [{"path": f} for f in files]})
+    if not ok:
+        return ok, value, error, method
+    project = _project(adapter)
+    album = _album(project, name)
+    if len(_album_items(album)) != len(files):
+        return False, None, f"the export album {name!r} holds other photos too", "PhotoAlbum.GetPhotoList"
+    if not project.SetCurrentPhotoAlbum(album):
+        return False, None, "SetCurrentPhotoAlbum refused the album", "Project.SetCurrentPhotoAlbum"
+    fmt_name, _ = _PHOTO_FORMATS[settings.get("format", "jpeg")]
+    render = {"TargetDir": target, "UsePhotoAlbumName": True, "FilenameDigits": 3,
+              "Format": _resolve_constant(adapter, fmt_name), "BitDepth": int(settings.get("bit_depth", 8)),
+              "IncludeMetadata": bool(settings.get("metadata", True))}
+    if settings.get("format", "jpeg") == "jpeg":
+        render["ManualQualityPercent"] = int(settings.get("quality", 92))
+    if settings.get("long_side"):
+        render.update(ScaleMode=_resolve_constant(adapter, "PHOTO_SCALE_LONG_SIDE"),
+                      ScaleLongSide=int(settings["long_side"]), AllowEnlarge=False)
+    Path(target).mkdir(parents=True, exist_ok=True)
+    if not project.SetPhotoRenderSettings(render):
+        return False, None, f"SetPhotoRenderSettings refused {sorted(render)}", "Project.SetPhotoRenderSettings"
+    job_id = project.AddRenderJob()
+    if not job_id:
+        return False, None, "AddRenderJob returned no job ID", "Project.AddRenderJob"
+    if not project.StartRendering([str(job_id)], False):
+        return False, {"job_id": str(job_id)}, "StartRendering returned False", "Project.StartRendering"
+    return True, {"job_id": str(job_id), "album": name, "target_dir": target, "files": files}, None, "Project.StartRendering"
+
+
+def _h_photo_export_status(adapter: ResolveAdapter, payload: Dict[str, Any]) -> Handler:
+    """The export job's state; when it is done, the written files, in album order, each with its photo."""
+    job_id, target = payload.get("job_id"), payload.get("target_dir")
+    sources = payload.get("files") or []
+    if not job_id or not target:
+        return False, None, "missing 'job_id' or 'target_dir'", "Project.GetRenderJobStatus"
+    raw = _project(adapter).GetRenderJobStatus(str(job_id))
+    if not raw:
+        return False, None, f"render job not found: {job_id}", "Project.GetRenderJobStatus"
+    value = _normalize_render_status(raw)
+    value["job_id"] = str(job_id)
+    if value["status"] == "completed":
+        written = sorted(str(p) for p in Path(target).iterdir() if p.is_file()) if os.path.isdir(target) else []
+        if len(written) != len(sources):
+            return False, value, f"{len(written)} file(s) written for {len(sources)} photo(s)", "Project.GetRenderJobStatus"
+        # NOT VERIFIED against a real Resolve: files are numbered in album order.
+        value["photo_files"] = [{"source_path": s, "path": w} for s, w in zip(sources, written)]
+        value["files"] = written
+    return True, value, None, "Project.GetRenderJobStatus"
+
+
 _HANDLERS = {
     "ping": _h_ping,
     "open_project": _h_open_project,
@@ -1210,4 +1494,9 @@ _HANDLERS = {
     "close_project": _h_close_project,
     "audio_cleanup": _h_audio_cleanup,
     "render_proxy": _h_render_proxy,
+    "photo_album": _h_photo_album,
+    "photo_apply": _h_photo_apply,
+    "photo_preview": _h_photo_preview,
+    "photo_export": _h_photo_export,
+    "photo_export_status": _h_photo_export_status,
 }

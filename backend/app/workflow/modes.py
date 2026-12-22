@@ -11,7 +11,7 @@
 The most specific setting wins: task, then (in a CUSTOM project) agent, then
 project.
 
-Rights, final render, package and publishing are never approved automatically,
+Rights, final render, package, publishing and the final photo approval are never approved automatically,
 in any mode. `OWNER_ONLY_GATES` is the single place that rule lives.
 """
 from __future__ import annotations
@@ -35,7 +35,13 @@ class OperatingMode(str, Enum):
 DEFAULT_MODE = OperatingMode.HYBRID
 
 CREATIVE_GATES = frozenset(
-    {WorkflowStage.EDITING_PLAN_APPROVAL, WorkflowStage.COLOR_APPROVAL, WorkflowStage.AUDIO_APPROVAL}
+    {
+        WorkflowStage.EDITING_PLAN_APPROVAL,
+        WorkflowStage.COLOR_APPROVAL,
+        WorkflowStage.AUDIO_APPROVAL,
+        WorkflowStage.PHOTO_PLAN_APPROVAL,
+        WorkflowStage.PHOTO_EDIT_APPROVAL,
+    }
 )
 OWNER_ONLY_GATES = frozenset(
     {
@@ -43,6 +49,7 @@ OWNER_ONLY_GATES = frozenset(
         WorkflowStage.FINAL_RENDER_APPROVAL,
         WorkflowStage.PACKAGE_APPROVAL,
         WorkflowStage.PUBLISH_APPROVAL,
+        WorkflowStage.PHOTO_FINAL_APPROVAL,
     }
 )
 

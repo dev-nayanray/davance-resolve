@@ -74,6 +74,43 @@ class WorkflowStage(IntEnum):
     PUBLISHING_OR_MANUAL = 23
     FINAL_DELIVERY = 24
 
+    # Phase 10: the photo pipeline (Agents 13-18). A separate list of steps in the same engine, used when the
+    # project's type is "photo". Photo steps depend only on photo steps, so the two pipelines never mix.
+    PHOTO_INTAKE = 101          # A13: originals fingerprinted, metadata, measurements, plan
+    PHOTO_RIGHTS = 102          # A08: the same licence check as for video
+    PHOTO_PLAN_APPROVAL = 103   # gate
+    PHOTO_COLOR = 104           # A15: RAW development, exposure, white balance, look
+    PHOTO_RETOUCH = 105         # A14: natural portrait retouching
+    PHOTO_COMPOSITE = 106       # A16: masks, background and object work you asked for
+    PHOTO_DESIGN = 107          # A17: formats and layouts you asked for
+    PHOTO_EDIT_APPROVAL = 108   # gate: retouching, colour, compositing and design together
+    PHOTO_EXPORT = 109          # the photo engine (Resolve) exports the approved versions
+    PHOTO_QC = 110              # A18: checks the exported files
+    PHOTO_FINAL_APPROVAL = 111  # gate
+    PHOTO_DELIVERY = 112        # delivery, after your approval
+
+
+VIDEO_STAGES = tuple(s for s in WorkflowStage if s < 100)
+PHOTO_STAGES = tuple(s for s in WorkflowStage if s > 100)
+PHOTO_PROJECT_TYPES = frozenset({"photo"})
+
+
+def is_photo_project(project_type: str | None) -> bool:
+    return (project_type or "").lower() in PHOTO_PROJECT_TYPES
+
+
+def pipeline_stages(project_type: str | None) -> tuple:
+    """The steps of the project's own pipeline: video (24 steps) or photo."""
+    return PHOTO_STAGES if is_photo_project(project_type) else VIDEO_STAGES
+
+
+def first_stage(project_type: str | None) -> "WorkflowStage":
+    return WorkflowStage.PHOTO_INTAKE if is_photo_project(project_type) else WorkflowStage.PROJECT_INTAKE
+
+
+def final_stage(project_type: str | None) -> "WorkflowStage":
+    return WorkflowStage.PHOTO_DELIVERY if is_photo_project(project_type) else WorkflowStage.FINAL_DELIVERY
+
 
 # Stage → list of agent IDs (A01–A11) responsible for the stage's work.
 # Approval stages (06, 09, 12, 13, 17, 21, 22) have no agent; they are owner gates.
@@ -104,6 +141,18 @@ STAGE_AGENTS: Dict[WorkflowStage, List[str]] = {
     WorkflowStage.PUBLISH_APPROVAL: [],
     WorkflowStage.PUBLISHING_OR_MANUAL: ["A11"],
     WorkflowStage.FINAL_DELIVERY: ["A01"],
+    WorkflowStage.PHOTO_INTAKE: ["A13"],
+    WorkflowStage.PHOTO_RIGHTS: ["A08"],
+    WorkflowStage.PHOTO_PLAN_APPROVAL: [],
+    WorkflowStage.PHOTO_COLOR: ["A15"],
+    WorkflowStage.PHOTO_RETOUCH: ["A14"],
+    WorkflowStage.PHOTO_COMPOSITE: ["A16"],
+    WorkflowStage.PHOTO_DESIGN: ["A17"],
+    WorkflowStage.PHOTO_EDIT_APPROVAL: [],
+    WorkflowStage.PHOTO_EXPORT: ["A18"],   # dispatches to the photo engine
+    WorkflowStage.PHOTO_QC: ["A18"],
+    WorkflowStage.PHOTO_FINAL_APPROVAL: [],
+    WorkflowStage.PHOTO_DELIVERY: ["A13"],
 }
 
 
@@ -134,6 +183,18 @@ STAGE_DEPENDENCIES: Dict[WorkflowStage, List[WorkflowStage]] = {
     WorkflowStage.PUBLISH_APPROVAL: [WorkflowStage.PACKAGE_APPROVAL],
     WorkflowStage.PUBLISHING_OR_MANUAL: [WorkflowStage.PUBLISH_APPROVAL],
     WorkflowStage.FINAL_DELIVERY: [WorkflowStage.PUBLISHING_OR_MANUAL],
+    WorkflowStage.PHOTO_INTAKE: [],
+    WorkflowStage.PHOTO_RIGHTS: [WorkflowStage.PHOTO_INTAKE],
+    WorkflowStage.PHOTO_PLAN_APPROVAL: [WorkflowStage.PHOTO_INTAKE, WorkflowStage.PHOTO_RIGHTS],
+    WorkflowStage.PHOTO_COLOR: [WorkflowStage.PHOTO_PLAN_APPROVAL],
+    WorkflowStage.PHOTO_RETOUCH: [WorkflowStage.PHOTO_COLOR],
+    WorkflowStage.PHOTO_COMPOSITE: [WorkflowStage.PHOTO_RETOUCH],
+    WorkflowStage.PHOTO_DESIGN: [WorkflowStage.PHOTO_COMPOSITE],
+    WorkflowStage.PHOTO_EDIT_APPROVAL: [WorkflowStage.PHOTO_DESIGN],
+    WorkflowStage.PHOTO_EXPORT: [WorkflowStage.PHOTO_EDIT_APPROVAL],
+    WorkflowStage.PHOTO_QC: [WorkflowStage.PHOTO_EXPORT],
+    WorkflowStage.PHOTO_FINAL_APPROVAL: [WorkflowStage.PHOTO_QC],
+    WorkflowStage.PHOTO_DELIVERY: [WorkflowStage.PHOTO_FINAL_APPROVAL],
 }
 
 
@@ -150,6 +211,9 @@ APPROVAL_GATES: Dict[WorkflowStage, WorkflowStage] = {
     WorkflowStage.FINAL_RENDER_APPROVAL: WorkflowStage.POST_RENDER_QC,
     WorkflowStage.PACKAGE_APPROVAL: WorkflowStage.SOCIAL_PUBLISHING_PACKAGE,
     WorkflowStage.PUBLISH_APPROVAL: WorkflowStage.PACKAGE_APPROVAL,
+    WorkflowStage.PHOTO_PLAN_APPROVAL: WorkflowStage.PHOTO_INTAKE,
+    WorkflowStage.PHOTO_EDIT_APPROVAL: WorkflowStage.PHOTO_DESIGN,
+    WorkflowStage.PHOTO_FINAL_APPROVAL: WorkflowStage.PHOTO_QC,
 }
 
 

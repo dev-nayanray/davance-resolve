@@ -1,0 +1,16 @@
+S1. Generated test photos (no real people)
+   6 photos
+S2. A photo project, made the way a person makes it
+  ok   project created (201)
+  ok   photos registered: {'scanned': 6, 'assets_created': 6, 'folders_scanned': ['04_Images']}
+  ok   licence set for a_good.jpg
+  ok   licence set for b_blurred.jpg
+  ok   licence set for c_dark.jpg
+  ok   licence set for d_cast.jpg
+  ok   licence set for h_portrait.jpg
+  ok   licence set for i_object.jpg
+  state: READY_FOR_APPROVAL PHOTO_PLAN_APPROVAL WAITING_APPROVAL 
+  ok   the plan waits for the owner
+
+problems in the browser: 0
+FAILED CHECKS: 0

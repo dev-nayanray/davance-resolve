@@ -31,6 +31,8 @@ FEATURE_LABELS = {
     "lut": ("Camera conversion LUT on node 1 (TimelineItem.SetLUT)", "pick the LUT by hand"),
     "fusion_title": ("Title card with the project name (Text+)", "add the title by hand"),
     "audio_placement": ("Cleaned audio placed under the picture", "place the WAVs by hand"),
+    "photo": ("Photo page: album, colour version, preview and export (Resolve 21.2 Photo API)",
+              "edit and export the photos on the Photo page by hand"),
 }
 
 

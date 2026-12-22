@@ -1,0 +1,30 @@
+DaVinci Resolve on this PC (2026-12-23)
+=======================================
+Installed: DaVinci Resolve 21.2.2.9, free edition (registry: "DaVinci Resolve" 21.2.20009; not Studio).
+Scripting definition shipped with it: DaVinciResolveScript.pyi + CHANGELOG.md, "Last Updated: 11 Dec 2026".
+  Photo API present: MediaPool.CreatePhotoAlbumFromPhotos / AddToPhotoAlbum, Project.GetPhotoAlbum*,
+  SetPhotoRenderSettings, RenderPhotosWithQuickExport, PhotoAlbum.*, PhotoAlbumItem.* (CDL, node graph,
+  properties, versions, ratings, flags, Fusion comps, effects, ExportFrame), PhotoRenderSettings
+  (JPEG/PNG/TIFF/HEIC, 8/16 bit, alpha, scale, resolution, metadata). No ICC setting. No layered export.
+  Effect objects: GetInfo, Get/SetIsEnabled, GetFusionComp, Get/SetIndex (no parameter control).
+
+1. Outside script, Resolve running (started by me, PID recorded), Project Manager open:
+   ResolvePython.exe -c "import DaVinciResolveScript as d; print(d.scriptapp('Resolve'))"
+   -> import ok <module 'fusionscript' from '<resolve install>\fusionscript.dll'>
+   -> scriptapp None            (the free edition refuses outside scripts)
+   A full probe waiting 180 s for a connection timed out the same way.
+
+2. Script in Workspace > Scripts (user and system Utility folders): not listed ("No Scripts").
+
+3. Console, by the owner:
+   - Python line in the Console: the Console is Lua only (no Py3 choice).
+   - fusion:RunScript(<.py file>): returns silently, the script does not run (no log written).
+   - dofile(<.lua file>): "attempt to call global 'dofile' (a nil value)".
+   - print(type(io), type(os), type(loadstring), type(load), type(bmd), type(resolve))
+     -> nil table function function table userdata   (no file access; the API object is there)
+   - The whole probe as one 6,900-character Lua line (it compiles: checked with fuscript, "compiles: true"):
+     echoed, no output, no error, nothing written; not run.
+
+Result: the photo API cannot be exercised on this PC's free Resolve. The real Resolve photo check is
+NOT VERIFIED and needs Resolve Studio 21.2 or later (the Mac mini), as for video.
+The throwaway project "DavancePhotoProbe" (created by the owner in Resolve) was left as it is.

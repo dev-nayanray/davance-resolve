@@ -52,12 +52,19 @@ ALLOWED_COMMANDS = {
     "validate_template",
     "insert_title",
     "apply_cdl",
+    # Photo page (Phase 10).
+    "photo_album",
+    "photo_apply",
+    "photo_preview",
+    "photo_export",
+    "photo_export_status",
     # No delete or publish commands.
 }
 
 # Commands that mutate Resolve/project state and therefore require exact
 # project identity verification in the controller adapter.
-MUTATING_COMMANDS = ALLOWED_COMMANDS - {"ping", "render_status", "validate_template"}
+MUTATING_COMMANDS = ALLOWED_COMMANDS - {"ping", "render_status", "validate_template", "photo_preview",
+                                        "photo_export_status"}
 
 
 class ResolveCommandError(Exception):

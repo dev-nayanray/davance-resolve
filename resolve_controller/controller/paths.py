@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -21,9 +22,10 @@ from typing import Any, Dict, List, Optional, Tuple
 PATH_KEYS = {
     "otio_path", "output_path", "output_dir", "input_path", "source_path", "archive_folder",
     "lut_path", "cleaned_path", "backup_path", "exported", "TargetDir", "file_path", "drp_path",
+    "path", "target_dir",
 }
-PATH_LIST_KEYS = {"files", "clip_paths"}
-NESTED_LIST_KEYS = {"grades", "placements"}
+PATH_LIST_KEYS = {"files", "clip_paths", "fusion_comps"}
+NESTED_LIST_KEYS = {"grades", "placements", "photos", "recipes", "photo_files"}
 
 
 class PathMapError(ValueError):
@@ -129,4 +131,25 @@ def localize_otio(otio_path: str, paths: PathMap) -> str:
     local_copy = otio_path[: -len(".otio")] + ".workstation.otio" if otio_path.endswith(".otio") else otio_path + ".workstation.otio"
     with open(local_copy, "w", encoding="utf-8") as handle:
         json.dump(walk(data), handle, indent=2)
+    return local_copy
+
+
+def localize_comp(comp_path: str, paths: PathMap) -> str:
+    """Write a copy of a Fusion composition with its Loader files on this workstation; return its path.
+
+    The original is never changed. Without a PATH_MAP the original path is returned.
+    """
+    if not paths.pairs:
+        return comp_path
+    with open(comp_path, encoding="utf-8") as handle:
+        text = handle.read()
+
+    def swap(match: "re.Match[str]") -> str:
+        server = match.group(1).replace("\\\\", "\\")
+        local = paths.to_local(server).replace("\\", "\\\\")
+        return f'Filename = "{local}"'
+
+    local_copy = comp_path[: -len(".comp")] + ".workstation.comp" if comp_path.endswith(".comp") else comp_path + ".workstation.comp"
+    with open(local_copy, "w", encoding="utf-8") as handle:
+        handle.write(re.sub(r'Filename = "((?:[^"\\]|\\.)*)"', swap, text))
     return local_copy

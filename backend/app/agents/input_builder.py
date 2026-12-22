@@ -66,6 +66,22 @@ _GATED_ARTIFACTS: Dict[WorkflowStage, tuple[str, WorkflowStage]] = {
     WorkflowStage.FINAL_RIGHTS_REVIEW: ("final_rights_review", WorkflowStage.FINAL_RIGHTS_REVIEW),
     WorkflowStage.POST_RENDER_QC: ("final_render", WorkflowStage.FINAL_RENDER_APPROVAL),
     WorkflowStage.SOCIAL_PUBLISHING_PACKAGE: ("package", WorkflowStage.PACKAGE_APPROVAL),
+    # Photo projects: the plan, the finished edit and the checked exports each wait for your approval.
+    WorkflowStage.PHOTO_INTAKE: ("photo_plan", WorkflowStage.PHOTO_PLAN_APPROVAL),
+    WorkflowStage.PHOTO_DESIGN: ("photo_edit", WorkflowStage.PHOTO_EDIT_APPROVAL),
+    WorkflowStage.PHOTO_QC: ("photo_final", WorkflowStage.PHOTO_FINAL_APPROVAL),
+}
+
+
+_PHOTO_OUTPUT_KEYS: Dict[WorkflowStage, str] = {
+    WorkflowStage.PHOTO_INTAKE: "photo_intake",
+    WorkflowStage.PHOTO_COLOR: "photo_color",
+    WorkflowStage.PHOTO_RETOUCH: "photo_retouch",
+    WorkflowStage.PHOTO_COMPOSITE: "photo_composite",
+    WorkflowStage.PHOTO_DESIGN: "photo_design",
+    WorkflowStage.PHOTO_EXPORT: "photo_export",
+    WorkflowStage.PHOTO_QC: "photo_qc",
+    WorkflowStage.PHOTO_DELIVERY: "photo_delivery",
 }
 
 
@@ -301,6 +317,15 @@ def _required_inputs(task: Task) -> list[str]:
             "render_metadata",
             "project_root",
         ],
+        WorkflowStage.PHOTO_INTAKE: ["brief", "files"],
+        WorkflowStage.PHOTO_RIGHTS: ["brief", "assets"],
+        WorkflowStage.PHOTO_COLOR: ["brief", "photo_intake"],
+        WorkflowStage.PHOTO_RETOUCH: ["brief", "photo_intake", "photo_color"],
+        WorkflowStage.PHOTO_COMPOSITE: ["brief", "photo_intake", "photo_retouch"],
+        WorkflowStage.PHOTO_DESIGN: ["brief", "photo_intake", "photo_composite"],
+        WorkflowStage.PHOTO_EXPORT: ["brief", "photo_design"],
+        WorkflowStage.PHOTO_QC: ["brief", "photo_intake", "photo_design", "photo_export"],
+        WorkflowStage.PHOTO_DELIVERY: ["brief", "photo_export", "photo_qc"],
     }
     result = list(required.get(stage, ["brief"]))
     if stage == WorkflowStage.RESOLVE_TIMELINE and resolve_mode:
@@ -482,7 +507,19 @@ def build_agent_input(db: Session, task: Task) -> Dict[str, Any]:
                 input_data["manual_delivery_path"] = data["manual_delivery_path"]
         elif stage == WorkflowStage.FINAL_DELIVERY:
             input_data["final_delivery"] = data
+        elif stage == WorkflowStage.PHOTO_RIGHTS:
+            report = data.get("rights_report", [])
+            input_data["rights_report"] = report
+            input_data["rights_intake"] = data
+        elif stage in _PHOTO_OUTPUT_KEYS:
+            input_data[_PHOTO_OUTPUT_KEYS[stage]] = data
     input_data["artifact_sources"] = provenance
+
+    # Photo projects: the owner's choices on the Photos page; every photo agent applies them.
+    if task.stage > 100:
+        from app.photo.choices import in_force as photo_choices_in_force
+
+        input_data["photo_choices"] = photo_choices_in_force(db, task.project_id)
 
     # The owner's and editors' changes on the Edit page; Agent 4 applies them on every run.
     if task.stage == int(WorkflowStage.EDITING_PLAN):

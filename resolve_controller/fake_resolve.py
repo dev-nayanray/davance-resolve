@@ -42,6 +42,33 @@ FUSION_TITLES = {"Text+": 5.0, "Scroll": 5.0, "Background Reveal": 5.0}  # name 
 MARKER_COLORS = {"Blue", "Cyan", "Green", "Yellow", "Red", "Pink", "Purple", "Fuchsia", "Rose",
                  "Lavender", "Sky", "Mint", "Lemon", "Sand", "Cocoa", "Cream"}
 
+# ── Photo page (Resolve 21.2 scripting API, from the installed DaVinciResolveScript.pyi) ──
+PHOTO_CONSTANTS = [
+    "PHOTO_FORMAT_JPEG", "PHOTO_FORMAT_PNG", "PHOTO_FORMAT_HEIC", "PHOTO_FORMAT_TIFF",
+    "PHOTO_SCALE_ORIGINAL", "PHOTO_SCALE_DIMENSIONS", "PHOTO_SCALE_SHORT_SIDE", "PHOTO_SCALE_LONG_SIDE",
+    "PHOTO_SCALE_PERCENT", "PHOTO_SCALE_MEGAPIXELS",
+    "PHOTO_CROP_RATIO_AS_SHOT", "PHOTO_CROP_RATIO_CUSTOM", "PHOTO_CROP_RATIO_16X9", "PHOTO_CROP_RATIO_1X1",
+    "PHOTO_CROP_RATIO_4X5", "PHOTO_CROP_RATIO_2X3", "PHOTO_CROP_RATIO_4X3",
+    "PHOTO_LOOK_DEFAULT", "PHOTO_LOOK_BW", "PHOTO_LOOK_BRIGHT", "PHOTO_LOOK_COOL", "PHOTO_LOOK_DRAMATIC",
+    "PHOTO_LOOK_GOLD", "PHOTO_LOOK_NATURAL", "PHOTO_LOOK_RICH_CONTRAST", "PHOTO_LOOK_ROSE", "PHOTO_LOOK_VIBRANT",
+    "PHOTO_LOOK_WARM",
+]
+PHOTO_RENDER_KEYS = {
+    "TargetDir", "CustomName", "UsePhotoAlbumName", "CustomSuffix", "FilenameDigits", "Format", "BitDepth",
+    "ExportAlpha", "AutoQualityLevel", "ManualQualityPercent", "TiffCompressionType", "CompressionLevel", "ScaleMode",
+    "ScaleWidth", "ScaleHeight", "ScaleShortSide", "ScaleLongSide", "ScalePercent", "ScaleMegapixels", "AllowEnlarge",
+    "Resolution", "ResolutionUnit", "IncludeMetadata",
+}
+PHOTO_PROPERTY_KEYS = {
+    "SourceTransformEnabled", "Pan", "Tilt", "ZoomX", "ZoomY", "ZoomGang", "RotationAngle", "Pitch", "Yaw", "FlipX",
+    "FlipY", "ImageOrientation", "SourceCroppingEnabled", "CropLeft", "CropRight", "CropTop", "CropBottom", "CropRatio",
+    "CropLockAspectRatio", "SourceLooksEnabled", "SourceLookType",
+}
+PHOTO_EFFECTS = [
+    {"category": "ofx", "id": "com.blackmagicdesign.resolvefx.FaceRefinement", "name": "Face Refinement"},
+    {"category": "ofx", "id": "com.blackmagicdesign.resolvefx.PatchReplacer", "name": "Patch Replacer"},
+]
+
 
 class _Session:
     """Shared liveness: when Resolve is 'closed', every call returns None, like the real proxy."""
@@ -124,6 +151,7 @@ class MediaPoolItem:
             "Frames": str(int(round(self._info["duration"] * fps))),
             "Type": "Video + Audio" if self._info["has_video"] and self._info["has_audio"]
             else "Video" if self._info["has_video"] else "Audio",
+            "Resolution": f"{self._info['width']}x{self._info['height']}",
         }
         return props if propertyName is None else props.get(propertyName, "")
 
@@ -394,6 +422,226 @@ class Folder:
         return list(self.subfolders)
 
 
+class Effect:
+    def __init__(self, session: _Session, info: Dict[str, Any]):
+        self._session = session
+        self._info = dict(info)
+        self._enabled = True
+
+    @_live
+    def GetInfo(self):
+        return dict(self._info)
+
+    @_live
+    def GetIsEnabled(self):
+        return self._enabled
+
+
+class PhotoAlbumItem:
+    """One photo in an album. Grades live in colour versions (photo albums only have remote versions)."""
+
+    def __init__(self, session: _Session, media: MediaPoolItem):
+        self._session = session
+        self._media = media
+        self._versions: Dict[str, Dict[str, Any]] = {"Version 1": {"cdl": {}}}
+        self._version = "Version 1"
+        self._props: Dict[str, Any] = {"SourceCroppingEnabled": False, "CropLeft": 0, "CropRight": 0, "CropTop": 0,
+                                       "CropBottom": 0, "CropRatio": "PHOTO_CROP_RATIO_AS_SHOT",
+                                       "CropLockAspectRatio": False, "SourceLooksEnabled": False,
+                                       "SourceLookType": "PHOTO_LOOK_DEFAULT", "ImageOrientation": 0,
+                                       "RotationAngle": 0.0}
+        self._comps: List[Dict[str, Any]] = []
+        self._effects: List[Effect] = []
+
+    @_live
+    def GetName(self):
+        return self._media._path and os.path.basename(self._media._path)
+
+    @_live
+    def GetUniqueId(self):
+        return str(abs(hash(("photo", self._media._path))))
+
+    @_live
+    def GetMediaPoolItem(self):
+        return self._media
+
+    # versions
+    @_live
+    def AddVersion(self, versionName):
+        if not versionName or versionName in self._versions:
+            return False
+        self._versions[versionName] = {"cdl": {}}  # assumption: a new version starts ungraded and is not loaded
+        return True
+
+    @_live
+    def LoadVersionByName(self, versionName):
+        if versionName not in self._versions:
+            return False
+        self._version = versionName
+        return True
+
+    @_live
+    def GetVersionNameList(self):
+        return list(self._versions)
+
+    @_live
+    def GetCurrentVersion(self):
+        return {"versionName": self._version, "versionType": 1}
+
+    # colour
+    @_live
+    def SetCDL(self, CDL):
+        cdl = CDL
+        if not isinstance(cdl, dict) or set(cdl) - {"NodeIndex", "Slope", "Offset", "Power", "Saturation"}:
+            return False
+        if str(cdl.get("NodeIndex")) != "1":
+            return False  # one node per photo here
+        for key in ("Slope", "Offset", "Power"):
+            if key in cdl and _triple(cdl[key]) is None:
+                return False
+        if "Saturation" in cdl:
+            try:
+                float(cdl["Saturation"])
+            except (TypeError, ValueError):
+                return False
+        self._versions[self._version]["cdl"] = {k: str(v) for k, v in cdl.items()}
+        return True
+
+    @_live
+    def GetCDL(self, nodeIndex):
+        return dict(self._versions[self._version]["cdl"]) if nodeIndex == 1 else {}
+
+    # properties (all validated before any is applied, as the README says)
+    @_live
+    def GetProperties(self):
+        return dict(self._props)
+
+    @_live
+    def SetProperties(self, properties):
+        if not isinstance(properties, dict) or set(properties) - PHOTO_PROPERTY_KEYS:
+            return False
+        for key in ("CropRatio", "SourceLookType"):
+            if key in properties and properties[key] not in PHOTO_CONSTANTS:
+                return False
+        width, height = (int(v) for v in self._media.GetClipProperty("Resolution").split("x"))
+        crop = {k: properties.get(k, self._props[k]) for k in ("CropLeft", "CropRight", "CropTop", "CropBottom")}
+        if any(not isinstance(v, (int, float)) or v < 0 for v in crop.values()):
+            return False
+        if crop["CropLeft"] + crop["CropRight"] >= width or crop["CropTop"] + crop["CropBottom"] >= height:
+            return False
+        self._props.update(properties)
+        return True
+
+    # Fusion compositions
+    @_live
+    def GetFusionCompCount(self):
+        return len(self._comps)
+
+    @_live
+    def GetFusionCompNameList(self):
+        return [c["name"] for c in self._comps]
+
+    @_live
+    def ImportFusionComp(self, path):
+        if not os.path.isfile(path) or not path.lower().endswith(".comp"):
+            return None
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        if "Composition" not in text or "Tools" not in text:
+            return None
+        comp = {"name": f"Composition {len(self._comps) + 1}", "path": path, "text": text}
+        self._comps.append(comp)
+        return _FusionComp()
+
+    @_live
+    def RenameFusionCompByName(self, oldName, newName):
+        comp = next((c for c in self._comps if c["name"] == oldName), None)
+        if comp is None or not newName or any(c["name"] == newName for c in self._comps):
+            return False
+        comp["name"] = newName
+        return True
+
+    # effects
+    @_live
+    def AddEffect(self, category, id):
+        info = next((e for e in PHOTO_EFFECTS if e["category"] == category and e["id"] == id), None)
+        if info is None:
+            return None
+        effect = Effect(self._session, info)
+        self._effects.append(effect)
+        return effect
+
+    @_live
+    def GetEffects(self, category):
+        return [e for e in self._effects if e._info["category"] == category]
+
+    # pictures
+    def _render(self, long_side: Optional[int] = None):
+        """The photo as its current version makes it: CDL, look, crop. Stand-in rendering with numpy/Pillow."""
+        import numpy as np
+        from PIL import Image, ImageOps
+
+        with Image.open(self._media._path) as img:
+            rgb = np.asarray(ImageOps.exif_transpose(img).convert("RGB"), dtype=np.float32) / 255.0
+        cdl = self._versions[self._version]["cdl"]
+        if cdl:
+            slope = np.array(_triple(cdl.get("Slope", "1 1 1")), np.float32)
+            offset = np.array(_triple(cdl.get("Offset", "0 0 0")), np.float32)
+            power = np.array(_triple(cdl.get("Power", "1 1 1")), np.float32)
+            rgb = np.clip(rgb * slope + offset, 0, 1) ** power
+            y = (rgb * np.array([0.2126, 0.7152, 0.0722], np.float32)).sum(axis=2, keepdims=True)
+            rgb = np.clip(y + float(cdl.get("Saturation", 1)) * (rgb - y), 0, 1)
+        if self._props.get("SourceLooksEnabled") and self._props.get("SourceLookType") == "PHOTO_LOOK_BW":
+            rgb = np.repeat((rgb * np.array([0.2126, 0.7152, 0.0722], np.float32)).sum(axis=2, keepdims=True), 3, 2)
+        if self._props.get("SourceCroppingEnabled"):
+            h, w = rgb.shape[:2]
+            p = self._props
+            rgb = rgb[int(p["CropTop"]):h - int(p["CropBottom"]), int(p["CropLeft"]):w - int(p["CropRight"])]
+        image = Image.fromarray((rgb * 255 + 0.5).astype(np.uint8))
+        if long_side and max(image.size) > long_side:
+            image.thumbnail((long_side, long_side))
+        return image
+
+    @_live
+    def ExportFrame(self, exportFrameOptions=None):
+        options = exportFrameOptions or {}
+        if options.get("outputType") != "file" or not options.get("filePath"):
+            return {"success": False, "error": "only file output is offered by the stand-in"}
+        path = options["filePath"]
+        ext = os.path.splitext(path)[1].lower()
+        if ext not in (".jpg", ".jpeg", ".png"):
+            return {"success": False, "error": f"unsupported extension {ext}"}
+        image = self._render(int(options.get("maxDimension") or 0) or None)
+        image.save(path, quality=int(options.get("quality") or 100)) if ext != ".png" else image.save(path)
+        return {"success": True, "width": image.size[0], "height": image.size[1]}
+
+
+class PhotoAlbum:
+    def __init__(self, session: _Session, name: str):
+        self._session = session
+        self._name = name
+        self._items: List[PhotoAlbumItem] = []
+
+    @_live
+    def GetName(self):
+        return self._name
+
+    @_live
+    def SetName(self, photoAlbumName):
+        if not photoAlbumName:
+            return False
+        self._name = photoAlbumName
+        return True
+
+    @_live
+    def GetPhotoList(self):
+        return list(self._items)
+
+    @_live
+    def GetCurrentItem(self):
+        return self._items[0] if self._items else None
+
+
 class MediaPool:
     def __init__(self, session: _Session, project: "Project"):
         self._session = session
@@ -442,6 +690,29 @@ class MediaPool:
                 self._current.clips.append(existing)
             result.append(existing)
         return result
+
+    @_live
+    def CreateEmptyPhotoAlbum(self, name):
+        return self._project._new_album(name, [])
+
+    @_live
+    def CreatePhotoAlbumFromPhotos(self, name, photos):
+        if not isinstance(photos, list) or any(not isinstance(p, MediaPoolItem) for p in photos):
+            return None
+        return self._project._new_album(name, photos)
+
+    @_live
+    def AddToPhotoAlbum(self, photos):
+        album = self._project._current_album
+        if album is None or not isinstance(photos, list):
+            return []
+        added = []
+        for media in photos:
+            if isinstance(media, MediaPoolItem) and all(i._media is not media for i in album._items):
+                item = PhotoAlbumItem(self._session, media)
+                album._items.append(item)
+                added.append(item)
+        return added
 
     @_live
     def CreateEmptyTimeline(self, name):
@@ -592,6 +863,52 @@ class Project:
         self._jobs: List[_RenderJob] = []
         self._job_counter = 0
         self._has_media = False
+        self._albums: List[PhotoAlbum] = []
+        self._current_album: Optional[PhotoAlbum] = None
+        self._photo_render: Dict[str, Any] = {}
+        self._photo_render_pending = False
+
+    def _new_album(self, name: str, photos: List[MediaPoolItem]) -> Optional[PhotoAlbum]:
+        if not name or any(a._name == name for a in self._albums):
+            return None
+        album = PhotoAlbum(self._session, name)
+        album._items = [PhotoAlbumItem(self._session, m) for m in photos]
+        self._albums.append(album)
+        self._current_album = album
+        return album
+
+    @_live
+    def GetPhotoAlbumCount(self):
+        return len(self._albums)
+
+    @_live
+    def GetPhotoAlbumByIndex(self, idx):
+        return self._albums[idx - 1] if isinstance(idx, int) and 1 <= idx <= len(self._albums) else None
+
+    @_live
+    def GetCurrentPhotoAlbum(self):
+        return self._current_album
+
+    @_live
+    def SetCurrentPhotoAlbum(self, photoAlbum):
+        if photoAlbum not in self._albums:
+            return False
+        self._current_album = photoAlbum
+        return True
+
+    @_live
+    def SetPhotoRenderSettings(self, settings):
+        if not isinstance(settings, dict) or set(settings) - PHOTO_RENDER_KEYS:
+            return False
+        for key in ("Format", "ScaleMode"):
+            if key in settings and settings[key] not in PHOTO_CONSTANTS:
+                return False
+        if settings.get("BitDepth") not in (None, 8, 16) or (
+                settings.get("Format") == "PHOTO_FORMAT_JPEG" and settings.get("BitDepth") == 16):
+            return False
+        self._photo_render.update(settings)
+        self._photo_render_pending = True  # assumption: the next AddRenderJob is for the current photo album
+        return True
 
     def _new_timeline(self, name: str, fps: Optional[float] = None) -> Optional[Timeline]:
         if not name or any(t._name == name for t in self._timelines):
@@ -665,6 +982,15 @@ class Project:
 
     @_live
     def AddRenderJob(self):
+        if self._photo_render_pending and self._current_album is not None:
+            if not self._photo_render.get("TargetDir"):
+                return ""
+            self._photo_render_pending = False
+            self._job_counter += 1
+            job = _RenderJob(f"job-{self._job_counter:04d}", dict(self._photo_render), "photo", "", None)
+            job.album = self._current_album
+            self._jobs.append(job)
+            return job.job_id
         if self._current_timeline is None or not self._render.get("TargetDir") or not self._render.get("CustomName"):
             return ""
         self._job_counter += 1
@@ -724,8 +1050,49 @@ class Project:
         return status
 
 
+def _start_photo_job(project: Project, job: _RenderJob) -> None:
+    """Write each photo of the album, as its current version makes it, numbered in album order."""
+    import numpy as np
+
+    settings = job.settings
+    target = settings["TargetDir"]
+    ext = {"PHOTO_FORMAT_JPEG": "jpg", "PHOTO_FORMAT_PNG": "png", "PHOTO_FORMAT_TIFF": "tif"}.get(
+        settings.get("Format", "PHOTO_FORMAT_JPEG"))
+    if ext is None:
+        job.status, job.error = "Failed", "format not offered by the stand-in"
+        return
+    os.makedirs(target, exist_ok=True)
+    prefix = job.album._name if settings.get("UsePhotoAlbumName") else settings.get("CustomName", "photo")
+    digits = int(settings.get("FilenameDigits", 3))
+    long_side = int(settings["ScaleLongSide"]) if settings.get("ScaleMode") == "PHOTO_SCALE_LONG_SIDE" else None
+    job.status = "Rendering"
+    for n, item in enumerate(job.album._items, start=1):
+        out = os.path.join(target, f"{prefix}_{n:0{digits}d}.{ext}")
+        if os.path.exists(out):
+            job.status, job.error = "Failed", "output exists"
+            return
+        image = item._render(None)
+        if long_side and max(image.size) != long_side:
+            scale = long_side / max(image.size)
+            image = image.resize((round(image.size[0] * scale), round(image.size[1] * scale)))
+        if ext == "jpg":
+            image.save(out, quality=int(settings.get("ManualQualityPercent", 90)))
+        elif int(settings.get("BitDepth", 8)) == 16:
+            import cv2
+
+            data = (np.asarray(image, dtype=np.float32) / 255 * 65535).astype(np.uint16)
+            cv2.imwrite(out, cv2.cvtColor(data, cv2.COLOR_RGB2BGR))
+        else:
+            image.save(out)
+        job.output = out
+    job.status, job.progress = "Complete", 100
+
+
 def _start_job(project: Project, job: _RenderJob) -> None:
     """Render the timeline's picture (V1) and the topmost enabled audio track with ffmpeg, in a thread."""
+    if job.format == "photo":
+        _start_photo_job(project, job)
+        return
     timeline = job.timeline
     fps = timeline._fps
     settings = job.settings
@@ -846,6 +1213,8 @@ class Resolve:
         self._session = _Session()
         self._version = list(version)
         self._pm = ProjectManager(self._session)
+        for name in PHOTO_CONSTANTS:  # Resolve's constants are attributes of the resolve object
+            setattr(self, name, name)
 
     @_live
     def GetVersion(self):
@@ -867,6 +1236,10 @@ class Resolve:
     @_live
     def GetMediaStorage(self):
         return None
+
+    @_live
+    def GetEffectsList(self, mediaType=None):
+        return [dict(e) for e in PHOTO_EFFECTS] if mediaType == "photo" else []
 
     # ── test controls, not part of Resolve ──
     def close(self) -> None:

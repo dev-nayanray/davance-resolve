@@ -118,13 +118,21 @@ def test_no_circular_dependencies():
 
 
 def test_pipeline_has_24_stages():
-    """The pipeline has exactly 24 stages."""
-    assert len(WorkflowStage) == 24
+    """The video pipeline has exactly 24 stages; photo projects (Phase 10) have their own 12."""
+    from app.workflow.stages import PHOTO_STAGES, VIDEO_STAGES
+
+    assert len(VIDEO_STAGES) == 24 and [int(s) for s in VIDEO_STAGES] == list(range(1, 25))
+    assert len(PHOTO_STAGES) == 12 and [int(s) for s in PHOTO_STAGES] == list(range(101, 113))
+    assert len(WorkflowStage) == 36
 
 
 def test_pipeline_has_7_approval_gates():
-    """The pipeline has exactly 7 approval gates."""
-    assert len(APPROVAL_GATES) == 7
+    """The video pipeline has exactly 7 approval gates; the photo pipeline 3 (plan, edit, final)."""
+    video = {g for g in APPROVAL_GATES if g < 100}
+    photo = {g for g in APPROVAL_GATES if g > 100}
+    assert len(video) == 7
+    assert photo == {WorkflowStage.PHOTO_PLAN_APPROVAL, WorkflowStage.PHOTO_EDIT_APPROVAL,
+                     WorkflowStage.PHOTO_FINAL_APPROVAL}
 
 
 # ─── 2. Specific stage validations ──────────────────────────────────────

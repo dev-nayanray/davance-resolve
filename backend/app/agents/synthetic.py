@@ -397,6 +397,14 @@ from app.agents.a08_real import A08Real
 from app.agents.a09_real import A09Real
 from app.agents.a10_real import A10Real
 from app.agents.a11_real import A11Real
+from app.agents.photo_agents import (
+    A13PhotoIntake,
+    A14PhotoRetouch,
+    A15PhotoColor,
+    A16PhotoComposite,
+    A17PhotoDesign,
+    A18PhotoQC,
+)
 
 SYNTHETIC_AGENTS = {
     "A01": A01Synthetic(),  # coordinator; Phase 7 may add an LLM
@@ -410,6 +418,12 @@ SYNTHETIC_AGENTS = {
     "A09": A09Real(),  # Phase 6: real (image gen + Pillow, 3 thumbnails)
     "A10": A10Real(),  # Phase 6: real (SEO package, source-cited keywords)
     "A11": A11Real(),  # Phase 6: real (platform packages + manual delivery)
+    "A13": A13PhotoIntake(),  # Phase 10: photo intake, metadata, measurements, plan
+    "A14": A14PhotoRetouch(),  # Phase 10: natural portrait retouching
+    "A15": A15PhotoColor(),  # Phase 10: RAW, exposure, white balance, looks
+    "A16": A16PhotoComposite(),  # Phase 10: masks, backgrounds, Fusion layers
+    "A17": A17PhotoDesign(),  # Phase 10: formats and text designs
+    "A18": A18PhotoQC(),  # Phase 10: photo QC on the exported files
 }
 
 

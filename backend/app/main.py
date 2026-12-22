@@ -31,6 +31,7 @@ from app.routers.research import library_router as research_library_router, rout
 from app.routers.plan import router as plan_router
 from app.routers.edit import router as edit_router
 from app.routers.finish import router as finish_router
+from app.routers.photos import router as photos_router
 from app.routers.review import router as review_router
 from app.routers.shots import agreement_router as shots_agreement_router, router as shots_router
 from app.routers.tasks import router as tasks_router, users_router
@@ -92,6 +93,7 @@ def create_app() -> FastAPI:
     app.include_router(edit_router)
     app.include_router(finish_router)
     app.include_router(review_router)
+    app.include_router(photos_router)
     app.include_router(plan_router)
     app.include_router(shots_agreement_router)
     app.include_router(agents_router)

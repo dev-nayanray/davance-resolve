@@ -253,6 +253,48 @@ class Probe:
             if not ok or not all(p.get("already_placed") for p in value.get("placed", [])):
                 _feature(self.report, "audio_placement", "FAIL", "repeating the audio command placed the sound twice")
 
+    def photo(self) -> None:
+        """Optional: the Photo page, on a copy of the test photo (the photo itself is only read)."""
+        photo = self.args.test_photo
+        if not photo:
+            _feature(self.report, "photo", "NOT_TESTED", "give --test-photo to check the Photo page")
+            return
+        stamp = datetime.now().strftime("%H%M%S")
+        album = f"Davance probe photos {stamp}"
+        steps = [
+            ("photo_album", {"album_name": album, "photos": [{"path": photo}]}),
+            ("photo_apply", {"album_name": album, "version": "probe", "recipes": [{
+                "file_path": photo, "cdl": {"NodeIndex": "1", "Slope": "1.05 1.0 0.95", "Offset": "0 0 0",
+                                            "Power": "1 1 1", "Saturation": "1.0"},
+                "properties": {"SourceLooksEnabled": True, "SourceLookType": "PHOTO_LOOK_WARM"}}]}),
+            ("photo_preview", {"file_path": photo, "output_path": str(self.work / f"photo_preview_{stamp}.jpg"),
+                               "max_dimension": 800}),
+        ]
+        for handler, payload in steps:
+            ok, value, error = self.run(handler, payload)
+            if not ok:
+                _feature(self.report, "photo", "FAIL", f"{handler}: {error or 'failed'}")
+                return
+        target = self.work / f"photo_export_{stamp}"
+        ok, started, error = self.run("photo_export", {"album_name": f"{album} export", "target_dir": str(target),
+                                                       "files": [photo], "settings": {"format": "jpeg", "quality": 90}})
+        if not ok:
+            _feature(self.report, "photo", "FAIL", f"photo_export: {error or 'failed'}")
+            return
+        deadline = time.monotonic() + self.args.render_timeout
+        status: Dict[str, Any] = {}
+        while time.monotonic() < deadline:
+            ok, status, error = self.run("photo_export_status", {"job_id": started["job_id"], "target_dir": str(target),
+                                                                 "files": [photo]})
+            if not ok or status.get("status") in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.5)
+        files = (status or {}).get("files") or []
+        if not ok or (status or {}).get("status") != "completed" or len(files) != 1 or os.path.getsize(files[0]) <= 0:
+            _feature(self.report, "photo", "FAIL", f"photo export ended {(status or {}).get('status')!r}: {error or ''}")
+            return
+        _feature(self.report, "photo", "PASS", f"album, version, preview and a {os.path.getsize(files[0])}-byte export")
+
     def _try_feature(self, name: str, handler: str, payload: Dict[str, Any], describe: Callable[[Any], str]) -> bool:
         ok, value, error = self.run(handler, payload)
         _feature(self.report, name, "PASS" if ok else "FAIL", describe(value) if ok else (error or "failed"))
@@ -297,6 +339,12 @@ class Probe:
             _check(self.report, "disposable_project", "FAIL", "--test-clip must name an existing clip of at least 5 seconds")
             return self.report
         self.args.test_clip = str(Path(self.args.test_clip).resolve())
+        if self.args.test_photo:
+            if not os.path.isfile(self.args.test_photo):
+                _feature(self.report, "photo", "FAIL", "--test-photo must name an existing photo")
+                self.args.test_photo = None
+            else:
+                self.args.test_photo = str(Path(self.args.test_photo).resolve())
         if not self.connect():
             return self.report
         pm = self.adapter._pm
@@ -305,6 +353,7 @@ class Probe:
         try:
             self.core()
             self.features()
+            self.photo()
             self.render()
             pm.SaveProject()
         except ProbeFailure as failure:
@@ -345,6 +394,7 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--test-clip", required=True, help="A clip of at least 5 seconds (it is only read).")
     parser.add_argument("--work-dir", default="davance_probe", help="Folder for the probe's files, backup and test renders.")
     parser.add_argument("--fps", type=int, default=24, help="Timeline frame rate for the throwaway project.")
+    parser.add_argument("--test-photo", default=None, help="Optional: a photo (it is only read) to check the Photo page.")
     parser.add_argument("--output", default="RESOLVE_API_VERIFIED.json", help="Written only when every required check passes.")
     parser.add_argument("--render-timeout", type=float, default=300.0, help="Seconds to wait for the test render.")
     args = parser.parse_args(argv)

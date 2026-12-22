@@ -56,6 +56,9 @@ from app.workflow.modes import (
 from app.workflow.stages import (
     APPROVAL_GATES,
     WorkflowStage,
+    final_stage,
+    first_stage,
+    pipeline_stages,
     stage_agents,
     stage_dependencies,
 )
@@ -85,6 +88,9 @@ APPROVAL_TYPE_BY_GATE: Dict[WorkflowStage, str] = {
     WorkflowStage.FINAL_RENDER_APPROVAL: "final_render",
     WorkflowStage.PACKAGE_APPROVAL: "package",
     WorkflowStage.PUBLISH_APPROVAL: "publish",
+    WorkflowStage.PHOTO_PLAN_APPROVAL: "photo_plan",
+    WorkflowStage.PHOTO_EDIT_APPROVAL: "photo_edit",
+    WorkflowStage.PHOTO_FINAL_APPROVAL: "photo_final",
 }
 
 
@@ -197,14 +203,14 @@ def create_project(
     db.add(project)
     db.flush()  # populate project.id is the UUID; relationships need the row to exist
 
-    # Create the first task: Project Intake (stage 1).
-    stage = WorkflowStage.PROJECT_INTAKE
+    # Create the first task: Project Intake (stage 1), or Photo Intake for a photo project.
+    stage = first_stage(project_type)
     task = Task(
         id=str(uuid.uuid4()),
         project_id=project_id,
         stage=int(stage),
         stage_name=stage.name,
-        agent_id="A01",
+        agent_id=stage_agents(stage)[0],
         status=TaskStatus.PENDING,
         idempotency_key=_idempotency_key(project_id, stage),
         input_version="initial",
@@ -1160,6 +1166,9 @@ def record_approval(
         "final_render": WorkflowStage.FINAL_RENDER_APPROVAL,
         "package": WorkflowStage.PACKAGE_APPROVAL,
         "publish": WorkflowStage.PUBLISH_APPROVAL,
+        "photo_plan": WorkflowStage.PHOTO_PLAN_APPROVAL,
+        "photo_edit": WorkflowStage.PHOTO_EDIT_APPROVAL,
+        "photo_final": WorkflowStage.PHOTO_FINAL_APPROVAL,
     }
     gate_stage = gate_stage_map.get(approval_type)
     if gate_stage is None:
@@ -1608,7 +1617,7 @@ def _refresh_project_status(db: Session, project: Project) -> None:
     latest_by_stage = {s: t for s, t in latest_by_stage.items() if t.status != TaskStatus.SUPERSEDED}
     latest = list(latest_by_stage.values())
     statuses = {t.status for t in latest}
-    final_delivery = latest_by_stage.get(int(WorkflowStage.FINAL_DELIVERY))
+    final_delivery = latest_by_stage.get(int(final_stage(project.type)))
     if final_delivery is not None and final_delivery.status in {
         TaskStatus.SUCCEEDED,
         TaskStatus.APPROVED,
@@ -1620,7 +1629,7 @@ def _refresh_project_status(db: Session, project: Project) -> None:
         project.status = ProjectStatus.NEEDS_REVIEW
     elif latest and all(
         t.status in {TaskStatus.SUCCEEDED, TaskStatus.APPROVED} for t in latest
-    ) and len(latest_by_stage) == len(WorkflowStage):
+    ) and len(latest_by_stage) == len(pipeline_stages(project.type)):
         project.status = ProjectStatus.COMPLETED
     elif any(t.status == TaskStatus.WAITING_APPROVAL for t in latest) and TaskStatus.RUNNING not in statuses:
         project.status = ProjectStatus.READY_FOR_APPROVAL
@@ -1640,6 +1649,13 @@ def _refresh_project_status(db: Session, project: Project) -> None:
             WorkflowStage.POST_RENDER_QC: ProjectStatus.QC,
             WorkflowStage.RENDER: ProjectStatus.EXPORTING,
             WorkflowStage.PUBLISHING_OR_MANUAL: ProjectStatus.PUBLISHED,
+            WorkflowStage.PHOTO_INTAKE: ProjectStatus.ANALYZING,
+            WorkflowStage.PHOTO_COLOR: ProjectStatus.COLOR,
+            WorkflowStage.PHOTO_RETOUCH: ProjectStatus.EDITING,
+            WorkflowStage.PHOTO_COMPOSITE: ProjectStatus.EDITING,
+            WorkflowStage.PHOTO_DESIGN: ProjectStatus.EDITING,
+            WorkflowStage.PHOTO_EXPORT: ProjectStatus.EXPORTING,
+            WorkflowStage.PHOTO_QC: ProjectStatus.QC,
         }
         # A recovered project must not keep showing the failure it recovered from.
         stopped = project.status in {ProjectStatus.FAILED, ProjectStatus.NEEDS_REVIEW}

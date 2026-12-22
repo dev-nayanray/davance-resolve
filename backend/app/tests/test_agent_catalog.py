@@ -32,7 +32,7 @@ def test_every_working_stage_has_exactly_one_responsible_component():
 
 
 def test_every_old_agent_id_is_mapped():
-    assert set(LEGACY_AGENTS) == {f"A{n:02d}" for n in range(1, 12)}
+    assert set(LEGACY_AGENTS) == {f"A{n:02d}" for n in (*range(1, 12), *range(13, 19))}
     assert {new for ids in LEGACY_AGENTS.values() for new in ids} <= set(COMPONENTS)
 
 

@@ -408,8 +408,10 @@ def test_probe_passes_on_the_stand_in_and_writes_the_verified_report(tmp_path, m
     from probe import verify_api
 
     output = tmp_path / "RESOLVE_API_VERIFIED.json"
+    photo = tmp_path / "probe_photo.jpg"  # Phase 10: the optional Photo page check gets a generated photo
+    _ffmpeg("-f", "lavfi", "-i", "testsrc=s=800x600:d=1", "-frames:v", "1", str(photo))
     code = verify_api.main(["--test-clip", media["a"], "--work-dir", str(tmp_path / "work"), "--fps", str(FPS),
-                            "--output", str(output)])
+                            "--output", str(output), "--test-photo", str(photo)])
     assert code == 0
     report = json.loads(output.read_text(encoding="utf-8"))
     assert ad.validate_verified_report(report) == []

@@ -1022,6 +1022,65 @@ export interface FinishOverview {
   choices: { music_mood: string[]; voice_provider: string[]; burn_subtitles: string[] };
 }
 
+// ─── Photos (Agents 13–18) ─────────────────────────────────────
+
+export type PhotoGateName = "plan" | "edit" | "final";
+export type PhotoImage = { step: string; url: string | null; src: string | null; reasons?: string[] };
+export type PhotoManualStep = { photo?: string; file?: string; step: string; how?: string; from: string };
+export type PhotoRow = {
+  photo: string;
+  file: string;
+  raw: boolean | null;
+  verdict: string | null;
+  kept: boolean | null;
+  problems: string[];
+  needs: string[];
+  duplicate_of: string | null;
+  metadata: Record<string, any>;
+  measured: {
+    sharpness: number | null;
+    exposure_median: number | null;
+    suggested_stops: number | null;
+    cast: string | null;
+    noise: number | null;
+    faces: number | null;
+  } | null;
+  previews: PhotoImage[];
+  designs: { format: string; label?: string; size?: number[]; url: string | null; src: string | null }[];
+  choices: Record<string, any>;
+  manual_steps: PhotoManualStep[];
+  qc: { file: string; kind: string; verdict: string }[];
+};
+export type PhotoGate = {
+  status: string | null;
+  waiting: boolean;
+  approved: boolean;
+  artifact_ref: string | null;
+  artifact_version: string | null;
+  redo_steps: string[];
+  decisions: { decision: string; comments: string | null; version: string; decided_at: string | null }[];
+};
+export type PhotosOverview = {
+  project_id: string;
+  steps: { stage: number; name: string; is_decision: boolean; status: string; version: string | null; summary: string | null; error: string | null; hold: string | null }[];
+  photos: PhotoRow[];
+  project_choices: Record<string, any>;
+  manual_steps: PhotoManualStep[];
+  engine: string | null;
+  notes: string[];
+  gates: Record<PhotoGateName, PhotoGate>;
+  export: {
+    files: { file: string; kind: string | null; format: string | null; width: number | null; height: number | null; url: string | null; src: string | null }[];
+    settings: Record<string, any> | null;
+    skipped: any[];
+  };
+  qc: { status: string | null; counts: Record<string, number> | null; originals: { photo: string; unchanged: boolean }[] | null; summary: string | null };
+  delivery: { allowed: boolean; why: string | null };
+  history: { photo: string; field: string; value: any; cleared: boolean; note: string | null; changed_by: number | null; changed_at: string }[];
+  options: { fields: Record<string, string>; formats: Record<string, string>; looks: Record<string, string>; export_formats: string[] };
+  you: { role: string; can_change: boolean; can_decide: boolean };
+};
+
 export const api = {
   login,
   me: () => apiFetch<{ id: number; email: string; role: string }>("/auth/me"),
@@ -1166,6 +1225,17 @@ export const api = {
     apiFetch<any>(`/projects/${projectId}/review/decision`, { method: "POST", body: JSON.stringify({ gate, decision, comment }) }),
   comparePackages: (projectId: string, a: string, b: string) =>
     apiFetch<PackageComparison>(`/projects/${projectId}/review/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`),
+  // ─── Photos ───────────────────────────────────────────────────
+  photos: (projectId: string) => apiFetch<PhotosOverview>(`/projects/${projectId}/photos`),
+  setPhotoChoices: (projectId: string, photo: string, changes: Record<string, any>, note?: string) =>
+    apiFetch<any>(`/projects/${projectId}/photos/choices`, { method: "PUT", body: JSON.stringify({ photo, changes, note }) }),
+  photoRevision: (projectId: string, gate: PhotoGateName, comment: string, redo?: string) =>
+    apiFetch<any>(`/projects/${projectId}/photos/revision`, { method: "POST", body: JSON.stringify({ gate, comment, redo }) }),
+  decidePhotos: (projectId: string, gate: PhotoGateName, decision: "APPROVE" | "REJECT", comment = "") =>
+    apiFetch<any>(`/projects/${projectId}/photos/decision`, { method: "POST", body: JSON.stringify({ gate, decision, comment }) }),
+  /** A file link from the photos overview (`url`): the API checks access on each request. */
+  downloadPhotoFile: (url: string, name: string) => download(url, name),
+  downloadPhotoDelivery: (projectId: string) => download(`/projects/${projectId}/photos/download`, "photos.zip"),
   // ─── Finish ───────────────────────────────────────────────────
   finish: (projectId: string) => apiFetch<FinishOverview>(`/projects/${projectId}/finish`),
   setFinishSettings: (projectId: string, settings: FinishSettings) =>

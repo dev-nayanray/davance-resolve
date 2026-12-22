@@ -225,8 +225,10 @@ def test_no_mode_can_approve_rights_render_package_or_publishing(db, project):
     rights = _latest(db, project.id, WorkflowStage.FINAL_RIGHTS_REVIEW)
     assert rights.status == TaskStatus.SUCCEEDED
     assert _latest(db, project.id, WorkflowStage.RENDER) is None
+    # Every gate is either owner-only or a creative gate that AUTO may pass (Phase 10 adds the photo plan and edit).
     assert OWNER_ONLY_GATES | {
-        WorkflowStage.EDITING_PLAN_APPROVAL, WorkflowStage.COLOR_APPROVAL, WorkflowStage.AUDIO_APPROVAL
+        WorkflowStage.EDITING_PLAN_APPROVAL, WorkflowStage.COLOR_APPROVAL, WorkflowStage.AUDIO_APPROVAL,
+        WorkflowStage.PHOTO_PLAN_APPROVAL, WorkflowStage.PHOTO_EDIT_APPROVAL,
     } == set(APPROVAL_GATES)
 
 

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class SourcedValue(BaseModel):
@@ -305,6 +305,43 @@ class A11Output(_BaseAgentOutput):
 
 # ─── Registry ───────────────────────────────────────────────────────────────
 
+# ─── Phase 10: the photo agents (13-18) ───────────────────────────────────
+
+
+class PhotoAgentOutput(_BaseAgentOutput):
+    """Every photo agent says which engine did the work, what it did per photo, and what is left for a person."""
+
+    model_config = ConfigDict(extra="allow")
+    engine: str = Field(description="local or resolve")
+    photos: List[Dict[str, Any]] = Field(default_factory=list)
+    notes: List[str] = Field(default_factory=list)
+    manual_steps: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class A13Output(PhotoAgentOutput):
+    agent_id: str = "A13"
+
+
+class A14Output(PhotoAgentOutput):
+    agent_id: str = "A14"
+
+
+class A15Output(PhotoAgentOutput):
+    agent_id: str = "A15"
+
+
+class A16Output(PhotoAgentOutput):
+    agent_id: str = "A16"
+
+
+class A17Output(PhotoAgentOutput):
+    agent_id: str = "A17"
+
+
+class A18Output(PhotoAgentOutput):
+    agent_id: str = "A18"
+
+
 AGENT_OUTPUT_MODELS = {
     "A01": A01Output,
     "A02": A02Output,
@@ -317,4 +354,10 @@ AGENT_OUTPUT_MODELS = {
     "A09": A09Output,
     "A10": A10Output,
     "A11": A11Output,
+    "A13": A13Output,
+    "A14": A14Output,
+    "A15": A15Output,
+    "A16": A16Output,
+    "A17": A17Output,
+    "A18": A18Output,
 }

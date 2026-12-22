@@ -17,7 +17,7 @@ from app.db.models import AgentOutput, Approval, ApprovalDecision, Project, Task
 from app.workflow import machine
 from app.workflow.modes import OperatingMode
 from app.workflow.qc_status import task_work_status
-from app.workflow.stages import WorkflowStage
+from app.workflow.stages import WorkflowStage, pipeline_stages
 from app.workflow.states import ProjectStatus, TaskStatus
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -266,7 +266,7 @@ def resume_project(project_id: str, user: CurrentUser = Depends(require_owner), 
 
 
 class RestartRequest(BaseModel):
-    stage: int = Field(ge=1, le=24)
+    stage: int = Field(ge=1, le=max(WorkflowStage), description="a stage of the project's own pipeline")
     reason: str = Field(min_length=1, max_length=500)
 
 
@@ -281,6 +281,8 @@ def restart_project(
     project = db.get(Project, project_id)
     if project is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found")
+    if req.stage not in {int(s) for s in pipeline_stages(project.type)}:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"stage {req.stage} is not a step of this project")
     try:
         machine.restart_from_stage(db, project_id, WorkflowStage(req.stage), by=str(user.id), reason=req.reason)
     except ValueError as exc:

@@ -1,0 +1,44 @@
+B1. Owner opens Photos from the project page; the plan waits
+  ok   the plan decision is waiting
+  ok   the blurred photo is marked reject
+  ok   every preview image shows (6/6)
+  ok   the delivery ZIP is locked
+B2. Editor makes choices; cannot decide
+  ok   the editor has no decision buttons
+  ok   an invalid choice is refused with the reason: crop must be a ratio such as 4:5, or 'none'
+B3. Owner asks for a revision of the plan; then approves it
+  state: READY_FOR_APPROVAL PHOTO_PLAN_APPROVAL CHANGES_REQUESTED 
+  state: READY_FOR_APPROVAL PHOTO_EDIT_APPROVAL WAITING_APPROVAL 
+  ok   the edit waits for the owner
+  ok   previews after each step
+  ok   the chosen design was made
+  ok   every preview image shows (11/11)
+B4. Owner approves the edit; export and QC run; files stay locked for others
+  state: READY_FOR_APPROVAL PHOTO_FINAL_APPROVAL WAITING_APPROVAL 
+  ok   the final approval waits for the owner
+  ok   QC: PASS {'fail': 0, 'pass': 10, 'check': 0}
+  ok   QC: originals unchanged
+  ok   viewer: exported files locked
+  ok   viewer: ZIP locked
+  ok   owner: ZIP does not exist before the final approval
+B5. Owner rejects the final files; then the export runs again
+  ok   the ZIP stays locked after the rejection
+  ok   the owner restarts the export (200)
+  state: READY_FOR_APPROVAL PHOTO_FINAL_APPROVAL SUPERSEDED 
+B6. Owner gives the final approval (TEST, throwaway database); the ZIP unlocks
+  state: COMPLETED PHOTO_DELIVERY SUCCEEDED 
+  ok   the ZIP is unlocked
+  ok   the ZIP: 12 files
+  ok   the rejected photo is not delivered
+B7. Viewer: no controls; the ZIP downloads
+  ok   the viewer has no change or decision controls
+  ok   the viewer can download the approved ZIP
+B8. Phone layout
+  ok   phone: every image shows (11/11)
+  ok   phone: no table cell squeezed below 40px (0)
+  ok   no sideways scrolling on a phone (page 390px)
+B9. Originals unchanged
+  ok   all 6 originals have the same SHA-256 as before
+
+problems in the browser: 0
+FAILED CHECKS: 0

@@ -20,7 +20,7 @@ router = APIRouter(prefix="/approvals", tags=["approvals"])
 
 class ApprovalRequest(BaseModel):
     project_id: str
-    approval_type: str = Field(description="editing_plan|color_grade|audio_mix|final_rights_review|final_render|package|publish")
+    approval_type: str = Field(description="editing_plan|color_grade|audio_mix|final_rights_review|final_render|package|publish|photo_plan|photo_edit|photo_final")
     artifact_ref: str = Field(description="e.g. 'agent_outputs:42'")
     artifact_version: str = Field(description="exact version being approved")
     decision: str = Field(description="APPROVE|REQUEST_CHANGES|REJECT")
