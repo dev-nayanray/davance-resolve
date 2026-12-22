@@ -1,0 +1,9 @@
+# Phase 1 code on database rolled back to 0005
+code=phase1-ad4e709 projects listed=20 opened=20
+tasks/approvals pending: 200
+# Phase 1 code on database at 0006 (new columns present)
+code=phase1-ad4e709 projects listed=20 opened=20
+tasks/approvals pending: 200
+# Phase 2 code on database at 0006
+code=phase2-working-tree projects listed=20 opened=20
+tasks/approvals pending: 200

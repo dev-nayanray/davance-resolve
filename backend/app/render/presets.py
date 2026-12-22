@@ -141,26 +141,17 @@ def make_filename(project_slug: str, version: int, preset_name: str) -> str:
 
 
 def render_settings(preset: RenderPreset) -> Dict[str, Any]:
-    """Build the render-settings dict for the Resolve Controller.
+    """What the controller needs to set up a Resolve render job for this preset.
 
-    The controller passes this to `Project.AddRenderJob(settings)` (verified
-    on-station). The dict uses Resolve's documented settings keys.
-    For the dev/test mock renderer, the same dict is mapped to ffmpeg args.
+    FormatWidth, FormatHeight and FrameRate are Resolve SetRenderSettings keys.
+    VideoCodec is not: the controller uses it to pick the codec with
+    SetCurrentRenderFormatAndCodec, and takes the container (mp4/mov), the
+    folder and the file name from the output path. The whole timeline is
+    rendered (SelectAllFrames).
     """
     return {
-        "MarkIn": 0,
-        "MarkOut": 0,  # 0 = render the whole timeline
-        "TargetDir": "",  # filled in by the dispatcher
-        "CustomName": "",  # filled in by the dispatcher
-        "Filename": "",  # full path; filled in by the dispatcher
         "VideoCodec": preset.video_codec,
-        "AudioCodec": preset.audio_codec,
-        "Width": preset.width,
-        "Height": preset.height,
-        "FrameRate": preset.fps,
-        "VideoBitrate": preset.video_bitrate,
-        "AudioBitrate": preset.audio_bitrate,
         "FormatWidth": preset.width,
         "FormatHeight": preset.height,
-        "PresetName": preset.name,
+        "FrameRate": preset.fps,
     }

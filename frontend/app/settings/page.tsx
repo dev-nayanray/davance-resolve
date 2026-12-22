@@ -65,7 +65,7 @@ export default function SettingsPage() {
             <div className="flex justify-between"><span className="text-slate-400">Workflow Stages</span><span className="text-slate-100">24</span></div>
             <div className="flex justify-between"><span className="text-slate-400">Approval Gates</span><span className="text-slate-100">7</span></div>
             <div className="flex justify-between"><span className="text-slate-400">Agent Registry</span><span className="text-slate-100">18 agents, 11 workers</span></div>
-            <div className="flex justify-between"><span className="text-slate-400">Resolve Commands</span><span className="text-slate-100">20 (no delete)</span></div>
+            <div className="flex justify-between"><span className="text-slate-400">Resolve Commands</span><span className="text-slate-100">24 (no delete)</span></div>
             <div className="flex justify-between"><span className="text-slate-400">Render Presets</span><span className="text-slate-100">3 + custom</span></div>
             <div className="flex justify-between"><span className="text-slate-400">Post-render QC Checks</span><span className="text-slate-100">13</span></div>
           </div>

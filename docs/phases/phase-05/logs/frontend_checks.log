@@ -1,0 +1,34 @@
+> eslint .
+
+> tsc --noEmit
+
+  Finalizing page optimization ...
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├ ○ /agents
+├ ƒ /agents/[id]
+├ ○ /approvals
+├ ○ /costs
+├ ○ /dashboard
+├ ○ /errors
+├ ○ /icon.svg
+├ ○ /library
+├ ○ /login
+├ ƒ /projects/[id]
+├ ƒ /projects/[id]/assets
+├ ƒ /projects/[id]/publishing
+├ ƒ /projects/[id]/qc
+├ ƒ /projects/[id]/research
+├ ƒ /projects/[id]/resolve
+├ ƒ /projects/[id]/workspace
+├ ○ /projects/new
+├ ○ /settings
+├ ○ /tasks
+└ ƒ /tasks/[id]
+
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+

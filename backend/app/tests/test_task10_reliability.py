@@ -531,6 +531,14 @@ class FakeResolveClient:
         return ResolveResult(command_id=command_id, ok=True, value={})
 
 
+@pytest.fixture
+def no_conform(monkeypatch):
+    """These tests cover the render protocol; the conform step has its own tests (test_resolve_conform.py)."""
+    from app.resolve import conform
+
+    monkeypatch.setattr(conform, "build_conform_plan", lambda *args, **kwargs: conform.ConformPlan())
+
+
 def _render_ready_task(db, tmp_path, slug):
     _, project, root, asset, outputs, fixture_render = _full_upstream(db, tmp_path, slug=slug)
     # Remove fixture completed render so dispatch allocates v1 in exports.
@@ -547,7 +555,7 @@ def _render_ready_task(db, tmp_path, slug):
     return project, root, task
 
 
-def test_production_render_waits_for_ack_status_and_verifies_file(db, tmp_path, monkeypatch):
+def test_production_render_waits_for_ack_status_and_verifies_file(db, tmp_path, monkeypatch, no_conform):
     project, root, task = _render_ready_task(db, tmp_path, "task10-render")
     fake = FakeResolveClient(statuses=["rendering", "completed"])
     with _settings(
@@ -577,7 +585,7 @@ def test_production_render_waits_for_ack_status_and_verifies_file(db, tmp_path, 
     ]
 
 
-def test_production_render_recovers_from_status_disconnect(db, tmp_path):
+def test_production_render_recovers_from_status_disconnect(db, tmp_path, no_conform):
     project, root, task = _render_ready_task(db, tmp_path, "task10-disconnect")
     fake = FakeResolveClient(statuses=["completed"], status_timeouts=1)
     with _settings(
@@ -594,7 +602,7 @@ def test_production_render_recovers_from_status_disconnect(db, tmp_path):
     assert [name for name, _, _ in fake.commands].count("render_add_job") == 1
 
 
-def test_production_render_timeout_never_completes(db, tmp_path):
+def test_production_render_timeout_never_completes(db, tmp_path, no_conform):
     project, root, task = _render_ready_task(db, tmp_path, "task10-timeout")
     fake = FakeResolveClient(statuses=["rendering"] * 20)
     with _settings(

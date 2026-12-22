@@ -1,0 +1,52 @@
+[32m2026-12-21 23:38:36.870 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m144[0m - [1mResolve Controller editing-computer-standin starting (backend=http://127.0.0.1:8000)[0m
+[32m2026-12-21 23:38:36.870 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m145[0m - [1mverified path: <scratch>/p4/probe_live/RESOLVE_API_VERIFIED.json[0m
+[32m2026-12-21 23:38:36.870 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m146[0m - [1marchive folder: <scratch>/p4/archive[0m
+[32m2026-12-21 23:38:36.870 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_load_verified[0m:[36m213[0m - [1mprobe report accepted for Resolve 20.2.3[0m
+[32m2026-12-21 23:38:36.873 +06:00[0m | [33m[1mWARNING [0m | [36mcontroller.adapter[0m:[36mconnect[0m:[36m284[0m - [33m[1mconnected to the test stand-in, NOT to DaVinci Resolve[0m
+[32m2026-12-21 23:38:36.873 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36mconnect[0m:[36m285[0m - [1mconnected to DaVinci Resolve Studio STAND-IN (not real Resolve) 20.2.3[0m
+[32m2026-12-21 23:38:36.873 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m173[0m - [1mconnected to Resolve 20.2.3[0m
+[32m2026-12-21 23:39:11.699 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting open_project (id=d97e5fde)[0m
+[32m2026-12-21 23:39:11.716 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=ProjectManager.CreateProject[0m
+[32m2026-12-21 23:39:12.728 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting import_media (id=fc9737c5)[0m
+[32m2026-12-21 23:39:12.729 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-conform-233902_20261221_233912_fc9737c5.drp[0m
+[32m2026-12-21 23:39:12.834 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=MediaPool.ImportMedia[0m
+[32m2026-12-21 23:39:13.861 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting import_otio (id=c9301943)[0m
+[32m2026-12-21 23:39:13.862 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-conform-233902_20261221_233913_c9301943.drp[0m
+[32m2026-12-21 23:39:13.878 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=MediaPool.ImportTimelineFromFile[0m
+[32m2026-12-21 23:39:14.916 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting save_project (id=8cfbca2e)[0m
+[32m2026-12-21 23:39:14.917 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-conform-233902_20261221_233914_8cfbca2e.drp[0m
+[32m2026-12-21 23:39:14.933 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=ProjectManager.SaveProject[0m
+[32m2026-12-21 23:39:25.691 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting apply_grade (id=80269a33)[0m
+[32m2026-12-21 23:39:25.693 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-conform-233902_20261221_233925_80269a33.drp[0m
+[32m2026-12-21 23:39:25.709 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=TimelineItem.SetCDL[0m
+[32m2026-12-21 23:39:26.729 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting insert_title (id=99d99512)[0m
+[32m2026-12-21 23:39:26.730 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-conform-233902_20261221_233926_99d99512.drp[0m
+[32m2026-12-21 23:39:26.747 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=Timeline.InsertFusionTitleIntoTimeline[0m
+[32m2026-12-21 23:39:27.254 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting place_audio (id=0995892f)[0m
+[32m2026-12-21 23:39:27.255 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-conform-233902_20261221_233927_0995892f.drp[0m
+[32m2026-12-21 23:39:27.411 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=MediaPool.AppendToTimeline[0m
+[32m2026-12-21 23:39:28.434 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting add_markers (id=06bacb76)[0m
+[32m2026-12-21 23:39:28.435 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-conform-233902_20261221_233928_06bacb76.drp[0m
+[32m2026-12-21 23:39:28.440 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=Timeline.AddMarker[0m
+[32m2026-12-21 23:39:32.000 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting apply_grade (id=b2a338c1)[0m
+[32m2026-12-21 23:39:32.002 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-conform-233902_20261221_233932_b2a338c1.drp[0m
+[32m2026-12-21 23:39:32.018 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=TimelineItem.SetCDL[0m
+[32m2026-12-21 23:39:32.525 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting insert_title (id=3d2be92f)[0m
+[32m2026-12-21 23:39:32.525 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-conform-233902_20261221_233932_3d2be92f.drp[0m
+[32m2026-12-21 23:39:32.530 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=Timeline.InsertFusionTitleIntoTimeline[0m
+[32m2026-12-21 23:39:33.541 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting place_audio (id=91b47141)[0m
+[32m2026-12-21 23:39:33.543 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-conform-233902_20261221_233933_91b47141.drp[0m
+[32m2026-12-21 23:39:33.559 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=MediaPool.AppendToTimeline[0m
+[32m2026-12-21 23:39:34.583 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting add_markers (id=fbf0536e)[0m
+[32m2026-12-21 23:39:34.584 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-conform-233902_20261221_233934_fbf0536e.drp[0m
+[32m2026-12-21 23:39:34.598 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=Timeline.AddMarker[0m
+[32m2026-12-21 23:39:35.628 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting render_add_job (id=2b9106fa)[0m
+[32m2026-12-21 23:39:35.629 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-conform-233902_20261221_233935_2b9106fa.drp[0m
+[32m2026-12-21 23:39:35.635 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=Project.AddRenderJob[0m
+[32m2026-12-21 23:39:36.656 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting render_start (id=bbfb0059)[0m
+[32m2026-12-21 23:39:36.657 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-conform-233902_20261221_233936_bbfb0059.drp[0m
+[32m2026-12-21 23:39:36.662 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=Project.StartRendering[0m
+[32m2026-12-21 23:39:37.695 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting render_status (id=10301fad)[0m
+[32m2026-12-21 23:39:37.709 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=Project.GetRenderJobStatus[0m
+[32m2026-12-21 23:39:39.758 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting render_status (id=98f78691)[0m
+[32m2026-12-21 23:39:39.773 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=Project.GetRenderJobStatus[0m

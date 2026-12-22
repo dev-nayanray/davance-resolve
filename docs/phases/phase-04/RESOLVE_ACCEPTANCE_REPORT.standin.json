@@ -1,0 +1,131 @@
+{
+  "schema_version": 2,
+  "status": "PASS",
+  "generated_at": "2026-12-21T17:38:35.373387+00:00",
+  "workstation": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python_version": "3.12.8"
+  },
+  "resolve": {
+    "version": "20.2.3.6",
+    "version_fields": [
+      20,
+      2,
+      3
+    ],
+    "edition": "DaVinci Resolve Studio STAND-IN (not real Resolve)",
+    "studio": true
+  },
+  "checks": [
+    {
+      "name": "disposable_project",
+      "status": "PASS",
+      "detail": "DavanceProbe_20261221_233835",
+      "evidence": null
+    },
+    {
+      "name": "drp_backup",
+      "status": "PASS",
+      "detail": "DavanceProbe_20261221_233835_20261221_233835_probe000.drp",
+      "evidence": {
+        "size": 108
+      }
+    },
+    {
+      "name": "marker",
+      "status": "PASS",
+      "detail": "added, read back, and a repeat left one marker",
+      "evidence": null
+    },
+    {
+      "name": "media_import",
+      "status": "PASS",
+      "detail": "1 clip(s)",
+      "evidence": null
+    },
+    {
+      "name": "otio_timeline_import",
+      "status": "PASS",
+      "detail": "2 cuts on V1, 2 on A1, source in-points read back",
+      "evidence": null
+    },
+    {
+      "name": "project_save",
+      "status": "PASS",
+      "detail": "saved",
+      "evidence": null
+    },
+    {
+      "name": "project_settings",
+      "status": "PASS",
+      "detail": "timelineFrameRate=30, timelineResolutionWidth=1280, timelineResolutionHeight=720",
+      "evidence": null
+    },
+    {
+      "name": "python_compatibility",
+      "status": "PASS",
+      "detail": "Python 3.12.8",
+      "evidence": null
+    },
+    {
+      "name": "render_cancel",
+      "status": "PASS",
+      "detail": "stopped; Resolve reports 'cancelled'",
+      "evidence": null
+    },
+    {
+      "name": "render_queue",
+      "status": "PASS",
+      "detail": "job finished, 755309 bytes",
+      "evidence": {
+        "output": "probe_233835.mp4",
+        "size": 755309
+      }
+    },
+    {
+      "name": "resolve_connection",
+      "status": "PASS",
+      "detail": "connected",
+      "evidence": null
+    },
+    {
+      "name": "resolve_import",
+      "status": "PASS",
+      "detail": "DaVinciResolveScript imported",
+      "evidence": null
+    },
+    {
+      "name": "resolve_studio",
+      "status": "PASS",
+      "detail": "'DaVinci Resolve Studio STAND-IN (not real Resolve)'",
+      "evidence": null
+    },
+    {
+      "name": "resolve_version",
+      "status": "PASS",
+      "detail": "20.2.3.6 (needs 20 or later)",
+      "evidence": null
+    }
+  ],
+  "features": {
+    "audio_placement": {
+      "status": "PASS",
+      "detail": "2 cut(s) on A2"
+    },
+    "cdl": {
+      "status": "PASS",
+      "detail": "CDL set on 2 cut(s)"
+    },
+    "fusion_title": {
+      "status": "PASS",
+      "detail": "Text+ at the start reads 'Davance probe'"
+    },
+    "lut": {
+      "status": "PASS",
+      "detail": "LUT set on 2 cut(s)"
+    }
+  },
+  "previous_project_was_open": false,
+  "disposable_project": "DavanceProbe_20261221_233835",
+  "validation_errors": []
+}

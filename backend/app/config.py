@@ -58,6 +58,20 @@ class Settings(BaseSettings):
     LLM_PROVIDER: str = "mock"
     LLM_MODEL: str = "mock-1"
     LLM_API_KEY: str = ""  # never logged
+    # Spending limit for a real AI provider, in US dollars per calendar month (UTC).
+    # A real provider will not start while this is 0: you set the limit, not the code.
+    AI_MONTHLY_LIMIT_USD: float = 0.0
+    # Prices per million tokens, for a model the built-in price list does not know.
+    # Without a price the limit cannot be enforced, so the provider will not start.
+    LLM_PRICE_INPUT_PER_MTOK: float = 0.0
+    LLM_PRICE_OUTPUT_PER_MTOK: float = 0.0
+
+    # ── Research ────────────────────────────────────────────────────────
+    # Fetching from Wikipedia is free and needs no key, but it is an outside call: off until you switch it on.
+    RESEARCH_WIKIPEDIA_ENABLED: bool = False
+    RESEARCH_WIKIPEDIA_LANGUAGE: str = "en"
+    # A research report still RUNNING after this many seconds is handed to the next worker.
+    RESEARCH_RUN_TIMEOUT_SECONDS: float = 900.0
 
     # ── Resolve Controller (editing workstation) ───────────────────────
     CONTROLLER_SERVICE_TOKEN: str = "change-me-to-a-long-random-string"

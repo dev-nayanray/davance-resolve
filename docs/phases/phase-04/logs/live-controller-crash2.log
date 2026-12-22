@@ -1,0 +1,73 @@
+[32m2026-12-21 23:41:20.645 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m144[0m - [1mResolve Controller editing-computer-standin starting (backend=http://127.0.0.1:8000)[0m
+[32m2026-12-21 23:41:20.645 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m145[0m - [1mverified path: <scratch>/p4/probe_live/RESOLVE_API_VERIFIED.json[0m
+[32m2026-12-21 23:41:20.645 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m146[0m - [1marchive folder: <scratch>/p4/archive[0m
+[32m2026-12-21 23:41:20.645 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_load_verified[0m:[36m213[0m - [1mprobe report accepted for Resolve 20.2.3[0m
+[32m2026-12-21 23:41:20.647 +06:00[0m | [33m[1mWARNING [0m | [36mcontroller.adapter[0m:[36mconnect[0m:[36m284[0m - [33m[1mconnected to the test stand-in, NOT to DaVinci Resolve[0m
+[32m2026-12-21 23:41:20.647 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36mconnect[0m:[36m285[0m - [1mconnected to DaVinci Resolve Studio STAND-IN (not real Resolve) 20.2.3[0m
+[32m2026-12-21 23:41:20.647 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m173[0m - [1mconnected to Resolve 20.2.3[0m
+[32m2026-12-21 23:41:35.958 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting open_project (id=adafb400)[0m
+[32m2026-12-21 23:41:35.974 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=ProjectManager.CreateProject[0m
+[32m2026-12-21 23:41:36.987 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting import_media (id=f445dd8a)[0m
+[32m2026-12-21 23:41:36.987 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-crash-234127_20261221_234136_f445dd8a.drp[0m
+[32m2026-12-21 23:41:37.095 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=MediaPool.ImportMedia[0m
+[32m2026-12-21 23:41:38.170 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting import_otio (id=1a608f37)[0m
+[32m2026-12-21 23:41:38.172 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-crash-234127_20261221_234138_1a608f37.drp[0m
+[32m2026-12-21 23:41:38.188 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=MediaPool.ImportTimelineFromFile[0m
+[32m2026-12-21 23:41:39.261 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting save_project (id=60aa50a7)[0m
+[32m2026-12-21 23:41:39.262 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-crash-234127_20261221_234139_60aa50a7.drp[0m
+[32m2026-12-21 23:41:39.270 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=ProjectManager.SaveProject[0m
+[32m2026-12-21 23:41:48.928 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting apply_grade (id=9c4d9123)[0m
+[32m2026-12-21 23:41:48.929 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-crash-234127_20261221_234148_9c4d9123.drp[0m
+[32m2026-12-21 23:41:48.946 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=TimelineItem.SetCDL[0m
+[32m2026-12-21 23:41:49.454 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting insert_title (id=861be9d5)[0m
+[32m2026-12-21 23:41:49.454 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-crash-234127_20261221_234149_861be9d5.drp[0m
+[32m2026-12-21 23:41:49.459 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=Timeline.InsertFusionTitleIntoTimeline[0m
+[32m2026-12-21 23:41:50.481 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting place_audio (id=908cf0ee)[0m
+[32m2026-12-21 23:41:50.481 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-crash-234127_20261221_234150_908cf0ee.drp[0m
+[32m2026-12-21 23:41:50.648 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=MediaPool.AppendToTimeline[0m
+[32m2026-12-21 23:41:51.758 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting add_markers (id=29314f2f)[0m
+[32m2026-12-21 23:41:51.758 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-crash-234127_20261221_234151_29314f2f.drp[0m
+[32m2026-12-21 23:41:51.774 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=Timeline.AddMarker[0m
+[32m2026-12-21 23:41:54.804 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting apply_grade (id=6b6bafd1)[0m
+[32m2026-12-21 23:41:54.805 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-crash-234127_20261221_234154_6b6bafd1.drp[0m
+[32m2026-12-21 23:41:54.811 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=TimelineItem.SetCDL[0m
+[32m2026-12-21 23:41:55.822 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting insert_title (id=36923d23)[0m
+[32m2026-12-21 23:41:55.822 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-crash-234127_20261221_234155_36923d23.drp[0m
+[32m2026-12-21 23:41:55.838 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=Timeline.InsertFusionTitleIntoTimeline[0m
+[32m2026-12-21 23:41:56.855 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting place_audio (id=09eb6d77)[0m
+[32m2026-12-21 23:41:56.856 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-crash-234127_20261221_234156_09eb6d77.drp[0m
+[32m2026-12-21 23:41:56.861 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=MediaPool.AppendToTimeline[0m
+[32m2026-12-21 23:41:57.892 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting add_markers (id=f8bca81e)[0m
+[32m2026-12-21 23:41:57.892 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-crash-234127_20261221_234157_f8bca81e.drp[0m
+[32m2026-12-21 23:41:57.897 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=Timeline.AddMarker[0m
+[32m2026-12-21 23:41:58.918 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting render_add_job (id=ef6b4b3b)[0m
+[32m2026-12-21 23:41:58.919 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-crash-234127_20261221_234158_ef6b4b3b.drp[0m
+[32m2026-12-21 23:41:58.936 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=Project.AddRenderJob[0m
+[32m2026-12-21 23:41:59.954 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting render_start (id=5821ab21)[0m
+[32m2026-12-21 23:41:59.954 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_backup[0m:[36m366[0m - [1mbackup: <scratch>\p4\archive\Phase-4-crash-234127_20261221_234159_5821ab21.drp[0m
+[32m2026-12-21 23:41:59.960 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=True method=Project.StartRendering[0m
+[32m2026-12-21 23:42:00.981 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting render_status (id=9a0183f6)[0m
+[32m2026-12-21 23:42:00.981 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36mreconnect[0m:[36m305[0m - [1mreconnect attempt 1/1...[0m
+[32m2026-12-21 23:42:00.981 +06:00[0m | [31m[1mERROR   [0m | [36mcontroller.adapter[0m:[36m_connect_failed[0m:[36m253[0m - [31m[1mResolve did not report its version[0m
+[32m2026-12-21 23:42:00.981 +06:00[0m | [33m[1mWARNING [0m | [36m__main__[0m:[36mmain[0m:[36m222[0m - [33m[1mResolve disconnected; reconnecting for read-only retry[0m
+[32m2026-12-21 23:42:00.981 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36mreconnect[0m:[36m305[0m - [1mreconnect attempt 1/3...[0m
+[32m2026-12-21 23:42:00.981 +06:00[0m | [31m[1mERROR   [0m | [36mcontroller.adapter[0m:[36m_connect_failed[0m:[36m253[0m - [31m[1mResolve did not report its version[0m
+[32m2026-12-21 23:42:02.982 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36mreconnect[0m:[36m305[0m - [1mreconnect attempt 2/3...[0m
+[32m2026-12-21 23:42:02.982 +06:00[0m | [31m[1mERROR   [0m | [36mcontroller.adapter[0m:[36m_connect_failed[0m:[36m253[0m - [31m[1mResolve did not report its version[0m
+[32m2026-12-21 23:42:04.983 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36mreconnect[0m:[36m305[0m - [1mreconnect attempt 3/3...[0m
+[32m2026-12-21 23:42:04.983 +06:00[0m | [31m[1mERROR   [0m | [36mcontroller.adapter[0m:[36m_connect_failed[0m:[36m253[0m - [31m[1mResolve did not report its version[0m
+[32m2026-12-21 23:42:04.989 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=False method=render_status[0m
+[32m2026-12-21 23:42:05.501 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting render_status (id=9b397e3f)[0m
+[32m2026-12-21 23:42:05.501 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36mreconnect[0m:[36m305[0m - [1mreconnect attempt 1/1...[0m
+[32m2026-12-21 23:42:05.501 +06:00[0m | [31m[1mERROR   [0m | [36mcontroller.adapter[0m:[36m_connect_failed[0m:[36m253[0m - [31m[1mResolve did not report its version[0m
+[32m2026-12-21 23:42:05.502 +06:00[0m | [33m[1mWARNING [0m | [36m__main__[0m:[36mmain[0m:[36m222[0m - [33m[1mResolve disconnected; reconnecting for read-only retry[0m
+[32m2026-12-21 23:42:05.502 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36mreconnect[0m:[36m305[0m - [1mreconnect attempt 1/3...[0m
+[32m2026-12-21 23:42:05.502 +06:00[0m | [31m[1mERROR   [0m | [36mcontroller.adapter[0m:[36m_connect_failed[0m:[36m253[0m - [31m[1mResolve did not report its version[0m
+[32m2026-12-21 23:42:07.502 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36mreconnect[0m:[36m305[0m - [1mreconnect attempt 2/3...[0m
+[32m2026-12-21 23:42:07.502 +06:00[0m | [33m[1mWARNING [0m | [36mcontroller.adapter[0m:[36mconnect[0m:[36m284[0m - [33m[1mconnected to the test stand-in, NOT to DaVinci Resolve[0m
+[32m2026-12-21 23:42:07.502 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36mconnect[0m:[36m285[0m - [1mconnected to DaVinci Resolve Studio STAND-IN (not real Resolve) 20.2.3[0m
+[32m2026-12-21 23:42:07.502 +06:00[0m | [31m[1mERROR   [0m | [36mcontroller.adapter[0m:[36mverify_project_identity[0m:[36m336[0m - [31m[1mproject identity mismatch: expected 'Phase 4 crash 234127', got None[0m
+[32m2026-12-21 23:42:07.519 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=False method=render_status[0m
+[32m2026-12-21 23:42:08.025 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m200[0m - [1mexecuting render_status (id=8a2b363e)[0m
+[32m2026-12-21 23:42:08.027 +06:00[0m | [31m[1mERROR   [0m | [36mcontroller.adapter[0m:[36mverify_project_identity[0m:[36m336[0m - [31m[1mproject identity mismatch: expected 'Phase 4 crash 234127', got None[0m
+[32m2026-12-21 23:42:08.032 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m229[0m - [1m  → ok=False method=render_status[0m

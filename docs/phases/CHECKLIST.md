@@ -9,9 +9,9 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 | 1 Core foundation | `phase/01-core-foundation` | **Acceptance passed** (Resolve, real AI, Docker, CI not verified) | [phase-01/REPORT.md](phase-01/REPORT.md) |
 | 2 Dashboard | `phase/02-dashboard` | **Acceptance passed** (Resolve, real AI, Docker, CI not verified) | [phase-02/REPORT.md](phase-02/REPORT.md) |
 | 3 Shared infrastructure | `phase/03-shared-infrastructure` | **Acceptance passed** (Resolve, real camera files, off-site backups, Docker, CI not verified) | [phase-03/REPORT.md](phase-03/REPORT.md) |
-| 4 DaVinci Resolve | `phase/04-davinci-resolve` | Next; the parts that need Resolve need the Mac mini | |
-| 5 Research agent | | Not started; needs your choice of AI provider | |
-| 6 Agents 1–3 | | Not started | |
+| 4 DaVinci Resolve | `phase/04-davinci-resolve` | **Acceptance passed against the stand-in** (real Resolve on the Mac mini, Docker, CI not verified) | [phase-04/REPORT.md](phase-04/REPORT.md) |
+| 5 Research agent | `phase/05-research` | **Acceptance passed with the built-in rules** (real AI provider, live Wikipedia fetch, Docker, CI not verified) | [phase-05/REPORT.md](phase-05/REPORT.md) |
+| 6 Agents 1–3 | `phase/06-agents-1-3` | In progress; acceptance needs about 100 of your shots labelled | |
 | 7 Agents 4–6 | | Not started | |
 | 8 Agents 7–9 | | Not started; voice needs your decision | |
 | 9 Agents 10–12 | | Not started | |
@@ -65,13 +65,44 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 - [ ] Docker stack started with the changes: NOT VERIFIED (database not backed up yet)
 - [ ] GitHub CI run: NOT VERIFIED (billing lock)
 
+## Phase 4 items
+
+- [x] Controller and probe use only Resolve's published scripting API; a strict stand-in refuses anything else
+- [x] Resolve 20 or later; the controller runs only on the version the probe passed on
+- [x] Probe: 14 required checks, 4 optional features, capability matrix, report shown on the Resolve page
+- [x] `PATH_MAP` for a server that sees other paths; unmapped paths refused
+- [x] Conform before render: CDL, conversion LUT, Text+ title, cleaned audio, markers; safe to repeat
+- [x] Hand steps stop the render; Try again with the same list renders
+- [x] Render length checked against the plan; Resolve quitting mid-render goes to review, nothing re-queued
+- [x] Migration 0008; full suite on SQLite and PostgreSQL; browser test on desktop and phone
+- [ ] Probe on the real Resolve on the Mac mini: NOT VERIFIED (needs you to run it; see the report)
+- [ ] Grades and titles in rendered pixels: NOT VERIFIED (the stand-in does not draw them)
+- [ ] Docker stack started with the changes: NOT VERIFIED (database not backed up yet)
+- [ ] GitHub CI run: NOT VERIFIED (billing lock)
+
+## Phase 5 items
+
+- [x] AI monthly spending limit: reserved before each call, a ledger, refusals fall back to the rules; no default price for unknown models
+- [x] Source registry with every blueprint field; Wikipedia fetch (off by default)
+- [x] Findings quote their sources word for word, checked by code; made-up quotes rejected
+- [x] Fact, interpretation, legend and disputed shown apart; uncertain separate; reviews by people
+- [x] Copyright check per licence; credits listed
+- [x] Versioned reports, Markdown export, saved to the project on approval, research library
+- [x] Only approved research reaches the agents; the SEO description carries the credits
+- [x] Migration 0009; full suite on SQLite and PostgreSQL; browser test as owner, editor and viewer, on desktop and phone
+- [ ] Real AI provider: NOT VERIFIED (needs your choice of provider and monthly limit)
+- [ ] Live Wikipedia fetch: NOT VERIFIED (switched off; tested with recorded answers)
+- [ ] Docker stack started with the changes: NOT VERIFIED (database not backed up yet)
+- [ ] GitHub CI run: NOT VERIFIED (billing lock)
+
 ## Decisions needed from you
 
 1. Is there real data in the Docker database? If yes, may I back it up (with the new `scripts.backup` command) before Docker is touched?
 2. The GitHub repository is public, but the README says "Proprietary". Should it be private?
 3. GitHub CI cannot run until the account's billing lock is cleared.
-4. Which DaVinci Resolve version runs on the Mac mini / Studio? (Phase 4)
+4. Please run the Resolve probe on the Mac mini and send me its report (steps in phase-04/REPORT.md). (Phase 4)
 5. Is there a document 001? Only 002, 003 and 004 were provided.
-6. Which AI provider, and what monthly budget? (Phase 5; paid, so not chosen without you)
+6. Which AI provider, which model, and what monthly limit? (Phase 5 is built and runs free on built-in rules until then; paid, so not chosen without you)
 7. Which photo software? (Phase 10)
 8. Where should backup copies be kept (external drive, NAS, a cloud service)? (Phase 3; nothing is sent anywhere until you choose)
+9. About 100 of your own shots, each labelled good or bad, to test Agent 3's shot scoring against your judgement. (Phase 6)

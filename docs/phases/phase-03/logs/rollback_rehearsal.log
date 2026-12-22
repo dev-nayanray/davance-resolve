@@ -1,0 +1,9 @@
+# Phase 2 code (f49fc24) on the database rolled back to 0006
+code=phase2-f49fc24 projects listed=32 opened=32
+tasks/approvals pending: 200
+# Phase 2 code on the database at 0007
+code=phase2-f49fc24 projects listed=32 opened=32
+tasks/approvals pending: 200
+# Phase 3 code on the database at 0007
+code=phase3-working-tree projects listed=32 opened=32
+tasks/approvals pending: 200

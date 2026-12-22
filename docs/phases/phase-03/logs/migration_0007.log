@@ -1,0 +1,17 @@
+== copy of the Phase 2 live database
+$ alembic current
+0006_pause_and_assignment
+projects|tasks|checksum: 32|456|0d741f976826008898a8549d84b5a1fe
+$ alembic upgrade head
+INFO  [alembic.runtime.migration] Running upgrade 0006_pause_and_assignment -> 0007_manual_work_lock, A lock on a step while someone works on it by hand.
+INFO  [alembic.ddl.postgresql] Detected sequence named 'errors_id_seq' as owned by integer column 'errors(id)', assuming SERIAL and omitting
+No new upgrade operations detected.
+new columns: lock_expires_at,lock_note,locked_at,locked_by
+after upgrade: 32|456|0d741f976826008898a8549d84b5a1fe
+$ alembic downgrade 0006_pause_and_assignment
+INFO  [alembic.runtime.migration] Running downgrade 0007_manual_work_lock -> 0006_pause_and_assignment, A lock on a step while someone works on it by hand.
+after downgrade: 32|456|0d741f976826008898a8549d84b5a1fe
+$ alembic upgrade head
+INFO  [alembic.runtime.migration] Running upgrade 0006_pause_and_assignment -> 0007_manual_work_lock, A lock on a step while someone works on it by hand.
+INFO  [alembic.ddl.postgresql] Detected sequence named 'errors_id_seq' as owned by integer column 'errors(id)', assuming SERIAL and omitting
+No new upgrade operations detected.

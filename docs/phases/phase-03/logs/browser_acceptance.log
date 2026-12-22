@@ -1,0 +1,45 @@
+== owner locks step 1; the worker leaves it alone; restart is refused; release lets it run
+  ok   owner sees 'Work by hand' on step 2 (waiting for media)
+  ok   step 2 says who works on it by hand
+  ok   the lock shows the note
+  ok   the lock replaces the generic hold text
+  ok   12 s after media arrived, the work has not moved past step 2
+  ok   nothing reaches a decision while step 2 is locked
+  ok   restart is refused while the step is locked ('MEDIA_SCAN is being worked on by hand; release its lock first')
+  ok   after release the work continues to the editing plan (editing_plan)
+== colour decision shows the picture profile; asking for changes makes a version to compare
+  ok   next decision is colour (color_grade)
+  ok   colour decision shows the S-Log3 picture profile per shot
+  ok   both shots are listed
+  ok   the colour step ran again and is back for a decision (color_grade)
+  ok   compare shows what changed between versions ('initial → initial.rev1: 0 fields changed, 116 the same.')
+== editor locks the step the owner assigned to them
+  ok   editor has no 'Work by hand' on a step that is not theirs
+  ok   editor's note is on the step
+  ok   owner sees which editor holds the step
+  ok   task list shows the lock
+  ok   editor released the lock
+== library: files, licences, duplicates, LUTs
+  ok   search finds slog_a in each project (9 mentions)
+  ok   licences that need attention include the project with no licence
+  ok   a recorded licence the rights step has not checked is not called missing
+  ok   the same file in several projects is listed
+  ok   LUT folder files are listed
+  ok   the damaged LUT is reported as broken
+  ok   a recommended LUT shows 'file found'
+== viewer on a phone (390 px)
+  ok   viewer has no 'Work by hand'
+  ok   no sideways scrolling on the phone (390, 390, 390 px)
+
+== browser problems: 4
+   [owner@example.com] console Failed to load resource: the server responded with a status of 401 (Unauthorized)
+   [owner@example.com] console Failed to load resource: the server responded with a status of 409 (Conflict)
+   [editor@example.com] console Failed to load resource: the server responded with a status of 401 (Unauthorized)
+   [viewer@example.com] console Failed to load resource: the server responded with a status of 401 (Unauthorized)
+
+RESULT: PASS
+
+== follow-up after fixing the task list (lock note shown without the extra hold line)
+  ok   task list shows who holds the lock
+  ok   the generic hold line is not shown as well
+RESULT: PASS

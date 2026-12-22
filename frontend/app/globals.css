@@ -72,6 +72,8 @@ body {
   .form-grid { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
   .muted { color: #94a3b8; font-size: 0.8rem; }
   .hint { color: #94a3b8; font-size: 0.75rem; margin-top: 0.35rem; }
+  .link-button { background: none; border: 0; padding: 0; color: #93c5fd; text-decoration: underline; cursor: pointer; font: inherit; overflow-wrap: anywhere; }
+  tr[aria-current="true"] td { background: #1e293b; }
   .error-text { color: #fca5a5; font-size: 0.85rem; overflow-wrap: anywhere; }
   .notice { border-radius: 0.5rem; padding: 0.6rem 0.9rem; background: #14532d; color: #dcfce7; font-size: 0.875rem; }
   .hold { color: #fcd34d; font-size: 0.8rem; margin-top: 0.2rem; overflow-wrap: anywhere; }

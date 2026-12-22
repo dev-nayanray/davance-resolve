@@ -26,6 +26,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.agents.schemas import AGENT_OUTPUT_MODELS
 from app.agents.validator import validate_output
+from app.ai.budget import ai_purpose
 from app.ai.client import AIUsage, LLMConfigurationError, get_llm, track_usage
 
 
@@ -69,7 +70,8 @@ class BaseAgent:
         Returns an AgentRunResult. The caller (worker) commits it via
         `workflow.complete_task()` or `workflow.fail_task()`.
         """
-        with track_usage() as usage:
+        project_id = input_data.get("project_id") if isinstance(input_data, dict) else None
+        with track_usage() as usage, ai_purpose(self.AGENT_ID or "agent", project_id):
             result = self._run(input_data, usage)
         # Tokens are spent whether or not the output turns out to be valid.
         result.prompt_tokens = usage.prompt_tokens

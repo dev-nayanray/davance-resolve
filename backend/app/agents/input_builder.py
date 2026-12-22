@@ -475,6 +475,13 @@ def build_agent_input(db: Session, task: Task) -> Dict[str, Any]:
             input_data["final_delivery"] = data
     input_data["artifact_sources"] = provenance
 
+    # Research the owner approved; nothing from a report that is waiting or rejected.
+    from app.research.report import approved_for_agents
+
+    research = approved_for_agents(db, task.project_id)
+    if research is not None:
+        input_data["research"] = research
+
     # Verified render metadata is required for post-render QC and every
     # downstream delivery stage. Incomplete/legacy render rows are ignored.
     render = _latest_verified_render(db, task.project_id)

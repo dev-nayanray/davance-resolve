@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.agents.input_builder import AgentInputValidationError, build_agent_input
 from app.config import get_settings
 from app.db.base import SessionLocal
-from app.db.models import Project, ProjectAsset, Render, RenderStatus, RightsState, Task
+from app.db.models import Event, Project, ProjectAsset, Render, RenderStatus, RightsState, Task
 from app.render.mock_renderer import Segment, mock_render
 from app.render.presets import get_preset, make_filename, render_settings
 from app.workflow.stages import WorkflowStage
@@ -329,8 +329,24 @@ def _update_render(
     return db.get(Render, render_id)
 
 
-def _verify_output_file(file_path: str, preset_name: str) -> Dict[str, Any]:
-    """Extract measured metadata and SHA-256 from the actual output file."""
+def _plan_seconds(input_data: Dict[str, Any]) -> Optional[float]:
+    """Length of the approved edit, or None when there is no shot list."""
+    shots = (input_data.get("editing_plan") or {}).get("shots") or []
+    try:
+        total = sum(float(s["out_point_seconds"]) - float(s["in_point_seconds"]) for s in shots)
+    except (KeyError, TypeError, ValueError):
+        return None
+    return total if shots and total > 0 else None
+
+
+def _verify_output_file(
+    file_path: str, preset_name: str, expected_seconds: Optional[float] = None
+) -> Dict[str, Any]:
+    """Extract measured metadata and SHA-256 from the actual output file.
+
+    With expected_seconds, the length must match the approved edit within
+    three frames or 1%, whichever is larger.
+    """
     preset = get_preset(preset_name)
     if not os.path.isfile(file_path):
         raise RenderLifecycleError(f"render output does not exist: {file_path}")
@@ -371,6 +387,13 @@ def _verify_output_file(file_path: str, preset_name: str) -> Dict[str, Any]:
         )
     if abs(fps - preset.fps) > 0.5:
         raise RenderLifecycleError(f"render fps {fps} does not match preset {preset.fps}")
+    if expected_seconds:
+        tolerance = max(3.0 / preset.fps, 0.01 * expected_seconds)
+        if abs(duration - expected_seconds) > tolerance:
+            raise RenderLifecycleError(
+                f"render is {duration:.2f} s long but the approved edit is {expected_seconds:.2f} s "
+                f"(allowed difference {tolerance:.2f} s)"
+            )
 
     digest = hashlib.sha256()
     size = 0
@@ -391,8 +414,8 @@ def _verify_output_file(file_path: str, preset_name: str) -> Dict[str, Any]:
     }
 
 
-def _complete_render(db: Session, render: Render) -> Render:
-    metadata = _verify_output_file(render.file_path, render.preset)
+def _complete_render(db: Session, render: Render, expected_seconds: Optional[float] = None) -> Render:
+    metadata = _verify_output_file(render.file_path, render.preset, expected_seconds)
     completed = _update_render(
         db,
         render.id,
@@ -527,7 +550,8 @@ def _dispatch_mock(
         verifying = _update_render(
             db, render.id, status=RenderStatus.VERIFYING, progress_percent=99.0
         ) or render
-        return _complete_render(db, verifying)
+        expected = sum(seg.end - seg.start for seg in segments) if segments else None
+        return _complete_render(db, verifying, expected)
     except Exception as exc:  # noqa: BLE001
         db.expire_all()
         current = db.get(Render, render.id)
@@ -536,6 +560,107 @@ def _dispatch_mock(
             raise RenderLifecycleError(cancelled.error or "render cancelled") from exc
         failed = _fail_render(db, render, RenderStatus.FAILED, str(exc))
         raise RenderLifecycleError(failed.error or "mock render verification failed") from exc
+
+
+def _conform_in_resolve(
+    db: Session,
+    render: Render,
+    *,
+    controller: Any,
+    task: Optional[Task],
+    project: Project,
+    input_data: Dict[str, Any],
+    base_payload: Dict[str, Any],
+) -> Render:
+    """Send the conform commands one by one; stop the render on any real failure.
+
+    A feature the workstation probe did not pass comes back as "unsupported"
+    with the manual step to do instead; that is recorded and the render goes on.
+    """
+    from app.resolve.client import new_command
+    from app.resolve.conform import build_conform_plan
+
+    settings = get_settings()
+    plan = build_conform_plan(input_data, project.name, settings.LUT_LIBRARY_DIR)
+    summary: Dict[str, Any] = {"steps": {}, "manual_steps": list(plan.manual_steps)}
+    for step in plan.steps:
+        command = new_command(step.command, **base_payload, **step.payload)
+        command_id = controller.enqueue(
+            command,
+            project_id=project.id,
+            critical=True,
+            task_id=task.id if task else render.task_id,
+            render_id=render.id,
+            idempotency_key=f"{render.idempotency_key}:conform:{step.name}",
+        )
+        ids = _command_ids(render, f"conform_{step.name}", command_id)
+        render = _update_render(db, render.id, command_ids=ids) or render
+        try:
+            result = controller.wait_result(
+                command_id,
+                timeout_seconds=settings.RENDER_COMMAND_ACK_TIMEOUT_SECONDS,
+                poll_interval_seconds=min(1.0, settings.RENDER_STATUS_POLL_INTERVAL_SECONDS),
+                description=f"{step.command} acknowledgement",
+            )
+        except TimeoutError as exc:
+            failed = _fail_render(db, render, RenderStatus.NEEDS_REVIEW, f"conform {step.name}: {exc}")
+            raise RenderLifecycleError(failed.error or str(exc)) from exc
+        value = _result_value(result)
+        if result.ok:
+            summary["steps"][step.name] = "done"
+            continue
+        error = result.error or f"{step.command} failed"
+        if error.startswith("unsupported:"):
+            summary["steps"][step.name] = "manual"
+            summary["manual_steps"].extend(value.get("manual_steps") or [error])
+            continue
+        summary["steps"][step.name] = "failed"
+        ids = dict(render.command_ids or {})
+        ids["conform"] = summary
+        render = _update_render(db, render.id, command_ids=ids) or render
+        ambiguous = "lease expired" in error.lower() or "not-connected" in error.lower()
+        failed = _fail_render(
+            db, render, RenderStatus.NEEDS_REVIEW if ambiguous else RenderStatus.FAILED,
+            f"conform {step.name} ({step.command}) failed in Resolve: {error}",
+        )
+        raise RenderLifecycleError(failed.error or error)
+    if summary["manual_steps"]:
+        summary["confirmed_by_retry"] = _manual_steps_confirmed(db, render, summary["manual_steps"])
+    ids = dict(render.command_ids or {})
+    ids["conform"] = summary
+    render = _update_render(db, render.id, command_ids=ids) or render
+    if summary["manual_steps"] and not summary["confirmed_by_retry"]:
+        # Rendering now would leave out work the owner approved: stop and say what to do by hand.
+        steps = "\n".join(f"{n}. {step}" for n, step in enumerate(summary["manual_steps"], 1))
+        db.add(Event(
+            project_id=project.id,
+            task_id=task.id if task else render.task_id,
+            event_type="resolve_manual_steps",
+            by="worker",
+            reason=steps,
+        ))
+        db.commit()
+        failed = _fail_render(db, render, RenderStatus.FAILED, f"{MANUAL_STEPS_PREFIX}\n{steps}\n{MANUAL_STEPS_SUFFIX}")
+        raise RenderLifecycleError(failed.error or MANUAL_STEPS_PREFIX)
+    return render
+
+
+MANUAL_STEPS_PREFIX = "Manual steps needed in Resolve before this render:"
+MANUAL_STEPS_SUFFIX = "Do them in Resolve, then press Try again on the Render step; nothing was rendered."
+
+
+def _manual_steps_confirmed(db: Session, render: Render, steps: List[str]) -> bool:
+    """True when the last attempt stopped for exactly these steps and the owner has since retried."""
+    query = db.query(Render).filter(Render.id != render.id, Render.project_id == render.project_id,
+                                    Render.preset == render.preset)
+    if render.task_id:
+        query = query.filter(Render.task_id == render.task_id)
+    previous = query.order_by(Render.id.desc()).first()
+    if previous is None or previous.status != RenderStatus.FAILED:
+        return False
+    if not (previous.error or "").startswith(MANUAL_STEPS_PREFIX):
+        return False
+    return ((previous.command_ids or {}).get("conform") or {}).get("manual_steps") == steps
 
 
 def _dispatch_resolve(
@@ -573,16 +698,14 @@ def _dispatch_resolve(
         "idempotency_key": render.idempotency_key,
     }
 
+    # 0) Conform: apply the approved colour, title, audio and markers in Resolve first.
+    render = _conform_in_resolve(
+        db, render, controller=controller, task=task, project=project,
+        input_data=input_data, base_payload=base_payload,
+    )
+
     # 1) Add job and wait for its exact acknowledgement/job ID.
     settings_dict = render_settings(preset)
-    settings_dict.update(
-        {
-            "TargetDir": os.path.dirname(render.file_path),
-            "CustomName": Path(render.filename).stem,
-            "Filename": render.filename,
-            "OutputPath": render.file_path,
-        }
-    )
     add_command = new_command(
         "render_add_job",
         **base_payload,
@@ -749,10 +872,14 @@ def _dispatch_resolve(
             continue
         if not status_result.ok:
             error = status_result.error or "render_status failed"
-            # A missing job after Resolve restart is ambiguous: reconcile,
-            # do not create a replacement job automatically.
-            if any(word in error.lower() for word in ("not found", "unknown job", "no such job")):
-                failed = _fail_render(db, render, RenderStatus.NEEDS_REVIEW, error)
+            # A missing job, or another (or no) project open after Resolve
+            # restarted, is ambiguous: reconcile, never queue a replacement job.
+            if any(word in error.lower() for word in ("not found", "unknown job", "no such job", "identity mismatch")):
+                failed = _fail_render(
+                    db, render, RenderStatus.NEEDS_REVIEW,
+                    f"Resolve can no longer confirm render job {job_id} (was Resolve restarted?): {error}. "
+                    "Check the Render queue in Resolve; nothing was re-queued.",
+                )
                 raise RenderLifecycleError(failed.error or error)
             last_status_error = error
             time.sleep(min(settings.RENDER_STATUS_POLL_INTERVAL_SECONDS, remaining))
@@ -768,7 +895,7 @@ def _dispatch_resolve(
                 error=None,
             ) or render
             try:
-                return _complete_render(db, verifying)
+                return _complete_render(db, verifying, _plan_seconds(input_data))
             except Exception as exc:  # noqa: BLE001
                 failed = _fail_render(db, verifying, RenderStatus.NEEDS_REVIEW, str(exc))
                 raise RenderLifecycleError(failed.error or str(exc)) from exc

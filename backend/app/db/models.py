@@ -505,6 +505,16 @@ class Event(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
 
+class ControllerHeartbeat(Base):
+    """The last heartbeat of each Resolve controller: when, and what its workstation probe verified."""
+
+    __tablename__ = "controller_heartbeats"
+
+    controller_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[Optional[Dict[str, Any]]] = mapped_column(JsonBIfPostgresElseJson, nullable=True)
+
+
 # ─── 12. controller_commands (reliable Resolve command outbox) ───────────
 
 
@@ -558,3 +568,88 @@ class ControllerCommand(Base):
         Index("ix_controller_commands_status_created", "status", "created_at"),
         CheckConstraint("attempt_count >= 0", name="ck_controller_commands_attempt_nonnegative"),
     )
+
+
+# ─── 13. ai_usage (spending ledger for a real AI provider) ───────────────
+
+
+class AIUsageEntry(Base):
+    """One call to a paid AI provider: reserved before it is sent, settled after.
+
+    The monthly limit counts settled costs plus the estimates of calls still in flight,
+    so two calls at the same moment cannot both slip past it.
+    """
+
+    __tablename__ = "ai_usage"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False, index=True)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    model: Mapped[str] = mapped_column(String(128), nullable=False)
+    purpose: Mapped[str] = mapped_column(String(64), nullable=False)  # agent id, or "research"
+    project_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    # RESERVED (sent, not settled), OK, FAILED (the provider answered with an error), REFUSED (over the limit, not sent)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    estimated_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+# ─── 14. research_sources and research_reports ────────────────────────────
+
+
+class ResearchSource(Base):
+    """One source in a project's research: where a finding comes from, and what may be done with it."""
+
+    __tablename__ = "research_sources"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(300), nullable=False)
+    reference: Mapped[str] = mapped_column(String(1000), nullable=False)  # URL, or a citation for a book or archive
+    publisher: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False, default="web")  # web, book, article, archive, interview, other
+    origin: Mapped[str] = mapped_column(String(32), nullable=False, default="owner")  # owner, wikipedia
+    researched_on: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    # UNCHECKED, RELIABLE, QUESTIONABLE: set by a person, never by the AI
+    verification_status: Mapped[str] = mapped_column(String(16), nullable=False, default="UNCHECKED")
+    license_type: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    usage_restrictions: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    attribution: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # confidence and uncertainty notes
+    text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # what the source says; quotes are checked against it
+    created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class ResearchReport(Base):
+    """One version of a project's research report. Its sources are copied in when it is made,
+    so a report never changes after the fact; a new run makes a new version."""
+
+    __tablename__ = "research_reports"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    brief: Mapped[Dict[str, Any]] = mapped_column(JsonBIfPostgresElseJson, nullable=False, default=dict)
+    # QUEUED, RUNNING, DONE, FAILED
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="QUEUED", index=True)
+    claim_token: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    made_by: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    result: Mapped[Optional[Dict[str, Any]]] = mapped_column(JsonBIfPostgresElseJson, nullable=True)
+    # None until the owner decides: APPROVED (agents may use it) or REJECTED
+    decision: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    decision_comment: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    decided_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+    __table_args__ = (UniqueConstraint("project_id", "version", name="uq_research_reports_project_version"),)

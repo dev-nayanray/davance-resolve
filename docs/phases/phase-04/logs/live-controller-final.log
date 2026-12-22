@@ -1,0 +1,7 @@
+[32m2026-12-21 23:43:54.097 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m144[0m - [1mResolve Controller editing-computer-standin starting (backend=http://127.0.0.1:8000)[0m
+[32m2026-12-21 23:43:54.097 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m145[0m - [1mverified path: <scratch>/p4/probe_live/RESOLVE_API_VERIFIED.json[0m
+[32m2026-12-21 23:43:54.097 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m146[0m - [1marchive folder: <scratch>/p4/archive[0m
+[32m2026-12-21 23:43:54.113 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36m_load_verified[0m:[36m213[0m - [1mprobe report accepted for Resolve 20.2.3[0m
+[32m2026-12-21 23:43:54.121 +06:00[0m | [33m[1mWARNING [0m | [36mcontroller.adapter[0m:[36mconnect[0m:[36m284[0m - [33m[1mconnected to the test stand-in, NOT to DaVinci Resolve[0m
+[32m2026-12-21 23:43:54.122 +06:00[0m | [1mINFO    [0m | [36mcontroller.adapter[0m:[36mconnect[0m:[36m285[0m - [1mconnected to DaVinci Resolve Studio STAND-IN (not real Resolve) 20.2.3[0m
+[32m2026-12-21 23:43:54.122 +06:00[0m | [1mINFO    [0m | [36m__main__[0m:[36mmain[0m:[36m173[0m - [1mconnected to Resolve 20.2.3[0m

@@ -1,0 +1,23 @@
+# test_core_defects.py run against the code before Phase 1 (commit 771bcf6). Summary section of the pytest output.
+=========================== short test summary info ===========================
+FAILED app/tests/test_core_defects.py::test_silent_track_measures_as_no_value_not_infinity
+FAILED app/tests/test_core_defects.py::test_audio_agent_survives_silent_quiet_and_missing_audio[silent-1.0]
+FAILED app/tests/test_core_defects.py::test_audio_agent_survives_silent_quiet_and_missing_audio[tone-0.001]
+FAILED app/tests/test_core_defects.py::test_cleanup_does_not_silence_a_quiet_recording
+FAILED app/tests/test_core_defects.py::test_each_clip_reports_its_own_loudness
+FAILED app/tests/test_core_defects.py::test_every_clip_is_processed_not_just_the_first_five
+FAILED app/tests/test_core_defects.py::test_raw_video_is_never_placed_as_music
+FAILED app/tests/test_core_defects.py::test_best_shot_score_is_not_invented
+FAILED app/tests/test_core_defects.py::test_fusion_templates_are_not_claimed_as_verified
+FAILED app/tests/test_core_defects.py::test_pre_render_qc_reports_the_measured_resolution
+FAILED app/tests/test_core_defects.py::test_expired_licence_given_as_a_plain_date_is_blocked
+FAILED app/tests/test_core_defects.py::test_misconfigured_ai_provider_is_an_error_not_a_silent_mock[openai-]
+FAILED app/tests/test_core_defects.py::test_misconfigured_ai_provider_is_an_error_not_a_silent_mock[no-such-provider-k]
+FAILED app/tests/test_core_defects.py::test_ai_cost_and_tokens_reach_the_run_result
+FAILED app/tests/test_core_defects.py::test_project_without_sound_reaches_post_render_qc
+FAILED app/tests/test_core_defects.py::test_multi_clip_render_contains_every_planned_shot
+FAILED app/tests/test_core_defects.py::test_uncleared_footage_cannot_be_rendered_by_manual_dispatch
+FAILED app/tests/test_core_defects.py::test_post_render_qc_accepts_an_intentionally_silent_render
+FAILED app/tests/test_core_defects.py::test_owner_can_turn_down_the_final_rights_review[REQUEST_CHANGES]
+FAILED app/tests/test_core_defects.py::test_owner_can_turn_down_the_final_rights_review[REJECT]
+20 failed, 1 passed, 1 warning in 33.80s

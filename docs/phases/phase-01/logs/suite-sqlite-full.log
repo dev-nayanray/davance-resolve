@@ -1,0 +1,6 @@
+app/tests/test_qc_render_delivery.py::test_delivery_report_contains_export_settings_and_manifest
+  <scratch>\venv\Lib\site-packages\fitz\__init__.py:17: FutureWarning: The `fitz` API is deprecated and will be removed in future. Use `import pymupdf` instead.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+463 passed, 8 deselected, 84 warnings in 336.73s (0:05:36)

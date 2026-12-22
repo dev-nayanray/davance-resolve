@@ -1,0 +1,155 @@
+== 1. Migration cycle on a fresh database (CI step order)
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_initial, Initial migration: create all 11 core tables.
+INFO  [alembic.runtime.migration] Running upgrade 0001_initial -> 0002_add_project_paths, Add root_path + folder_paths to projects table.
+INFO  [alembic.runtime.migration] Running upgrade 0002_add_project_paths -> 0003_task10_reliability, Task 10 production integration reliability.
+INFO  [alembic.runtime.migration] Running upgrade 0003_task10_reliability -> 0004_schema_consistency, Align migrated schema with SQLAlchemy model indexes/constraints.
+INFO  [alembic.runtime.migration] Running upgrade 0004_schema_consistency -> 0005_agent_settings_and_modes, Operating modes, owner-started tasks and per-agent owner settings.
+INFO  [alembic.runtime.migration] Running upgrade 0005_agent_settings_and_modes -> 0006_pause_and_assignment, Pausing a project and assigning a task to a person.
+INFO  [alembic.runtime.migration] Running upgrade 0006_pause_and_assignment -> 0007_manual_work_lock, A lock on a step while someone works on it by hand.
+INFO  [alembic.runtime.migration] Running upgrade 0007_manual_work_lock -> 0008_controller_heartbeats, What each Resolve controller last reported: when, and what its probe verified.
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.schemas
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.tables
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.types
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.constraints
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.defaults
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.comments
+INFO  [alembic.ddl.postgresql] Detected sequence named 'renders_id_seq' as owned by integer column 'renders(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'approvals_id_seq' as owned by integer column 'approvals(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'publications_id_seq' as owned by integer column 'publications(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'agent_configs_id_seq' as owned by integer column 'agent_configs(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'events_id_seq' as owned by integer column 'events(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'errors_id_seq' as owned by integer column 'errors(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'project_assets_id_seq' as owned by integer column 'project_assets(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'users_id_seq' as owned by integer column 'users(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'agent_outputs_id_seq' as owned by integer column 'agent_outputs(id)', assuming SERIAL and omitting
+No new upgrade operations detected.
+0008_controller_heartbeats (head)
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 0008_controller_heartbeats -> 0007_manual_work_lock, What each Resolve controller last reported: when, and what its probe verified.
+INFO  [alembic.runtime.migration] Running downgrade 0007_manual_work_lock -> 0006_pause_and_assignment, A lock on a step while someone works on it by hand.
+INFO  [alembic.runtime.migration] Running downgrade 0006_pause_and_assignment -> 0005_agent_settings_and_modes, Pausing a project and assigning a task to a person.
+INFO  [alembic.runtime.migration] Running downgrade 0005_agent_settings_and_modes -> 0004_schema_consistency, Operating modes, owner-started tasks and per-agent owner settings.
+INFO  [alembic.runtime.migration] Running downgrade 0004_schema_consistency -> 0003_task10_reliability, Align migrated schema with SQLAlchemy model indexes/constraints.
+INFO  [alembic.runtime.migration] Running downgrade 0003_task10_reliability -> 0002_add_project_paths, Task 10 production integration reliability.
+INFO  [alembic.runtime.migration] Running downgrade 0002_add_project_paths -> 0001_initial, Add root_path + folder_paths to projects table.
+INFO  [alembic.runtime.migration] Running downgrade 0001_initial -> , Initial migration: create all 11 core tables.
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_initial, Initial migration: create all 11 core tables.
+INFO  [alembic.runtime.migration] Running upgrade 0001_initial -> 0002_add_project_paths, Add root_path + folder_paths to projects table.
+INFO  [alembic.runtime.migration] Running upgrade 0002_add_project_paths -> 0003_task10_reliability, Task 10 production integration reliability.
+INFO  [alembic.runtime.migration] Running upgrade 0003_task10_reliability -> 0004_schema_consistency, Align migrated schema with SQLAlchemy model indexes/constraints.
+INFO  [alembic.runtime.migration] Running upgrade 0004_schema_consistency -> 0005_agent_settings_and_modes, Operating modes, owner-started tasks and per-agent owner settings.
+INFO  [alembic.runtime.migration] Running upgrade 0005_agent_settings_and_modes -> 0006_pause_and_assignment, Pausing a project and assigning a task to a person.
+INFO  [alembic.runtime.migration] Running upgrade 0006_pause_and_assignment -> 0007_manual_work_lock, A lock on a step while someone works on it by hand.
+INFO  [alembic.runtime.migration] Running upgrade 0007_manual_work_lock -> 0008_controller_heartbeats, What each Resolve controller last reported: when, and what its probe verified.
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.schemas
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.tables
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.types
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.constraints
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.defaults
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.comments
+INFO  [alembic.ddl.postgresql] Detected sequence named 'errors_id_seq' as owned by integer column 'errors(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'publications_id_seq' as owned by integer column 'publications(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'users_id_seq' as owned by integer column 'users(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'project_assets_id_seq' as owned by integer column 'project_assets(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'approvals_id_seq' as owned by integer column 'approvals(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'agent_outputs_id_seq' as owned by integer column 'agent_outputs(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'agent_configs_id_seq' as owned by integer column 'agent_configs(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'events_id_seq' as owned by integer column 'events(id)', assuming SERIAL and omitting
+INFO  [alembic.ddl.postgresql] Detected sequence named 'renders_id_seq' as owned by integer column 'renders(id)', assuming SERIAL and omitting
+No new upgrade operations detected.
+migrations exit=0
+
+== 2. PostgreSQL-only tests
+First attempt: 2 of 9 failed with 'pg_dump and pg_restore are required' because I had put the PostgreSQL tools folder on PATH in a form the shell split at the drive colon (a setup error, not a code fault). Rerun on a fresh, migrated database with the folder on PATH correctly:
+DROP DATABASE
+CREATE DATABASE
+INFO  [alembic.runtime.migration] Running upgrade 0007_manual_work_lock -> 0008_controller_heartbeats, What each Resolve controller last reported: when, and what its probe verified.
+.........                                                                [100%]
+============================== warnings summary ===============================
+<scratch>\venv\Lib\site-packages\fastapi\testclient.py:1
+  <scratch>\venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=================================== PASSES ====================================
+_______________ test_postgres_worker_recovery_and_reconnection ________________
+---------------------------- Captured stderr call -----------------------------
+2026-12-21 23:52:36.943 +06:00 | WARNING  | app.workflow.reaper:reap_once:131 - recovered stale task 5cdcf8b4-af14-418e-8e67-fb8f14ddafec -> QUEUED
+__________ test_postgres_append_only_events_and_exact_command_result __________
+---------------------------- Captured stderr call -----------------------------
+2026-12-21 23:52:37.147 +06:00 | INFO     | app.resolve.client:enqueue_command:229 - enqueued Resolve command ping (id=284f9643-07bc-4a2f-b43b-5832c18e1d11)
+=========================== short test summary info ===========================
+PASSED app/tests/test_postgres_integration.py::test_postgres_migration_head_and_jsonb_columns
+PASSED app/tests/test_postgres_integration.py::test_postgres_enum_labels_match_the_models
+PASSED app/tests/test_postgres_integration.py::test_postgres_unique_idempotency_and_rollback
+PASSED app/tests/test_postgres_integration.py::test_postgres_concurrent_task_claiming
+PASSED app/tests/test_postgres_integration.py::test_postgres_concurrent_approvals_are_idempotent
+PASSED app/tests/test_postgres_integration.py::test_postgres_worker_recovery_and_reconnection
+PASSED app/tests/test_postgres_integration.py::test_postgres_append_only_events_and_exact_command_result
+PASSED app/tests/test_postgres_integration.py::test_postgres_backup_and_restore
+PASSED app/tests/test_postgres_integration.py::test_postgres_backup_command_restores_into_a_new_database_only
+9 passed, 1 warning in 3.99s
+marked exit=0
+
+== 3. Everything else on PostgreSQL
+........................................................................ [ 14%]
+........................................................................ [ 28%]
+........................................................................ [ 42%]
+..............s......................................................... [ 56%]
+........................................................................ [ 70%]
+........................................................................ [ 84%]
+........................................................................ [ 98%]
+..........                                                               [100%]
+============================== warnings summary ===============================
+<scratch>\venv\Lib\site-packages\fastapi\testclient.py:1
+  <scratch>\venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+app/tests/test_api_routes.py: 5 warnings
+app/tests/test_auth.py: 6 warnings
+app/tests/test_dashboard_api.py: 17 warnings
+app/tests/test_media_management.py: 1 warning
+app/tests/test_owner_control.py: 14 warnings
+  <scratch>\venv\Lib\site-packages\jwt\api_jwt.py:149: InsecureKeyLengthWarning: The HMAC key is 30 bytes long, which is below the minimum recommended length of 32 bytes for SHA256. See RFC 7518 Section 3.2.
+    return self._jws.encode(
+
+app/tests/test_api_routes.py: 15 warnings
+app/tests/test_auth.py: 10 warnings
+app/tests/test_dashboard_api.py: 32 warnings
+app/tests/test_media_management.py: 2 warnings
+app/tests/test_owner_control.py: 40 warnings
+  <scratch>\venv\Lib\site-packages\jwt\api_jwt.py:370: InsecureKeyLengthWarning: The HMAC key is 30 bytes long, which is below the minimum recommended length of 32 bytes for SHA256. See RFC 7518 Section 3.2.
+    decoded = self.decode_complete(
+
+app/tests/test_api_routes.py::test_every_route_answers_without_a_5xx
+app/tests/test_owner_control.py::test_a_change_request_needs_a_reason_and_reaches_the_agent
+app/tests/test_owner_control.py::test_agent_settings_reject_unsafe_values
+app/tests/test_owner_control.py::test_render_api_accepts_only_this_projects_cleared_files
+app/tests/test_shared_infrastructure.py::test_two_versions_of_a_step_can_be_compared_and_other_steps_cannot
+  <scratch>\venv\Lib\site-packages\fastapi\telemetry\_api.py:251: StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT' instead.
+    return function(**arguments)
+
+app/tests/test_core_defects.py::test_scene_cuts_are_found_where_the_footage_changes
+app/tests/test_core_defects.py::test_scene_cuts_are_found_where_the_footage_changes
+app/tests/test_core_defects.py::test_scene_cuts_are_found_where_the_footage_changes
+  <home>\Desktop\davance-resolve\backend\app\media\engine.py:229: DeprecationWarning: get_seconds() is deprecated, use the `seconds` property instead.
+    start = scene[0].get_seconds()
+
+app/tests/test_qc_render_delivery.py::test_delivery_report_contains_export_settings_and_manifest
+  <scratch>\venv\Lib\site-packages\fitz\__init__.py:17: FutureWarning: The `fitz` API is deprecated and will be removed in future. Use `import pymupdf` instead.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] app\tests\test_phase7.py:290: PostgreSQL backup/restore is covered by test_postgres_integration
+513 passed, 1 skipped, 9 deselected, 152 warnings in 252.74s (0:04:12)
+pg full exit=0

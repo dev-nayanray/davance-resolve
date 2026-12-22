@@ -193,16 +193,25 @@ def _execute_resolve_timeline(
             }
             return result
 
-        opened = run_command("open_project", name=project.name)
+        # Open the project, or create it: the frame rate can only be set while it is empty.
+        fps = float(input_data.get("brief", {}).get("frame_rate") or 30.0)
+        opened = run_command(
+            "open_project",
+            name=project.name,
+            create_if_missing=True,
+            settings={
+                "timelineFrameRate": f"{fps:g}",
+                "timelineResolutionWidth": "1920",
+                "timelineResolutionHeight": "1080",
+            },
+        )
         if not opened.ok:
-            created = run_command("create_project", name=project.name)
-            if not created.ok:
-                return ExecutionResult(
-                    ok=False,
-                    error=created.error or opened.error or "could not open/create Resolve project",
-                    error_type="resolve_timeline_error",
-                    retryable=False,
-                )
+            return ExecutionResult(
+                ok=False,
+                error=opened.error or "could not open or create the Resolve project",
+                error_type="resolve_timeline_error",
+                retryable=False,
+            )
         media_files = sorted(
             {
                 item.get("file_path")
@@ -219,9 +228,7 @@ def _execute_resolve_timeline(
                     error_type="resolve_timeline_error",
                     retryable=False,
                 )
-        imported_otio = run_command(
-            "import_otio", otio_path=otio_path, timeline_name=timeline_name
-        )
+        imported_otio = run_command("import_otio", otio_path=otio_path)  # timeline_name is in the base payload
         if not imported_otio.ok:
             return ExecutionResult(
                 ok=False,
@@ -294,11 +301,13 @@ def _execute_render(
             error_type="render_error",
             retryable=False,
         )
+    conform = (render.command_ids or {}).get("conform") or {}
+    manual_steps = list(conform.get("manual_steps") or [])
     output = {
         "agent_id": "A01",
         "schema_version": "0.1.0",
         "summary": f"Verified render {render.filename} completed.",
-        "warnings": [],
+        "warnings": [f"done by hand in Resolve: {step}" for step in manual_steps],
         "project_brief": input_data.get("brief"),
         "status_summary": "Render completed and verified; ready for post-render QC.",
         "approval_request": None,
@@ -318,6 +327,8 @@ def _execute_render(
             "fps": render.fps,
             "resolve_job_id": render.resolve_job_id,
             "mode": render_mode(),
+            "conform": conform.get("steps") or {},
+            "manual_steps": manual_steps,
         },
     }
     return _validate_service_output("A01", output)

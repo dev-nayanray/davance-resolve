@@ -1,0 +1,1 @@
+INFO  [alembic.runtime.migration] Running upgrade 0007_manual_work_lock -> 0008_controller_heartbeats, What each Resolve controller last reported: when, and what its probe verified.

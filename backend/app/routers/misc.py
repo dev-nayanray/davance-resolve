@@ -7,7 +7,7 @@ Controller (HTTPS polling with a service token).
 The controller flow:
   1. GET /controller/pending_commands  (controller polls with service token)
   2. POST /controller/result           (controller posts the result)
-  3. GET /controller/heartbeat          (liveness check)
+  3. POST /controller/heartbeat         (liveness, and what the workstation probe verified)
 """
 from __future__ import annotations
 
@@ -88,6 +88,17 @@ class CostsResponse(BaseModel):
     by_agent: List[CostLine]
     by_model: List[CostLine]
     caps: List[Dict[str, Any]] = Field(description="Cost limit per project for each worker that has one")
+    ai_month: Dict[str, Any] = Field(default_factory=dict, description="This calendar month's AI spending against the monthly limit")
+
+
+def _ai_month(db: Session) -> Dict[str, Any]:
+    from app.ai.budget import month_summary
+
+    settings = get_settings()
+    summary = month_summary(db, settings.AI_MONTHLY_LIMIT_USD)
+    summary["provider"] = settings.LLM_PROVIDER
+    summary["model"] = settings.LLM_MODEL if settings.LLM_PROVIDER != "mock" else None
+    return summary
 
 
 @dashboard_router.get("/costs", response_model=CostsResponse)
@@ -112,6 +123,16 @@ def costs(user: CurrentUser = Depends(require_viewer), db: Session = Depends(get
         if usage:
             model = f"{usage.get('provider') or '?'} / {usage.get('model') or '?'}"
             add("model", model, model, cost, usage)
+    from app.db.models import ResearchReport
+    from app.research.report import RULES_LABEL
+
+    for report in db.query(ResearchReport).filter(ResearchReport.status == "DONE"):
+        if not report.made_by or report.made_by == RULES_LABEL:
+            continue  # made by the built-in rules: no AI call, nothing to count
+        usage = {"calls": 1}
+        add("project", report.project_id, names.get(report.project_id, report.project_id), float(report.cost_usd or 0.0), usage)
+        add("agent", "research", "Research (Agent 1 · Research and fact checking)", float(report.cost_usd or 0.0), usage)
+        add("model", report.made_by, report.made_by, float(report.cost_usd or 0.0), usage)
     ordered = {k: sorted(v.values(), key=lambda line: (-line.cost_usd, line.label)) for k, v in lines.items()}
     caps = [
         {"agent_id": c.agent_id, "cost_cap_per_project_usd": c.cost_cap_per_project_usd}
@@ -123,7 +144,26 @@ def costs(user: CurrentUser = Depends(require_viewer), db: Session = Depends(get
         ai_calls=sum(line.calls for line in ordered["model"]),
         providers=sorted({line.key.split(" / ")[0] for line in ordered["model"]}),
         by_project=ordered["project"], by_agent=ordered["agent"], by_model=ordered["model"], caps=caps,
+        ai_month=_ai_month(db),
     )
+
+
+class ControllerReport(BaseModel):
+    """What one controller last said about its workstation (sent with its heartbeat)."""
+
+    controller_id: str
+    last_seen_at: datetime
+    verified: bool = False
+    stand_in: bool = False
+    problems: List[str] = []
+    verified_version: Optional[str] = None
+    running_version: Optional[str] = None
+    edition: Optional[str] = None
+    connected: bool = False
+    probe_generated_at: Optional[str] = None
+    checks: Dict[str, str] = {}
+    features: Dict[str, str] = {}
+    path_map: bool = False
 
 
 class ResolveStatusResponse(BaseModel):
@@ -132,6 +172,24 @@ class ResolveStatusResponse(BaseModel):
     last_finished_at: Optional[datetime] = None
     last_error: Optional[str] = None
     resolve_api_verified: bool = False
+    controllers: List[ControllerReport] = []
+
+
+def _controller_reports(db: Session) -> List[ControllerReport]:
+    from app.db.models import ControllerHeartbeat
+
+    reports = []
+    for row in db.query(ControllerHeartbeat).order_by(ControllerHeartbeat.last_seen_at.desc()).limit(5):
+        status_ = row.status if isinstance(row.status, dict) else {}
+        known = {k: status_[k] for k in ControllerReport.model_fields if k in status_ and k not in {"controller_id", "last_seen_at", "stand_in"}}
+        try:
+            report = ControllerReport(controller_id=row.controller_id, last_seen_at=row.last_seen_at, **known)
+        except Exception:  # noqa: BLE001 - a malformed report is shown as unverified, never trusted
+            report = ControllerReport(controller_id=row.controller_id, last_seen_at=row.last_seen_at,
+                                      problems=["the controller sent a report this server cannot read"])
+        report.stand_in = "STAND-IN" in str(report.edition or "")
+        reports.append(report)
+    return reports
 
 
 @dashboard_router.get("/resolve", response_model=ResolveStatusResponse)
@@ -148,6 +206,7 @@ def resolve_status(user: CurrentUser = Depends(require_viewer), db: Session = De
     counts = {s.value: 0 for s in ControllerCommandStatus}
     for state, count in db.query(ControllerCommand.status, func.count()).group_by(ControllerCommand.status):
         counts[state.value] = count
+    controllers = _controller_reports(db)
     last_failed = (
         db.query(ControllerCommand)
         .filter(ControllerCommand.status == ControllerCommandStatus.FAILED)
@@ -159,6 +218,9 @@ def resolve_status(user: CurrentUser = Depends(require_viewer), db: Session = De
         last_claimed_at=db.query(func.max(ControllerCommand.claimed_at)).scalar(),
         last_finished_at=db.query(func.max(ControllerCommand.completed_at)).scalar(),
         last_error=last_failed.error if last_failed else None,
+        # Verified only when the most recent controller says its probe passed on a real Resolve.
+        resolve_api_verified=bool(controllers and controllers[0].verified and not controllers[0].stand_in),
+        controllers=controllers,
     )
 
 
@@ -453,18 +515,45 @@ def _require_service_token(x_service_token: Optional[str]) -> None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid service token")
 
 
+class ControllerHeartbeatRequest(BaseModel):
+    status: Dict[str, Any] = Field(default_factory=dict)
+
+
+@controller_router.post("/heartbeat", response_model=ControllerHeartbeatResponse)
+def controller_heartbeat_report(
+    req: ControllerHeartbeatRequest,
+    x_service_token: Optional[str] = Header(default=None),
+    x_controller_id: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    """The controller says it is alive, and what its workstation probe verified."""
+    _require_service_token(x_service_token)
+    from app.db.models import ControllerHeartbeat
+
+    controller_id = (x_controller_id or "controller")[:128]
+    if len(json.dumps(req.status, default=str)) > 20000:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "heartbeat report is too large")
+    row = db.get(ControllerHeartbeat, controller_id)
+    if row is None:
+        row = ControllerHeartbeat(controller_id=controller_id, last_seen_at=datetime.now(timezone.utc))
+        db.add(row)
+    row.last_seen_at = datetime.now(timezone.utc)
+    row.status = req.status
+    db.commit()
+    return _heartbeat_response(db, verified=bool(req.status.get("verified")))
+
+
 @controller_router.get("/heartbeat", response_model=ControllerHeartbeatResponse)
 def controller_heartbeat(
     x_service_token: Optional[str] = Header(default=None),
     db: Session = Depends(get_db),
 ):
-    """Backend reachability and command-queue depth for the controller.
-
-    ``resolve_api_verified`` remains False from the backend's perspective
-    until a structured workstation acceptance report is recorded; the
-    controller itself fails closed without its local verified report.
-    """
+    """Backend reachability and command-queue depth for the controller (older controllers)."""
     _require_service_token(x_service_token)
+    return _heartbeat_response(db, verified=False)
+
+
+def _heartbeat_response(db: Session, *, verified: bool) -> ControllerHeartbeatResponse:
     from app.db.models import ControllerCommand, ControllerCommandStatus
 
     pending = (
@@ -479,7 +568,7 @@ def controller_heartbeat(
     )
     return ControllerHeartbeatResponse(
         ok=True,
-        resolve_api_verified=False,
+        resolve_api_verified=verified,
         pending_commands=pending,
         claimed_commands=claimed,
     )

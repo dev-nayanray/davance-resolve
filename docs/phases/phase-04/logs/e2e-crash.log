@@ -1,0 +1,10 @@
+render task after manual-step stop: NEEDS_REVIEW
+render before the crash: RENDERING
+23:42:00 Resolve 'quits' (stand-in closed)
+render while Resolve is gone: [('RENDERING', '')]
+23:42:06 Resolve started again (no project open)
+RENDER phase-4-crash-234127_v02_youtube_16x9.mp4 NEEDS_REVIEW Resolve can no longer confirm render job job-0001 (was Resolve restarted?): project identity mismatch: expected 'Phase 4 crash 234127'. Check the Render queue in Resolve; nothing was re-queued.
+RENDER phase-4-crash-234127_v01_youtube_16x9.mp4 FAILED Manual steps needed in Resolve before this render: / 1. Edit page: add the lower third 'LowerThird02-Underline' at 12.359 s (Fusion templates are not inserted automatically yet). / 2. Edit page: add the end card 'Outro01-EndCard' over the last seconds. / Do them in Resolve, then press Try again on t
+file left on disk: False sha256 recorded: False
+render_add_job commands for this project: 1
+tasks: [('RENDER', 'NEEDS_REVIEW')]

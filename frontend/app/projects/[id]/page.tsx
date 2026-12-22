@@ -10,6 +10,7 @@ import { ErrorState, Spinner, StatusBadge } from "../../../components/ui";
 import { LockButton, LockNote } from "../../../components/tasks";
 
 const PAGES = [
+  ["research", "Research"],
   ["assets", "Assets & Rights"],
   ["qc", "QC Reports"],
   ["publishing", "Publishing"],
@@ -274,7 +275,7 @@ function TaskRow({
         </div>
         {t.hold_reason && !t.lock && <div className="hold">On hold: {t.hold_reason}</div>}
         <LockNote lock={t.lock} />
-        {t.error && <div className="error-text">{t.error}</div>}
+        {t.error && <div className="error-text" style={{ whiteSpace: "pre-line" }}>{t.error}</div>}
       </div>
       <StatusBadge status={t.work_status} />
       {isOwner && notStarted && (

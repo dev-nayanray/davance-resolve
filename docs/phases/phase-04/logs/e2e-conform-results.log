@@ -1,0 +1,14 @@
+open_project {"opened": "Phase 4 conform 233902", "created": true, "settings": {"timelineFrameRate": "30", "timelineResolutionWidth": "1920", "timelineResolutionHeight": "1080"}, "project_name": "Phase 4 conform 233902", "timeline_name": "phase-4-conform-233902_timeline", "resolve_version": "20.2.3"}
+
+apply_grade {"clips": 3, "applied": [{"cdl": {"Power": "1 1 1", "Slope": "0.997782 0.997782 0.997782", "Offset": "0 0 0", "NodeIndex": "1", "Saturation": "1"}, "clip": "clip1.mp4", "start": 108000, "track": 1}, {"cdl": {"Power": "1 1 1", "Slope": "1.18524 1.18524 1.18524", "Offset": "0 0 0", "NodeIndex": "1", "Saturation": "1"}, "clip": "clip2.mp4", "start": 108210, "track": 1}, {"cdl": {"Power": "1 1 1", "Slope": "1.51806 1.51806 1.51806", "Offset": "0 0 0", "NodeIndex": "1", "Saturation": "1"}, "lut": "<scratch>/luts\\Sony-SLog3.cube", "clip": "slog_a.mov", "start": 108420, "track": 1}], "backup_path": "<scratch>\\p4\\archive\\Phase-4-conform-233902_20261221_233925_80269a33.drp", "project_name": "Phase 4 conform 233902", "timeline_name": "phase-4-conform-233902_timeline", "resolve_version": "20.2.3"}
+
+insert_title {"text": "Phase 4 conform 233902", "start": 108000, "title": "Text+", "backup_path": "<scratch>\\p4\\archive\\Phase-4-conform-233902_20261221_233926_99d99512.drp", "project_name": "Phase 4 conform 233902", "timeline_name": "phase-4-conform-233902_timeline", "resolve_version": "20.2.3"}
+
+place_audio {"label": "davance-cleaned", "track": 2, "placed": [{"file": "<scratch>\\p4\\proj\\06_AI_Assets\\processed_audio\\475780d8a922_cleaned.wav", "start": 108000, "duration": 210}, {"file": "<scratch>\\p4\\proj\\06_AI_Assets\\processed_audio\\a615eba23c61_cleaned.wav", "start": 108210, "duration": 210}, {"file": "<scratch>\\p4\\proj\\06_AI_Assets\\processed_audio\\7e0ff4fbd226_cleaned.wav", "start": 108420, "duration": 150}], "backup_path": "<scratch>\\p4\\archive\\Phase-4-conform-233902_20261221_233927_0995892f.drp", "project_name": "Phase 4 conform 233902", "timeline_name": "phase-4-conform-233902_timeline", "resolve_version": "20.2.3", "kept_camera_sound_for": [], "camera_sound_switched_off": true}
+
+add_markers {"markers": [{"name": "Audio Mix (3 sources)", "frame": 0, "result": "added"}], "backup_path": "<scratch>\\p4\\archive\\Phase-4-conform-233902_20261221_233928_06bacb76.drp", "project_name": "Phase 4 conform 233902", "timeline_name": "phase-4-conform-233902_timeline", "resolve_version": "20.2.3"}
+
+render_add_job {"codec": "H264", "format": "mp4", "job_id": "job-0001", "backup_path": "<scratch>\\p4\\archive\\Phase-4-conform-233902_20261221_233935_2b9106fa.drp", "output_path": "<scratch>/p4/proj\\09_Exports\\phase-4-conform-233902\\phase-4-conform-233902_v02_youtube_16x9.mp4", "project_name": "Phase 4 conform 233902", "timeline_name": "phase-4-conform-233902_timeline", "resolve_version": "20.2.3"}
+
+critical commands with a .drp backup first: 13 of 14
+.drp files in the archive folder: 13

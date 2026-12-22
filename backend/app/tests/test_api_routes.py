@@ -24,6 +24,7 @@ import pytest
 OWNER, SERVICE, ANON = "owner", "service", "anon"
 P = "/projects/{project_id}"
 R = P + "/renders/{render_id}"
+RS = P + "/research"
 SMOKE_ROUTES = [
     ("GET", "/health", None, None, ANON),
     ("GET", "/health/ready", None, None, ANON),
@@ -89,8 +90,20 @@ SMOKE_ROUTES = [
     ("GET", "/errors", None, {"project_id": "{project_id}"}, OWNER),
     ("GET", "/events", None, {"project_id": "{project_id}"}, OWNER),
     ("GET", "/controller/heartbeat", None, None, SERVICE),
+    ("POST", "/controller/heartbeat", {"status": {}}, None, SERVICE),
     ("GET", "/controller/pending_commands", None, None, SERVICE),
     ("POST", "/controller/result", {"command_id": "00000000-0000-0000-0000-000000000000", "ok": True}, None, SERVICE),
+    ("GET", "/library/research", None, {"q": "castle"}, OWNER),
+    ("GET", RS, None, None, OWNER),
+    ("POST", RS + "/sources", {"name": "Smoke source", "reference": "https://example.org/smoke", "text": "Smoke text."}, None, OWNER),
+    ("POST", RS + "/sources/wikipedia", {"title": "Sendai"}, None, OWNER),  # switched off in tests: 422, no network
+    ("GET", RS + "/sources/{source_id}", None, None, OWNER),
+    ("PATCH", RS + "/sources/{source_id}", {"verification_status": "RELIABLE"}, None, OWNER),
+    ("POST", RS + "/reports", {"topic": "Smoke topic"}, None, OWNER),
+    ("GET", RS + "/reports/{report_id}", None, None, OWNER),
+    ("POST", RS + "/reports/{report_id}/claims/{claim_id}/review", {"review": "VERIFIED"}, None, OWNER),
+    ("POST", RS + "/reports/{report_id}/decision", {"decision": "APPROVED"}, None, OWNER),
+    ("GET", RS + "/reports/{report_id}/export", None, None, OWNER),
 ]
 
 # Reachable without credentials by design.
@@ -135,6 +148,15 @@ UNKNOWN_ID_ROUTES = {
     "POST /workers/{task_id}/heartbeat": {"claim_token": "x"},
     "POST /workers/{task_id}/complete": {"agent_id": "A01", "claim_token": "x"},
     "POST /workers/{task_id}/fail": {"error_type": "smoke", "message": "smoke", "claim_token": "x"},
+    "GET " + RS: None,
+    "POST " + RS + "/sources": {"name": "x", "reference": "x"},
+    "GET " + RS + "/sources/{source_id}": None,
+    "PATCH " + RS + "/sources/{source_id}": {"notes": "x"},
+    "POST " + RS + "/reports": {"topic": "Smoke topic"},
+    "GET " + RS + "/reports/{report_id}": None,
+    "POST " + RS + "/reports/{report_id}/claims/{claim_id}/review": {"review": None},
+    "POST " + RS + "/reports/{report_id}/decision": {"decision": "APPROVED"},
+    "GET " + RS + "/reports/{report_id}/export": None,
 }
 SERVICE_ONLY = ("/publishing/result", "/publishing/pending", "/workers/", "/controller/")
 
@@ -199,6 +221,9 @@ def completed_project(db, owner_token, tmp_path):
         "publication_id": db.query(Publication).filter(Publication.project_id == project_id).first().id,
         "output_id": editing_output_id,
         "catalog_id": "agent-04",
+        "source_id": 0,  # research: unknown ids, so the routes answer 404
+        "report_id": 0,
+        "claim_id": "c1",
         "evidence": os.path.join(project_root, "12_License_Evidence", "owner-owned.txt"),
         "_status": db.get(Project, project_id).status.value,
     }

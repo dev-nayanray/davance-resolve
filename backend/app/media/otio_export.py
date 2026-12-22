@@ -58,7 +58,7 @@ def export_blueprint_to_otio(
     # Build the video track (V1).
     video_track = otio.schema.Track(name="V1")
     # Build the audio track (A1) — same clips for Phase 3 (sync sound).
-    audio_track = otio.schema.Track(name="A1")
+    audio_track = otio.schema.Track(name="A1", kind=otio.schema.TrackKind.Audio)
 
     rate = float(fps) if fps and fps > 0 else 30.0
 
@@ -91,7 +91,14 @@ def export_blueprint_to_otio(
         )
         clip.metadata["davance_role"] = shot.get("role", "A-roll")
         video_track.append(clip)
-        audio_track.append(otio.schema.Clip(name=clip.name + "_audio", source_range=clip.source_range))
+        # The camera sound of the same file, so Resolve links it instead of leaving it offline.
+        audio_track.append(otio.schema.Clip(
+            name=clip.name + "_audio",
+            media_reference=otio.schema.ExternalReference(
+                target_url=source_path, available_range=media_ref.available_range
+            ),
+            source_range=clip.source_range,
+        ))
 
     timeline.tracks.append(video_track)
     timeline.tracks.append(audio_track)
