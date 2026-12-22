@@ -115,6 +115,9 @@ class Settings(BaseSettings):
     # auto: Resolve in production, mock elsewhere. mock/resolve force the
     # path explicitly and keep test rendering separate from production.
     RENDER_MODE: str = "auto"
+    # Speech recognition (optional `transcription` extra): the faster-whisper model, downloaded once (free) and run
+    # on this machine. tiny (~75 MB) is fastest; small (~480 MB) is the default for usable word times.
+    WHISPER_MODEL: str = "small"
     RENDER_COMMAND_ACK_TIMEOUT_SECONDS: float = 300.0
     RENDER_TIMEOUT_SECONDS: float = 4 * 60 * 60.0
     RENDER_STATUS_POLL_INTERVAL_SECONDS: float = 5.0

@@ -64,6 +64,15 @@ def _truncate_postgres() -> None:
 
 
 @pytest.fixture(scope="function", autouse=True)
+def _no_speech_recognition_unless_asked(request, monkeypatch):
+    """Speech recognition is off in tests unless a test is marked `whisper`, so results do not depend on whether
+    the optional transcription extra happens to be installed on the machine."""
+    if request.node.get_closest_marker("whisper") is None:
+        monkeypatch.setattr("app.voice.transcripts.whisper_available", lambda: False)
+    yield
+
+
+@pytest.fixture(scope="function", autouse=True)
 def _postgres_isolation():
     """Isolate tests when the suite runs against shared PostgreSQL."""
     if _is_postgres_test_db():

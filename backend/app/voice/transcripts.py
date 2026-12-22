@@ -10,9 +10,10 @@ A phrase is {"start", "end", "text"}.
 """
 from __future__ import annotations
 
+import difflib
 import os
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.media import activity
 
@@ -93,6 +94,34 @@ def align_text(text: str, sound: activity.Activity) -> List[Dict[str, Any]]:
     return [p for p in phrases if p["end"] > p["start"]]
 
 
+def _tokens(text: str) -> List[str]:
+    return re.findall(r"[a-z0-9']+", text.lower())
+
+
+def align_to_words(text: str, words: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], int]:
+    """Your text, with times taken from the words speech recognition heard. Your words are kept (recognition can
+    mishear names and write numbers as digits); each phrase gets the times of its words that match a heard word.
+    Returns the phrases and how many of them had no matching word (those are left out, for the caller to place)."""
+    chunks = split_text(text)
+    mine: List[Tuple[int, str]] = [(i, tok) for i, chunk in enumerate(chunks) for tok in _tokens(chunk)]
+    heard: List[Tuple[int, str]] = [(j, tok) for j, w in enumerate(words) for tok in _tokens(w.get("word", ""))]
+    matcher = difflib.SequenceMatcher(a=[t for _, t in mine], b=[t for _, t in heard], autojunk=False)
+    times: Dict[int, List[Tuple[float, float]]] = {}
+    for block in matcher.get_matching_blocks():
+        for k in range(block.size):
+            chunk_index = mine[block.a + k][0]
+            word = words[heard[block.b + k][0]]
+            times.setdefault(chunk_index, []).append((float(word["start"]), float(word["end"])))
+    phrases, missing = [], 0
+    for i, chunk in enumerate(chunks):
+        found = times.get(i)
+        if not found:
+            missing += 1
+            continue
+        phrases.append({"start": round(min(s for s, _ in found), 3), "end": round(max(e for _, e in found), 3), "text": chunk})
+    return phrases, missing
+
+
 def _sidecar(path: str) -> Optional[Dict[str, str]]:
     stem = os.path.splitext(path)[0]
     for ext, kind in ((".srt", "srt"), (".vtt", "vtt"), (".txt", "text")):
@@ -111,6 +140,13 @@ def whisper_available() -> bool:
     return True
 
 
+def _heard_words(path: str, language: Optional[str]) -> List[Dict[str, Any]]:
+    from app.media.engine import transcribe_audio
+
+    result = transcribe_audio(path, language=language)
+    return [w for seg in result.get("segments") or [] for w in seg.get("words") or []]
+
+
 def transcript_for(path: str, given: Optional[Dict[str, Any]], sound: Optional[activity.Activity] = None,
                    use_whisper: bool = True, language: Optional[str] = None) -> Dict[str, Any]:
     """The phrases of one recording and where they came from."""
@@ -122,6 +158,13 @@ def transcript_for(path: str, given: Optional[Dict[str, Any]], sound: Optional[a
         try:
             if kind in {"srt", "vtt"}:
                 return {"phrases": parse_timed(found["content"]), "source": f"{origin} ({kind})", "timing": "as given"}
+            if use_whisper and whisper_available():
+                heard = _heard_words(path, language)
+                if heard:
+                    phrases, missing = align_to_words(found["content"], heard)
+                    if phrases and not missing:
+                        return {"phrases": phrases, "source": f"{origin} (text)",
+                                "timing": "your words; times from speech recognition"}
             sound = sound or activity.analyse(path)
             return {"phrases": align_text(found["content"], sound), "source": f"{origin} (text)",
                     "timing": "estimated from where the recording has sound"}
@@ -132,7 +175,7 @@ def transcript_for(path: str, given: Optional[Dict[str, Any]], sound: Optional[a
 
         result = transcribe_audio(path, language=language)
         phrases = [{"start": s["start"], "end": s["end"], "text": s["text"]} for s in result.get("segments") or [] if s.get("text")]
-        return {"phrases": phrases, "source": "faster-whisper (tiny, on this machine)", "timing": "from speech recognition",
-                "language": result.get("language")}
+        return {"phrases": phrases, "source": f"faster-whisper ({result.get('model')}, on this machine)",
+                "timing": "from speech recognition", "language": result.get("language")}
     return {"phrases": [], "source": None,
             "error": "no transcript: add one on the Finish page (speech recognition is not installed)"}

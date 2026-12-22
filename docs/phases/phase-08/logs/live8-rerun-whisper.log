@@ -1,0 +1,8 @@
+R. The editor adds a word, the owner gives the effect's licence and runs the sound again
+  ok   the editor saved the pronunciation list (200)
+  ok   the owner gave whoosh.wav its licence evidence (200)
+  ok   the owner ran the audio step again (200 {"id":"cf1c936d-8710-42c5-ab18-6108aaca565e","name":"Phase 8 Bay Morning 013912","slug":"phase-8-bay-morning-013912","type":"documentary","status":"AU)
+  state: READY_FOR_APPROVAL FINAL_RENDER_APPROVAL SUPERSEDED 
+
+problems seen by the browser: none
+RESULT: PASS

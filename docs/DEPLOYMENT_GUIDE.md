@@ -114,6 +114,19 @@ python -m controller.main
 Do not start production rendering until the probe passes on Resolve Studio
 20 and writes `RESOLVE_API_VERIFIED.json`.
 
+## 5b. Speech recognition (optional, free)
+
+Subtitles need a transcript. Without one, the owner can give it on the Finish page. To have the worker time
+transcripts itself, install the optional extra on the worker:
+
+```bash
+pip install ".[transcription]"   # faster-whisper; runs on the worker's CPU, sends nothing out
+```
+
+The model named by `WHISPER_MODEL` (default `small`, about 480 MB; `tiny` is about 75 MB and faster) is downloaded
+once, on first use, into the Hugging Face cache of the user running the worker. FFmpeg must be on `PATH`, because it
+decodes the audio. Recognition runs only on clips where speech was found and on narration.
+
 ## 6. Shared storage
 
 Backend and worker share the Compose `project_data` volume at

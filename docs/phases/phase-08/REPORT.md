@@ -18,7 +18,7 @@ Resolve stand-in. Not done:
 | Music, ambient sound and effects from cleared files | Done. Only CLEARED / CLEARED_WITH_ATTRIBUTION files from `05_Stock_Media`. Music is chosen by mood (tempo and notes a second, measured) or named by you, or "none". It dips under the voice by side-chain compression, and the dip is measured on the music stem. Ambient sound plays only in pauses of 2 s or more. Effects play at section changes when you ask. A library file without a licence is listed as "not cleared, not used" |
 | Mix of each cut | Done. Voice, music and effects stems plus a 24-bit mix per cut (main, highlight, short), at the target loudness with true peak ≤ −1 dBTP. The renderer uses the mix when its length matches the cut |
 | Voiceover or your recording, pronunciation list | Done. Your recording is placed in a pause (your time wins); a free draft computer voice is marked as a draft. Choosing a paid AI voice is refused by the API (422) and by the agent, and nothing is sent. The pronunciation list shows where each word is heard, to check by ear |
-| Subtitles, translation and sync | Done. Transcripts come from you (Finish page: SRT, WebVTT or text), a file beside the clip, or faster-whisper if installed (it is not). Subtitles follow the cut through the edit, with broadcast rules. Timing is checked per cue against the voice track of the finished mix. SRT and WebVTT downloads. Translation goes through the AI adapter; with the mock it is marked "not a real translation". Subtitles are burned into the cuts you choose (the short by default) |
+| Subtitles, translation and sync | Done. Transcripts come from you (Finish page: SRT, WebVTT or text), a file beside the clip, or faster-whisper (installed after your approval, see the addendum). Subtitles follow the cut through the edit, with broadcast rules. Timing is checked per cue against the voice track of the finished mix. SRT and WebVTT downloads. Translation goes through the AI adapter; with the mock it is marked "not a real translation". Subtitles are burned into the cuts you choose (the short by default) |
 | Thumbnails from real frames | Done. Frames come from the verified render: away from graphics, at least 0.6 s from cuts, and scored on sharpness, exposure and colour. Three different frames, with text in the calmer of the top and bottom bands; a panel is added when contrast is below 4.5:1. Each is JPEG ≤ 2 MB |
 | Titles, lower thirds, maps and effects | Done, with one part left to you:<ul><li>Drawn title, name captions (people matched to their clip or camera), place cards with coordinates, and an end card with your credits and licence attributions.</li><li>Placed in the safe area, contrast ≥ 4.5:1, burned into the render.</li><li>In Resolve: on their own video track (stand-in).</li><li>**An animated map is not drawn.** It needs your Fusion template, and the page gives the time to put it in.</li></ul> |
 
@@ -50,7 +50,7 @@ The setup:
 | Editor gave the guide's transcript and the choices (calm, narration script, Japanese, a person, a place, words, credits) on the Finish page | PASS | [browser log](logs/live8-browser.log), [screenshot](screenshots/p8-02-choices.png) |
 | Only three voice choices offered, none paid. The API refuses `ai_voice` even for the owner (422) and a viewer's change (403). The editor sees no "run again" | PASS | [browser log](logs/live8-browser.log) |
 | Main cut subtitles: 5 cues, timing **PASS** (5 of 5 in sync, median offset 0.0 s) | PASS | [finish log](logs/live8-finish.log), [screenshot](screenshots/p8-05-subtitles.png) |
-| Short subtitles: timing **WARN** (3 of 5 in sync); see below | WARN, reported as such | [screenshot](screenshots/p8-07-phone.png) |
+| Short subtitles: timing **WARN** (3 of 5 in sync); see below. **With speech recognition: PASS, 12 of 12** (addendum) | WARN, then PASS | [screenshot](screenshots/p8-07-phone.png) |
 | Japanese subtitle file made and marked as a mock translation | PASS | [finish log](logs/live8-finish.log) |
 | Pronunciation list: "quay" heard at 27.05 s. "Matsushima" listed as not heard, because the main cut does not use that sentence | PASS | [finish log](logs/live8-finish.log) |
 | Graphics: title, name caption (Aiko Sato — Harbour guide), place card (Matsushima Bay with coordinates), and end card with "calm_theme.wav — CC-BY-4.0" credited | PASS | [finish log](logs/live8-finish.log), [screenshot](screenshots/p8-06-graphics.png) |
@@ -180,7 +180,7 @@ New tests: `test_phase8.py` (18):
 - **Real DaVinci Resolve**: the graphics track, the stem tracks, switching the camera sound off, and importing the
   SRT were tested against the stand-in only.
 - **A paid AI voice**: not set up (needs your approval).
-- **faster-whisper**: not installed. The code uses it when present; untested with it.
+- **faster-whisper** on CI: the extra is not installed there, so its test skips. It is tested on this machine (addendum).
 - **A real translation provider**: only the mock was used.
 - **Your own recordings**: noise reduction and the music dip were tuned on a text-to-speech voice and generated
   noise and music.
@@ -203,5 +203,60 @@ Phase 9, Agents 10–12.
 1. Listen to the mixes on the Finish page: is the music level, the dip and the cleaning right?
 2. A paid AI voice (for example ElevenLabs): yes or no, and the monthly limit. Until then, your recording or the
    free draft voice is used.
-3. May I install faster-whisper (free, local, about 1 GB of model files) for transcripts with word times?
+3. ~~May I install faster-whisper?~~ You said yes; done (addendum).
 4. A real translation provider: it comes with the AI provider decision from Phase 5.
+
+## Addendum: speech recognition, after your approval (2026-12-23)
+
+You approved installing faster-whisper. It runs on this computer, is free, and sends nothing anywhere.
+
+**What changed**
+- **Install and model:**
+  - `pip install .[transcription]` installs faster-whisper. It was installed in the test environment.
+  - The model is the new setting `WHISPER_MODEL` (default `small`). It is downloaded once, about 480 MB (650 MB
+    on disk with its files), into the shared Hugging Face cache, and loaded once per process.
+  - The audio is decoded with FFmpeg: faster-whisper's own decoder failed with the installed PyAV 19.
+- **Your words, accurate times.** When you give plain text, **your words are kept** and each sentence takes the
+  times of the words speech recognition heard. Recognition alone wrote "Matsuzima" and "200" for "Matsushima" and
+  "two hundred". If any sentence cannot be matched to heard words, the whole transcript falls back to the estimate.
+  A recording with no transcript is transcribed by recognition itself.
+- **Only where speech was found.** Recognition runs only on A-roll sound and narration. B-roll and library sound
+  are never sent to it, because on noise or music it invents words. A test checks this.
+- **Tests stay predictable.** Recognition is switched off in tests unless a test is marked `whisper`, so results do
+  not depend on whether the extra is installed.
+
+**Results**
+- On the same live project, with the sound step run again:
+
+  | Cut | Subtitle timing |
+  |---|---|
+  | Main | PASS, 8 of 8 in sync |
+  | Short | PASS, 12 of 12 (was WARN, 3 of 5) |
+  | Highlight | PASS, 10 of 10 |
+
+- The two B-roll clips were not transcribed.
+- The render's loudness still matches the mix: −15.05 vs −15.18 LUFS.
+- The final render approval was again left to you. Logs: [rerun](logs/live8-rerun-whisper.log),
+  [finish](logs/live8-finish-whisper.log).
+- New tests:
+  - your words matched to heard words (misheard name, digits, an unspoken sentence counted as missing);
+  - on a real computer voice with a 2.5 s pause, the second sentence starts within 0.3 s of where its sound starts;
+  - B-roll is never sent to recognition (in the end-to-end test).
+- Full suites:
+  - SQLite: 618 passed ([log](logs/pytest_sqlite_full_whisper.log)). The catalogue file was run again after the Speech Recognition entry changed: 45 passed ([log](logs/pytest_catalog_whisper.log)).
+  - PostgreSQL: 9 + 619 passed ([PostgreSQL tests](logs/pytest_postgres_marked_whisper.log), [full run](logs/pytest_postgres_full_whisper.log)).
+  - The `whisper` test on its own: [log](logs/pytest_whisper_marked.log). Ruff clean.
+
+**Seen in the live run: a sentence subtitled twice.** In the main cut, "In winter the water is very clear." appears
+twice. The cause is my test clips. The second angle carries a recording time 2 s later, but its sound is the same
+recording, not shifted. So the edit, which joins angles by recording time, used the same sentence twice.
+
+With real cameras the sound is shifted too, so this should not happen. But angles are joined by camera clocks, not
+by sound (a Phase 7 limit). **A camera whose clock is off by a few seconds would repeat or skip words at an angle
+change.** Joining angles by their sound would fix that, but it is not built.
+
+The catalogue now lists Speech Recognition as VERIFIED, naming its test. That test skips where the extra is not
+installed.
+
+The Docker image does not include the extra, so a Docker worker has no speech recognition. I left Docker
+unchanged, because its database is not backed up. Setup steps: `docs/DEPLOYMENT_GUIDE.md`, section 5b.
