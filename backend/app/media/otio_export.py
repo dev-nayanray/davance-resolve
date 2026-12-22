@@ -18,7 +18,7 @@ controller falls back to FCPXML or to clip-by-clip `CreateTimelineFromClips`.
 from __future__ import annotations
 
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import opentimelineio as otio
 from loguru import logger
@@ -111,3 +111,77 @@ def export_blueprint_to_otio(
     otio.adapters.write_to_file(timeline, output_path)
     logger.info(f"exported OTIO to {output_path} ({len(shots)} shot(s))")
     return output_path
+
+
+def _frames(seconds: float, rate: float) -> int:
+    return int(round(float(seconds) * rate))
+
+
+def export_edit_to_otio(timeline: Dict[str, Any], output_path: str, name: str, fps: float = 30.0) -> Dict[str, Any]:
+    """Write one of Agent 4's timelines (main, highlight or short) as OTIO: V1, V2 (cutaways) and A1.
+
+    Times are rounded to whole frames once, at the cut points, so no gap or overlap is introduced by rounding.
+    A dissolve becomes an OTIO transition centred on the cut (half before, half after); Agent 4 only plans one
+    where both clips have that much media to spare. Returns what was written, for the step's report.
+    """
+    rate = float(fps) if fps and fps > 0 else 30.0
+    tracks = timeline.get("tracks") or {}
+    otio_timeline = otio.schema.Timeline(name=name)
+    otio_timeline.metadata["davance_edit"] = {k: timeline.get(k) for k in ("aspect", "seconds", "framing", "note")}
+
+    def clip_for(event: Dict[str, Any], start_frame: int, end_frame: int, suffix: str = "") -> otio.schema.Clip:
+        source_in = _frames(event["in"], rate)
+        length = end_frame - start_frame
+        ref = otio.schema.ExternalReference(target_url=event["file_path"])
+        clip = otio.schema.Clip(
+            name=f"{os.path.splitext(event['file'])[0]}_{start_frame}{suffix}", media_reference=ref,
+            source_range=otio.opentime.TimeRange(otio.opentime.RationalTime(source_in, rate), otio.opentime.RationalTime(length, rate)),
+        )
+        clip.metadata["davance"] = {"role": event.get("role"), "section": event.get("section"), "source_file_id": event["source_file_id"]}
+        return clip
+
+    def build(kind: str, events: List[Dict[str, Any]], otio_kind: str, suffix: str = "") -> Tuple[otio.schema.Track, int]:
+        track = otio.schema.Track(name=kind, kind=otio_kind)
+        position = 0
+        count = 0
+        for event in sorted(events, key=lambda e: e["start"]):
+            start, end = _frames(event["start"], rate), _frames(event["start"] + event["seconds"], rate)
+            if end - start <= 0:
+                continue
+            if start > position:
+                track.append(otio.schema.Gap(source_range=otio.opentime.TimeRange(
+                    duration=otio.opentime.RationalTime(start - position, rate))))
+            track.append(clip_for(event, max(start, position), end, suffix))
+            position = end
+            count += 1
+        return track, count
+
+    v1, v1_count = build("V1", tracks.get("V1") or [], otio.schema.TrackKind.Video)
+    dissolves = 0
+    for transition in timeline.get("transitions") or []:
+        cut = _frames(transition["at"], rate)
+        half = max(1, _frames(transition["seconds"], rate) // 2)
+        position = 0
+        for index, item in enumerate(list(v1)):
+            if isinstance(item, otio.schema.Clip) and position == cut and index > 0:
+                v1.insert(index, otio.schema.Transition(
+                    name="Cross Dissolve", transition_type=otio.schema.TransitionTypes.SMPTE_Dissolve,
+                    in_offset=otio.opentime.RationalTime(half, rate), out_offset=otio.opentime.RationalTime(half, rate)))
+                dissolves += 1
+                break
+            if not isinstance(item, otio.schema.Transition):
+                position += item.duration().to_frames()
+    v2, v2_count = build("V2", tracks.get("V2") or [], otio.schema.TrackKind.Video)
+    a1, a1_count = build("A1", tracks.get("A1") or [], otio.schema.TrackKind.Audio, suffix="_audio")
+    otio_timeline.tracks.append(v1)
+    if v2_count:
+        otio_timeline.tracks.append(v2)
+    otio_timeline.tracks.append(a1)
+    out_dir = os.path.dirname(output_path)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+    otio.adapters.write_to_file(otio_timeline, output_path)
+    frames = int(v1.duration().to_frames())
+    logger.info(f"exported OTIO {name} to {output_path}: V1 {v1_count}, V2 {v2_count}, A1 {a1_count}, {dissolves} dissolve(s)")
+    return {"name": name, "otio_path": output_path, "video_clips": v1_count + v2_count, "v1_clips": v1_count,
+            "v2_clips": v2_count, "audio_clips": a1_count, "dissolves": dissolves, "duration_frames": frames, "fps": rate}

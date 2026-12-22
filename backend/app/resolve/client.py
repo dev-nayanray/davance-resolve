@@ -33,6 +33,7 @@ ALLOWED_COMMANDS = {
     "import_media",
     "create_bin",
     "import_otio",
+    "open_timeline",
     "create_timeline_from_clips",
     "add_marker",
     "add_markers",

@@ -1,0 +1,33 @@
+C. After the rerun (API)
+  state: READY_FOR_APPROVAL COLOR_APPROVAL SUPERSEDED 
+  ok   there are two edit versions (2)
+  ok   the clip you left out stays out after the rerun
+  ok   the part of the street clip you chose is used ([2.0, 9.0])
+  ok   every use of the street clip is inside 2-9 s
+  ok   editing_plan is waiting for the owner
+  test approval editing_plan: 201
+  state: COLOR COLOR_APPROVAL SUPERSEDED 
+  ok   timeline v2 made
+  OTIO files: ['phase-7-guided-walk-001921_highlight_v1.otio', 'phase-7-guided-walk-001921_highlight_v2.otio', 'phase-7-guided-walk-001921_main_v1.otio', 'phase-7-guided-walk-001921_main_v2.otio', 'phase-7-guided-walk-001921_short_v1.otio', 'phase-7-guided-walk-001921_short_v2.otio']
+  ok   version 1 is still there next to version 2 (nothing overwritten)
+  ok   the colour step used the look you chose (warm_documentary)
+  ok   the blue clip's cast is corrected and the check on its frames passed
+  ok   cameras are matched to an A-roll camera
+  ok   color_grade is waiting for the owner
+  test approval color_grade: 201
+  state: READY_FOR_APPROVAL FINAL_RIGHTS_REVIEW PENDING 
+  ok   audio_mix is waiting for the owner
+  test approval audio_mix: 201
+  state: RIGHTS_REVIEW PRE_RENDER_QC PENDING 
+  ok   final_rights_review is waiting for the owner
+  test approval final_rights_review: 201
+  state: READY_FOR_APPROVAL FINAL_RENDER_APPROVAL WAITING_APPROVAL 
+  state: READY_FOR_APPROVAL FINAL_RENDER_APPROVAL WAITING_APPROVAL 
+  renders: phase-7-guided-walk-001921_v01_youtube_16x9.mp4 {'highlight': ('phase-7-guided-walk-001921_v01_highlight_16x9.mp4', 'PASS_WITH_WARNINGS'), 'short': ('phase-7-guided-walk-001921_v01_shorts_9x16.mp4', 'PASS_WITH_WARNINGS')}
+  ok   the main edit rendered
+  ok   the highlight rendered and passed post-render QC
+  ok   the short rendered at 1080x1920 and passed post-render QC
+  ok   the project waits at the final render approval for the owner
+
+problems seen by the browser: none
+RESULT: PASS

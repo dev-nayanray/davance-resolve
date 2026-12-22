@@ -12,7 +12,7 @@ import json
 import os
 import zipfile
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -25,7 +25,7 @@ from app.agents.synthetic import get_agent
 from app.agents.validator import validate_output
 from app.config import get_settings
 from app.db.base import SessionLocal
-from app.db.models import Approval, Project, Publication, PublishStatus, Render, Task
+from app.db.models import Approval, Project, Publication, PublishStatus, QCStatus, Render, Task
 from app.render.dispatcher import (
     RenderDispatchError,
     RenderLifecycleError,
@@ -128,30 +128,48 @@ def _execute_resolve_timeline(
     for shot in shots:
         if not shot.get("source_file_path"):
             shot["source_file_path"] = media_by_sha.get(shot.get("source_file_id"), "")
-    timeline_name = f"{project.slug}_timeline"
+    # Every run makes new timelines, named with its version: a timeline already in Resolve (perhaps changed by
+    # hand) is never replaced. A retry of the same task keeps its version.
+    version = 1 + (
+        db.query(Task.id)
+        .filter(Task.project_id == project.id, Task.stage == task.stage, Task.created_at < task.created_at,
+                Task.output_id.isnot(None))
+        .count()
+    )
     resolve_root = input_data.get("resolve_project_root")
     if not resolve_root:
         if render_mode() == "resolve":
             raise AgentInputValidationError(task, ["resolve_project_root"])
         resolve_root = os.path.join("/tmp/davance_resolve_projects", project.slug)
     os.makedirs(resolve_root, exist_ok=True)
-    otio_path = os.path.join(resolve_root, f"{project.slug}_timeline.otio")
-    from app.media.otio_export import export_blueprint_to_otio
+    fps = float(input_data.get("brief", {}).get("frame_rate") or 30.0)
+    from app.media.otio_export import export_blueprint_to_otio, export_edit_to_otio
 
-    export_blueprint_to_otio(
-        editing_plan.get("editing_blueprint") or {},
-        shots,
-        otio_path,
-        project_name=timeline_name,
-        fps=float(input_data.get("brief", {}).get("frame_rate") or 30.0),
-    )
-    if not os.path.isfile(otio_path) or os.path.getsize(otio_path) <= 0:
+    edit = (editing_plan.get("editing_blueprint") or {}).get("edit")
+    timelines: List[Dict[str, Any]] = []
+    if isinstance(edit, dict):
+        for kind in ("main", "highlight", "short"):
+            part = edit.get(kind) or {}
+            if not (part.get("tracks") or {}).get("V1"):
+                continue
+            name = f"{project.slug}_{kind}_v{version}"
+            written = export_edit_to_otio(part, os.path.join(resolve_root, f"{name}.otio"), name, fps=fps)
+            written.update(kind=kind, aspect=part.get("aspect"), seconds=part.get("seconds"))
+            timelines.append(written)
+    else:  # an editing plan from before Phase 7: one track, as before
+        name = f"{project.slug}_timeline_v{version}"
+        path = os.path.join(resolve_root, f"{name}.otio")
+        export_blueprint_to_otio(editing_plan.get("editing_blueprint") or {}, shots, path, project_name=name, fps=fps)
+        timelines.append({"kind": "main", "name": name, "otio_path": path, "aspect": "16:9"})
+    if not timelines or any(not os.path.isfile(t["otio_path"]) or os.path.getsize(t["otio_path"]) <= 0 for t in timelines):
         return ExecutionResult(
             ok=False,
             error="OTIO timeline export did not produce a file",
             error_type="resolve_timeline_error",
             retryable=False,
         )
+    timeline_name = timelines[0]["name"]
+    otio_path = timelines[0]["otio_path"]
 
     command_results: Dict[str, Any] = {}
     if render_mode() == "resolve":
@@ -170,14 +188,14 @@ def _execute_resolve_timeline(
             "timeline_name": timeline_name,
         }
 
-        def run_command(command: str, *, critical: bool = True, **payload: Any):
-            cmd = new_command(command, **base, **payload)
+        def run_command(command: str, *, critical: bool = True, key: str = "", **payload: Any):
+            cmd = new_command(command, **{**base, **payload})
             command_id = controller.enqueue(
                 cmd,
                 project_id=project.id,
                 critical=critical,
                 task_id=task.id,
-                idempotency_key=f"timeline:{task.id}:{command}",
+                idempotency_key=f"timeline:{task.id}:{command}{':' + key if key else ''}",
             )
             result = controller.wait_result(
                 command_id,
@@ -185,7 +203,7 @@ def _execute_resolve_timeline(
                 poll_interval_seconds=min(1.0, settings.RENDER_STATUS_POLL_INTERVAL_SECONDS),
                 description=f"{command} acknowledgement",
             )
-            command_results[command] = {
+            command_results[command + (f":{key}" if key else "")] = {
                 "command_id": command_id,
                 "ok": result.ok,
                 "value": result.value,
@@ -228,14 +246,22 @@ def _execute_resolve_timeline(
                     error_type="resolve_timeline_error",
                     retryable=False,
                 )
-        imported_otio = run_command("import_otio", otio_path=otio_path)  # timeline_name is in the base payload
-        if not imported_otio.ok:
-            return ExecutionResult(
-                ok=False,
-                error=imported_otio.error or "Resolve OTIO timeline import failed",
-                error_type="resolve_timeline_error",
-                retryable=False,
+        for timeline in timelines:
+            vertical = timeline.get("aspect") == "9:16"
+            imported_otio = run_command(
+                "import_otio", key=timeline["kind"], otio_path=timeline["otio_path"], timeline_name=timeline["name"],
+                expected_timeline_name=timeline["name"],
+                timeline_settings={"useCustomSettings": "1", "timelineResolutionWidth": "1080",
+                                   "timelineResolutionHeight": "1920"} if vertical else None,
             )
+            if not imported_otio.ok:
+                return ExecutionResult(
+                    ok=False,
+                    error=imported_otio.error or f"Resolve OTIO import of {timeline['name']} failed",
+                    error_type="resolve_timeline_error",
+                    retryable=False,
+                )
+            timeline["resolve"] = imported_otio.value
         saved = run_command("save_project")
         if not saved.ok:
             return ExecutionResult(
@@ -248,7 +274,7 @@ def _execute_resolve_timeline(
     output = {
         "agent_id": "A01",
         "schema_version": "0.1.0",
-        "summary": f"Resolve timeline prepared for {project.name}.",
+        "summary": f"Resolve timelines v{version} prepared for {project.name}: " + ", ".join(t["name"] for t in timelines) + ".",
         "warnings": [] if render_mode() == "resolve" else ["mock mode: Resolve workstation not contacted"],
         "project_brief": input_data.get("brief"),
         "status_summary": (
@@ -260,6 +286,8 @@ def _execute_resolve_timeline(
         "final_report": {
             "timeline_name": timeline_name,
             "otio_path": otio_path,
+            "version": version,
+            "timelines": timelines,
             "shot_count": len(shots),
             "mode": render_mode(),
             "resolve_verified": render_mode() == "resolve",
@@ -303,11 +331,13 @@ def _execute_render(
         )
     conform = (render.command_ids or {}).get("conform") or {}
     manual_steps = list(conform.get("manual_steps") or [])
+    extras, extra_warnings = _render_cuts(db, task, project, input_data, session_factory, controller_client)
     output = {
         "agent_id": "A01",
         "schema_version": "0.1.0",
-        "summary": f"Verified render {render.filename} completed.",
-        "warnings": [f"done by hand in Resolve: {step}" for step in manual_steps],
+        "summary": f"Verified render {render.filename} completed."
+        + "".join(f" {e['kind'].capitalize()}: {e['filename']} (QC {e['qc_status']})." for e in extras if e.get("filename")),
+        "warnings": [f"done by hand in Resolve: {step}" for step in manual_steps] + extra_warnings,
         "project_brief": input_data.get("brief"),
         "status_summary": "Render completed and verified; ready for post-render QC.",
         "approval_request": None,
@@ -329,9 +359,57 @@ def _execute_render(
             "mode": render_mode(),
             "conform": conform.get("steps") or {},
             "manual_steps": manual_steps,
+            "cuts": extras,  # Agent 4's highlight and short, each rendered and checked; approved with the main edit
         },
     }
     return _validate_service_output("A01", output)
+
+
+CUT_PRESETS = {"highlight": "highlight_16x9", "short": "shorts_9x16"}
+
+
+def _render_cuts(db: Session, task: Task, project: Project, input_data: Dict[str, Any],
+                 session_factory: Callable[[], Session], controller_client: Any) -> tuple[List[Dict[str, Any]], List[str]]:
+    """Render the highlight and the short when the edit has them, and run post-render QC on each.
+
+    They wait at the same final render approval as the main edit; nothing is exported or published here.
+    """
+    from app.render.dispatcher import _kind_shots, _plan_seconds
+    from app.render.post_render_qc import post_render_qc
+    from app.agents.a07_post_render import is_silent_plan
+
+    cuts: List[Dict[str, Any]] = []
+    warnings: List[str] = []
+    for kind, preset in CUT_PRESETS.items():
+        if not _kind_shots(input_data, kind):
+            continue
+        try:
+            render = dispatch_render(db, task, project, preset_name=preset, exports_root=input_data.get("exports_root"),
+                                     client=controller_client, session_factory=session_factory, kind=kind)
+        except (RenderLifecycleError, RenderDispatchError) as exc:
+            cuts.append({"kind": kind, "preset": preset, "status": "FAILED", "qc_status": "NOT RUN", "error": str(exc)})
+            warnings.append(f"the {kind} did not render: {exc}")
+            continue
+        if render.status.value != "COMPLETED":
+            cuts.append({"kind": kind, "preset": preset, "status": render.status.value, "qc_status": "NOT RUN",
+                         "error": render.error})
+            warnings.append(f"the {kind} render ended {render.status.value}: {render.error}")
+            continue
+        qc = post_render_qc(render.file_path, preset, expected_duration=_plan_seconds(input_data, kind),
+                            loudness_target_preset=preset, expect_silent=is_silent_plan(input_data.get("audio_plan")))
+        try:
+            render.qc_status = QCStatus(str(qc.get("qc_status", "")).upper())
+            db.commit()
+        except ValueError:
+            pass
+        cuts.append({"kind": kind, "preset": preset, "status": "COMPLETED", "render_id": render.id,
+                     "filename": render.filename, "file_path": render.file_path, "version": render.version,
+                     "duration_seconds": render.duration_seconds, "width": render.width, "height": render.height,
+                     "qc_status": qc.get("qc_status"), "qc_report": qc.get("qc_report"),
+                     "technical_errors": qc.get("technical_errors") or []})
+        if qc.get("technical_errors"):
+            warnings.append(f"the {kind} QC found: {'; '.join(map(str, qc['technical_errors']))}")
+    return cuts, warnings
 
 
 def _execute_publishing(db: Session, task: Task, input_data: Dict[str, Any]) -> ExecutionResult:

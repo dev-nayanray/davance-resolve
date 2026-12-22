@@ -161,10 +161,13 @@ def test_a03_uses_llm_for_creative_blueprint():
     })
     assert result.ok, f"A03 failed: {result.error}"
     assert result.validation_status == "VALID"
-    # The mock LLM produces a hook_text field in the editing_blueprint.
+    # Phase 7: the rules make the edit; the AI's blueprint (here the mock's hook_text) is kept as a
+    # suggestion beside it, labelled with its provider, and not applied.
     bp = result.output_json.get("editing_blueprint", {})
-    assert "hook_text" in bp, f"LLM hook_text missing; blueprint: {bp}"
-    assert "LLM Test Project" in bp["hook_text"]
+    suggestion = bp.get("ai_suggestion") or {}
+    assert "LLM Test Project" in (suggestion.get("blueprint") or {}).get("hook_text", ""), f"AI suggestion missing; blueprint: {bp}"
+    assert suggestion["applied"] is False and suggestion["provider"] == "mock"
+    assert bp["edit"]["made_by"] == "rules" and result.output_json["shots"]
 
 
 def test_a03_falls_back_to_deterministic_on_llm_failure():

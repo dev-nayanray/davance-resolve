@@ -1,0 +1,24 @@
+making clips
+project 803e52a2-1ddb-459f-84e9-57da8b9dce8b
+intake {'scanned': 5, 'assets_created': 5, 'folders_scanned': ['02_Raw_Footage']}
+  state: READY_FOR_APPROVAL EDITING_PLAN_APPROVAL WAITING_APPROVAL 
+A. Agent 4's first edit (API)
+  roles: {'a_guide_talks.mp4': 'A-roll', 'b_guide_second_angle.mp4': 'A-roll', 'c_street.mp4': 'B-roll', 'd_harbour.mp4': 'B-roll', 'e_blue_dusk.mp4': 'B-roll'}
+  ok   the two clips where the guide talks are A-roll (speech found in the sound)
+  ok   the other three are B-roll
+  ok   the two angles of the guide form a multi-camera group
+  ok   the main edit switches between both angles
+  ok   B-roll covers the A-roll as cutaways on V2 (3)
+  ok   the highlight exists and says the footage is short of 2 minutes
+  ok   the short is 9:16, 60.0 s
+  missing shots: []
+  ok   editing_plan is waiting for the owner
+  test approval editing_plan: 201
+  state: READY_FOR_APPROVAL COLOR_APPROVAL WAITING_APPROVAL 
+  timelines v1: ['phase-7-guided-walk-001921_main_v1', 'phase-7-guided-walk-001921_highlight_v1', 'phase-7-guided-walk-001921_short_v1']
+  ok   timeline v1 written (main, highlight, short)
+  state: READY_FOR_APPROVAL COLOR_APPROVAL WAITING_APPROVAL 
+  ok   Agents 5 and 6 graded the edit
+
+problems seen by the browser: none
+RESULT: PASS

@@ -21,7 +21,7 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.db.models import AgentOutput, Project, ProjectAsset, Render
+from app.db.models import AgentOutput, Project, ProjectAsset, Render, RenderStatus
 
 MEDIA_TYPES = {
     ".mp4": "video/mp4", ".mov": "video/quicktime", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
@@ -86,12 +86,24 @@ def _ffmpeg_frame(source: str, seconds: float, target: str, video_filter: str = 
     return target if os.path.isfile(target) else None
 
 
+def _per_channel(value: Any, default: float) -> List[float]:
+    if isinstance(value, (list, tuple)) and len(value) == 3:
+        return [float(v) for v in value]
+    return [float(default if value is None else value)] * 3
+
+
 def _cdl_filter(cdl: Dict[str, Any]) -> str:
-    """ASC CDL slope/offset/power and saturation, approximated with FFmpeg."""
-    slope, offset, power = (float(cdl.get(k, d)) for k, d in (("slope", 1.0), ("offset", 0.0), ("power", 1.0)))
-    channel = f"clip(pow(clip((val/255)*{slope:.4f}+{offset:.4f}\\,0\\,1)\\,{power:.4f})*255\\,0\\,255)"
+    """ASC CDL slope/offset/power (one number or one per channel) and saturation, approximated with FFmpeg."""
+    slope, offset, power = (_per_channel(cdl.get(k), d) for k, d in (("slope", 1.0), ("offset", 0.0), ("power", 1.0)))
+    channels = [f"clip(pow(clip((val/255)*{slope[i]:.4f}+{offset[i]:.4f}\\,0\\,1)\\,{power[i]:.4f})*255\\,0\\,255)"
+                for i in range(3)]
     saturation = float(cdl.get("saturation", 1.0))
-    return f"lutrgb=r='{channel}':g='{channel}':b='{channel}',hue=s={saturation:.3f}"
+    return f"lutrgb=r='{channels[0]}':g='{channels[1]}':b='{channels[2]}',hue=s={saturation:.3f}"
+
+
+def _slope_text(cdl: Dict[str, Any]) -> str:
+    slope = _per_channel(cdl.get("slope"), 1.0)
+    return f"slope {slope[0]:.2f}" if len(set(slope)) == 1 else "slope " + " / ".join(f"{v:.2f}" for v in slope)
 
 
 class _Builder:
@@ -141,18 +153,29 @@ def build_previews(db: Session, project: Project, approval_type: str, result: Di
                 source = b.asset(cdl.get("shot_ref"))
                 b.add("image", b.frame(source, 1.0, "before"), f"Shot {i} before", "original", f"shot-{i}")
                 b.add("image", b.frame(source, 1.0, "after", _cdl_filter(cdl)), f"Shot {i} after",
-                      f"slope {float(cdl.get('slope', 1)):.2f} · approximate preview; the final grade is made in Resolve", f"shot-{i}")
+                      f"{_slope_text(cdl)} · approximate preview; the final grade is made in Resolve", f"shot-{i}")
         elif approval_type == "audio_mix":
             for item in (result.get("audio_editing_plan") or {}).get("processed_audio_files") or []:
                 measured = item.get("measured_lufs")
                 caption = f"{measured:.1f} LUFS after cleaning" if isinstance(measured, (int, float)) else ""
                 b.add("audio", item.get("processed_path"), os.path.basename(str(item.get("source_path") or "audio")), caption)
         elif approval_type == "final_render":
+            from app.render.dispatcher import main_renders, render_kind
+
             render = (
-                db.query(Render).filter(Render.project_id == project.id).order_by(Render.id.desc()).first()
+                main_renders(db.query(Render).filter(Render.project_id == project.id)).order_by(Render.id.desc()).first()
             )
             if render:
                 b.add("video", render.file_path, render.filename, f"{render.width}x{render.height} · {render.duration_seconds or 0:.1f} s")
+                # Agent 4's highlight and short from the same render step: approved with the main edit.
+                extras = (db.query(Render).filter(Render.project_id == project.id, Render.task_id == render.task_id,
+                                                  Render.status == RenderStatus.COMPLETED).order_by(Render.id).all()
+                          if render.task_id else [])
+                for extra in extras:
+                    kind = render_kind(extra)
+                    if kind != "main":
+                        b.add("video", extra.file_path, extra.filename,
+                              f"{kind} · {extra.width}x{extra.height} · {extra.duration_seconds or 0:.1f} s")
         elif approval_type in ("package", "publish"):
             for thumb in b.latest_output("A09").get("thumbnails") or []:
                 b.add("image", thumb.get("file_path"), f"Thumbnail {thumb.get('variation_id', '')}", thumb.get("concept") or "")

@@ -220,9 +220,10 @@ def _render_is_verified(render: Render) -> bool:
 
 
 def _latest_verified_render(db: Session, project_id: str) -> Optional[Render]:
+    from app.render.dispatcher import main_renders
+
     renders = (
-        db.query(Render)
-        .filter(Render.project_id == project_id, Render.status == RenderStatus.COMPLETED)
+        main_renders(db.query(Render).filter(Render.project_id == project_id, Render.status == RenderStatus.COMPLETED))
         .order_by(Render.version.desc(), Render.completed_at.desc(), Render.created_at.desc(), Render.id.desc())
         .all()
     )
@@ -482,6 +483,12 @@ def build_agent_input(db: Session, task: Task) -> Dict[str, Any]:
         elif stage == WorkflowStage.FINAL_DELIVERY:
             input_data["final_delivery"] = data
     input_data["artifact_sources"] = provenance
+
+    # The owner's and editors' changes on the Edit page; Agent 4 applies them on every run.
+    if task.stage == int(WorkflowStage.EDITING_PLAN):
+        from app.editing.changes import in_force
+
+        input_data["edit_overrides"] = in_force(db, task.project_id)
 
     # Research the owner approved; nothing from a report that is waiting or rejected.
     from app.research.report import approved_for_agents

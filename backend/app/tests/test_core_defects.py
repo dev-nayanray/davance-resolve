@@ -66,14 +66,15 @@ def _audio_input(root: Path, paths: list[str], rights: list[dict] | None = None,
     }
 
 
-def _project_with_clips(db, root: Path, clips: list[str], *, cleared: bool = True, name: str = "Defects") -> Project:
+def _project_with_clips(db, root: Path, clips: list[str], *, cleared: bool = True, name: str = "Defects",
+                        target_duration: float | None = None) -> Project:
     engine.init_project_folders(str(root))
     evidence = root / "12_License_Evidence" / "owner.txt"
     evidence.write_text("owner footage")
     project = machine.create_project(
         db, name=name, slug=name.lower().replace(" ", "-"), project_type="youtube_essay",
         brief={"render_preset": "youtube_16x9"}, aspect_ratio="16:9", frame_rate=30.0, resolution="640x360",
-        target_platforms={"youtube": True},
+        target_platforms={"youtube": True}, **({"target_duration": target_duration} if target_duration else {}),
     )
     project.root_path = str(root)
     for clip in clips:
@@ -303,8 +304,10 @@ def test_multi_clip_render_contains_every_planned_shot(db, tmp_path):
     _run_to_render_qc(db, project.id)
     plan = db.get(AgentOutput, _latest(db, project.id, WorkflowStage.EDITING_PLAN).output_id).output_json
     planned = sum(s["out_point_seconds"] - s["in_point_seconds"] for s in plan["shots"])
-    render = db.query(Render).filter(Render.project_id == project.id).first()
-    assert len(plan["shots"]) == 3
+    from app.render.dispatcher import main_renders
+
+    render = main_renders(db.query(Render).filter(Render.project_id == project.id)).first()  # not the highlight or short
+    assert {s["source_file_id"] for s in plan["shots"]} == {engine.compute_sha256(str(c)) for c in clips}  # every clip is in the edit
     assert render is not None and abs(render.duration_seconds - planned) < 0.5
 
 

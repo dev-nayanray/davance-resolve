@@ -259,6 +259,6 @@ def test_timeline_stage_builds_the_project_and_the_edit_in_resolve(db, tmp_path,
     opened = resolve.GetProjectManager().GetCurrentProject()
     assert opened.GetName() == project.name and opened.GetSetting("timelineFrameRate") == "30"
     timeline = opened.GetCurrentTimeline()
-    assert timeline.GetName() == f"{project.slug}_timeline"
+    assert timeline.GetName() == f"{project.slug}_timeline_v1"  # each run makes a new, numbered timeline (Phase 7)
     assert len(timeline.GetItemListInTrack("video", 1)) == len(data["editing_plan"]["shots"])
     assert len(timeline.GetItemListInTrack("audio", 1)) == len(data["editing_plan"]["shots"])  # camera sound, linked

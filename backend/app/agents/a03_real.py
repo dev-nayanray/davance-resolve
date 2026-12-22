@@ -1,37 +1,76 @@
-"""Real A03 Editing & Storytelling agent — now with LLM support.
+"""Real A03 agent: Agent 4, video editing and storytelling.
 
-Phase 3 implementation (deterministic heuristic) + Phase L (LLM integration).
+Reads Agent 3's verified footage analysis (score, verdict, speech, camera and recording time), Agent 1's plan
+(rebuilt with the research approved now, as the Plan page shows it) and the owner's manual changes from the Edit
+page, and makes the edit with fixed rules (`app.editing.edit`): A-roll and B-roll, sections, cutaways,
+multi-camera groups, dissolves, a highlight, a short and the missing-shot list.
 
-Reads A02's verified footage analysis and produces an editing blueprint with
-per-shot ID + timecode provenance — every shot references a real source file
-(sha256) and timecode within that file's duration. The source-of-truth
-validator enforces this.
+The rules always make the edit, so every shot is a real file (sha256) and every time lies inside that file.
+The AI provider's suggestion is kept beside the edit for the owner to read; it is not applied.
 
-The LLM provides the CREATIVE blueprint (hook text, shot roles, pacing,
-structure) while the deterministic code provides the MEASURED values (sha256,
-timecodes, duration). The LLM never invents a measured value — the source-of-
-truth validator rejects any output that does.
-
-When the LLM provider is "mock" (the default), the agent uses the deterministic
-heuristic. When the owner configures a real LLM provider (LLM_PROVIDER=openai
-+ LLM_API_KEY), the agent uses the LLM for the creative fields and falls back
-to the heuristic if the LLM call fails.
-
-Hard rule (enforced by the schema validator):
-  Every shot's `source_file_id` must reference a real sha256 from the A02
-  media_inventory. The `in_point_seconds` and `out_point_seconds` must be
-  within that file's duration_seconds.
+Hard rule (enforced by the schema validator): every shot's `source_file_id` is a sha256 from the media
+inventory and its in and out points lie within that file's duration.
 """
 from __future__ import annotations
 
 import os
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from loguru import logger
 
 from app.agents.base import BaseAgent
 from app.agents.schemas import A03Output
-from app.ai.client import get_llm
+from app.editing.edit import build_edit
+from app.planning.production import build_plan
+
+
+def usable_media(media: List[Dict[str, Any]]):
+    """Unique, readable videos that Agent 3 did not reject and that are not a copy of a better clip.
+
+    Returns (usable, left_out) where each clip left out carries its reason.
+    """
+    usable: List[Dict[str, Any]] = []
+    left_out: List[Dict[str, Any]] = []
+    for m in media:
+        if not (m.get("duration_seconds") or {}).get("value", 0) > 0 or not (m.get("width") or {}).get("value", 0) > 0:
+            continue
+        name = os.path.basename(m.get("file_path", ""))
+        if m.get("duplicate_of") is not None:
+            twin = m["duplicate_of"].get("value") if isinstance(m["duplicate_of"], dict) else m["duplicate_of"]
+            left_out.append({"source_file_id": m.get("sha256"), "file": name, "reason": f"duplicate of {os.path.basename(str(twin))}"})
+            continue
+        quality = m.get("quality") or {}
+        if quality.get("verdict") == "reject":
+            left_out.append({"source_file_id": m.get("sha256"), "file": name,
+                             "reason": "; ".join(quality.get("reasons") or ["rejected by the shot check"])})
+        elif m.get("near_duplicate_of"):
+            left_out.append({"source_file_id": m.get("sha256"), "file": name, "reason": f"near-duplicate of {m['near_duplicate_of'][:12]}"})
+        else:
+            usable.append(m)
+    return usable, left_out
+
+
+def _ai_suggestion(usable: List[Dict[str, Any]], brief: Dict[str, Any], plan: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The AI provider's own blueprint, kept for the owner to read. Never applied."""
+    try:
+        from app.ai.client import get_llm
+
+        llm = get_llm()
+        result = llm.structured(
+            system_prompt=("You are the Editing & Storytelling Agent. Suggest a hook, shot roles and pacing for the edit. "
+                           "Use only the sha256 values given; never invent a timecode outside a file's duration."),
+            user_prompt=f"Project: {brief.get('name', 'project')}",
+            output_model=A03Output,
+            facts={"media_inventory": usable, "name": brief.get("name", "Untitled Project"),
+                   "target_duration": brief.get("target_duration", 60), "production_plan": plan},
+        )
+        if result.ok and result.output:
+            provider = getattr(llm, "name", "unknown")
+            return {"blueprint": result.output.model_dump().get("editing_blueprint"), "applied": False, "provider": provider,
+                    "note": "the test provider: made up, not a real suggestion" if provider == "mock" else None}
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"A03 AI suggestion failed: {exc!r}")
+    return None
 
 
 class A03Real(BaseAgent):
@@ -40,42 +79,11 @@ class A03Real(BaseAgent):
     OUTPUT_MODEL = A03Output
 
     def produce_output(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Produce the A03 editing blueprint from A02's verified footage analysis.
-
-        Uses the LLM for the creative blueprint (hook, roles, pacing) when
-        available; falls back to the deterministic heuristic otherwise.
-        """
         media: List[Dict[str, Any]] = input_data.get("media_inventory", [])
         brief = input_data.get("brief", {})
-        project_name = brief.get("name", "Untitled Project")
-
-        # Unique video files with a non-zero duration that Agent 3 did not reject; near-duplicates of a
-        # better clip are left out too. Each clip left out is listed with its reason.
-        usable: List[Dict[str, Any]] = []
-        left_out: List[Dict[str, Any]] = []
-        for m in media:
-            if not (m.get("duration_seconds") or {}).get("value", 0) > 0 or not (m.get("width") or {}).get("value", 0) > 0:
-                continue
-            if m.get("duplicate_of") is not None:
-                twin = m["duplicate_of"].get("value") if isinstance(m["duplicate_of"], dict) else m["duplicate_of"]
-                left_out.append({"source_file_id": m.get("sha256"), "file": os.path.basename(m.get("file_path", "")),
-                                 "reason": f"duplicate of {os.path.basename(str(twin))}"})
-                continue
-            quality = m.get("quality") or {}
-            if quality.get("verdict") == "reject":
-                left_out.append({"source_file_id": m.get("sha256"), "file": os.path.basename(m.get("file_path", "")),
-                                 "reason": "; ".join(quality.get("reasons") or ["rejected by the shot check"])})
-            elif m.get("near_duplicate_of"):
-                left_out.append({"source_file_id": m.get("sha256"), "file": os.path.basename(m.get("file_path", "")),
-                                 "reason": f"near-duplicate of {m['near_duplicate_of'][:12]}"})
-            else:
-                usable.append(m)
-        # Best measured shots first (when Agent 3 scored them), then the longest.
-        usable.sort(key=lambda m: (m.get("best_shot_score") if m.get("best_shot_score") is not None else -1,
-                                   (m.get("duration_seconds") or {}).get("value", 0)), reverse=True)
+        usable, left_out = usable_media(media)
         notes = [f"left out {x['file']}: {x['reason']}" for x in left_out]
 
-        # If no usable footage, produce an empty (but valid) blueprint.
         if not usable:
             return {
                 "agent_id": "A03",
@@ -88,107 +96,55 @@ class A03Real(BaseAgent):
                 "scene_timing": {},
             }
 
-        # Try the LLM first; fall back to the deterministic heuristic.
-        try:
-            llm = get_llm()
-            if llm is not None:
-                result = llm.structured(
-                    system_prompt=(
-                        "You are the Editing & Storytelling Agent. Build an editing blueprint "
-                        "from the verified footage analysis. You choose the hook, the shot roles "
-                        "(A-roll, B-roll, cutaway), the structure (hook → main → closing), and the "
-                        "pacing. You NEVER invent a source_file_id — use only the sha256 values "
-                        "provided in the media_inventory. You NEVER invent a timecode outside a "
-                        "file's duration. Mark anything you estimate as 'estimated'."
-                    ),
-                    user_prompt=(
-                        f"Project: {project_name}\n\n"
-                        f"Media inventory ({len(usable)} usable clips):\n"
-                        + "\n".join(
-                            f"  - sha256={m.get('sha256', '')}, duration={((m.get('duration_seconds') or {}).get('value', 0))}s"
-                            for m in usable[:5]
-                        )
-                    ),
-                    output_model=A03Output,
-                    facts={
-                        "media_inventory": usable,
-                        "name": project_name,
-                        "target_duration": brief.get("target_duration", 60),
-                        # research the owner approved: facts, and labelled interpretations, legends, disputes
-                        "research": input_data.get("research"),
-                        # Agent 1's production plan: direction, script outline, storyboard
-                        "production_plan": (input_data.get("project_intake") or {}).get("production_plan"),
-                    },
-                )
-                if result.ok and result.output:
-                    # The LLM produced a valid A03Output. Return it.
-                    output_dict = result.output.model_dump()
-                    # Verify the LLM didn't invent any sha256s.
-                    real_shas = {m.get("sha256", "") for m in usable}
-                    valid_shots = [
-                        s for s in output_dict.get("shots", [])
-                        if s.get("source_file_id", "") in real_shas
-                    ]
-                    if len(valid_shots) != len(output_dict.get("shots", [])):
-                        logger.warning(
-                            f"A03 LLM invented {len(output_dict.get('shots', [])) - len(valid_shots)} "
-                            f"shot(s) with unknown sha256; filtering to valid shots only"
-                        )
-                        output_dict["shots"] = valid_shots
-                    output_dict["warnings"] = list(output_dict.get("warnings") or []) + notes
-                    if isinstance(output_dict.get("editing_blueprint"), dict):
-                        output_dict["editing_blueprint"]["left_out"] = left_out
-                    return output_dict
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(f"A03 LLM call failed: {exc!r}; falling back to deterministic heuristic")
+        # Agent 1's plan with the research approved now (step 1 runs before any research can be approved).
+        plan = build_plan(brief, input_data.get("research"))
+        overrides = input_data.get("edit_overrides") or {}
+        target = brief.get("target_duration") or (plan.get("direction") or {}).get("length_seconds")
+        edit = build_edit(usable, plan, overrides, float(target) if target else None)
+        main = edit["main"]
+        left_out = left_out + edit["left_out_by_you"]
+        notes = [f"left out {x['file']}: {x['reason']}" for x in left_out]
 
-        # Deterministic heuristic fallback (the original Phase 3 implementation).
-        plan = self._deterministic_blueprint(usable, project_name)
-        plan["warnings"] += notes
-        plan["editing_blueprint"]["left_out"] = left_out
-        return plan
-
-    def _deterministic_blueprint(self, usable: List[Dict[str, Any]], project_name: str) -> Dict[str, Any]:
-        """The original Phase 3 deterministic heuristic (no LLM)."""
-        shots: List[Dict[str, Any]] = []
-        roles = ["A-roll", "B-roll", "cutaway"]
-        for i, m in enumerate(usable[:3]):
-            duration = (m.get("duration_seconds") or {}).get("value", 0)
-            in_point = min(1.0, max(0.0, duration - 1.0)) if duration > 0 else 0.0
-            out_point = min(in_point + 15.0, duration) if duration > 0 else in_point
-            shots.append(
-                {
-                    "shot_id": f"shot_{i+1:03d}",
-                    "source_file_id": m.get("sha256", ""),
-                    "in_point_seconds": round(in_point, 3),
-                    "out_point_seconds": round(out_point, 3),
-                    "role": roles[i % len(roles)],
-                }
-            )
-
-        total_duration = sum(s["out_point_seconds"] - s["in_point_seconds"] for s in shots)
-        hook_end = min(5.0, total_duration * 0.2)
-        closing_start = max(hook_end, total_duration * 0.85)
+        # Something to look at: clips left out and missing shots. Notes on the highlight, the short and
+        # dissolves are in the edit itself (Edit page).
+        warnings = list(notes) + [f"missing shots for {m['title']}: {m['reason']}" for m in edit["missing_shots"]]
+        sections = {s["id"]: s for s in edit["sections"]}
+        opening = (sections.get("hook") or {}).get("seconds", 0.0)
+        closing = (sections.get("closing") or {}).get("seconds", 0.0)
+        a_roll = sum(1 for c in edit["clips"] if c["role"] == "A-roll")
+        summary = (
+            f"Edit of {main['seconds']:.1f} s in {len(edit['sections'])} sections from {len(edit['clips'])} clips "
+            f"({a_roll} A-roll, {len(edit['clips']) - a_roll} B-roll); {len(main['tracks']['V2'])} cutaways, "
+            f"{len(main['transitions'])} dissolves, {len(edit['multicam'])} multi-camera group(s). "
+            f"Highlight {edit['highlight']['seconds']:.0f} s, short {edit['short']['seconds']:.0f} s. "
+            f"Missing shots: {len(edit['missing_shots'])}."
+        )
+        blueprint = {
+            "structure": " → ".join(s["title"] for s in edit["sections"]),
+            "hook_end_seconds": round(opening, 3),
+            "closing_start_seconds": round(main["seconds"] - closing, 3),
+            "target_duration": round(main["seconds"], 3),
+            "left_out": left_out,
+            "edit": edit,
+        }
+        suggestion = _ai_suggestion(usable, brief, plan)
+        if suggestion:
+            blueprint["ai_suggestion"] = suggestion
         return {
             "agent_id": "A03",
             "schema_version": "0.1.0",
-            "summary": f"Editing blueprint produced from {len(shots)} shot(s). Total: {total_duration:.1f}s.",
-            "warnings": [] if len(shots) >= 3 else [f"only {len(shots)} usable shot(s); recommend at least 3 clips"],
-            "editing_blueprint": {
-                "structure": "hook → main → closing",
-                "hook_end_seconds": round(hook_end, 3),
-                "closing_start_seconds": round(closing_start, 3),
-                "target_duration": round(total_duration, 3),
-            },
-            "shots": shots,
+            "summary": summary,
+            "warnings": warnings,
+            "editing_blueprint": blueprint,
+            "shots": main["shots"],
             "timeline_structure": {
-                "tracks": ["V1", "A1"],
-                "clip_count": len(shots),
-                "total_duration_seconds": round(total_duration, 3),
+                "tracks": ["V1", "V2", "A1"],
+                "clip_count": len(main["tracks"]["V1"]) + len(main["tracks"]["V2"]),
+                "total_duration_seconds": round(main["seconds"], 3),
             },
             "scene_timing": {
-                "opening": round(hook_end, 3),
-                "main": round(closing_start - hook_end, 3),
-                "closing": round(total_duration - closing_start, 3),
+                "opening": round(opening, 3),
+                "main": round(main["seconds"] - opening - closing, 3),
+                "closing": round(closing, 3),
             },
         }

@@ -164,7 +164,9 @@ class TimelineItem:
         self._media = media
         self._source_start = source_start
         self._kind = kind
-        self.cdl: Optional[Dict[str, str]] = None
+        self.cdl: Optional[Dict[str, str]] = None  # node 1, as before
+        self.cdls: Dict[int, Dict[str, str]] = {}
+        self.nodes = 1
         self.luts: Dict[int, str] = {}
         self.markers: Dict[int, Dict[str, Any]] = {}
         self._comp = _FusionComp() if kind == "fusion_title" else None
@@ -199,13 +201,15 @@ class TimelineItem:
 
     @_live
     def GetNumNodes(self):
-        return 1
+        # A new clip has one node; the scripting API cannot add more (a test sets `nodes` to stand for a node
+        # tree the owner made, or a grade template applied by hand).
+        return self.nodes
 
     @_live
     def SetCDL(self, cdl):
         if not isinstance(cdl, dict) or set(cdl) - {"NodeIndex", "Slope", "Offset", "Power", "Saturation"}:
             return False
-        if str(cdl.get("NodeIndex")) != "1":
+        if not str(cdl.get("NodeIndex")).isdigit() or not 1 <= int(cdl["NodeIndex"]) <= self.nodes:
             return False
         for key in ("Slope", "Offset", "Power"):
             if key in cdl and _triple(cdl[key]) is None:
@@ -215,12 +219,14 @@ class TimelineItem:
                 float(cdl["Saturation"])
             except (TypeError, ValueError):
                 return False
-        self.cdl = {k: str(v) for k, v in cdl.items()}
+        self.cdls[int(cdl["NodeIndex"])] = {k: str(v) for k, v in cdl.items()}
+        if int(cdl["NodeIndex"]) == 1:
+            self.cdl = self.cdls[1]
         return True
 
     @_live
     def SetLUT(self, nodeIndex, lutPath):
-        if not isinstance(nodeIndex, int) or not 1 <= nodeIndex <= 1:
+        if not isinstance(nodeIndex, int) or not 1 <= nodeIndex <= self.nodes:
             return False
         if not str(lutPath).lower().endswith(".cube") or not os.path.isfile(lutPath):
             return False
@@ -262,6 +268,8 @@ class Timeline:
         self.tracks: Dict[str, List[List[TimelineItem]]] = {"video": [[]], "audio": [[]], "subtitle": []}
         self.track_enabled: Dict[tuple, bool] = {("video", 1): True, ("audio", 1): True}
         self.markers: Dict[int, Dict[str, Any]] = {}
+        self.transitions: List[Dict[str, Any]] = []
+        self.settings: Dict[str, str] = {}
 
     def _end(self) -> int:
         ends = [i._start + i._duration for track in self.tracks["video"] + self.tracks["audio"] for i in track]
@@ -281,8 +289,18 @@ class Timeline:
 
     @_live
     def GetSetting(self, settingName=None):
-        settings = {"timelineFrameRate": f"{self._fps:g}"}
+        settings = {"timelineFrameRate": f"{self._fps:g}", **self.settings}
         return settings if settingName is None else settings.get(settingName, "")
+
+    @_live
+    def SetSetting(self, settingName, settingValue):
+        # Assumption: a timeline takes its own resolution once useCustomSettings is "1"; the frame rate is fixed.
+        if settingName == "timelineFrameRate" or not isinstance(settingValue, str):
+            return False
+        if settingName != "useCustomSettings" and self.settings.get("useCustomSettings") != "1":
+            return False
+        self.settings[settingName] = settingValue
+        return True
 
     @_live
     def GetTrackCount(self, trackType):
@@ -489,11 +507,19 @@ class MediaPool:
         fps = float(self._project._settings.get("timelineFrameRate", "24"))
         tracks = (data.get("tracks") or {}).get("children") or []
         clips_by_name: Dict[str, Dict[str, Any]] = {}
-        planned: Dict[str, List[Dict[str, Any]]] = {"video": [], "audio": []}
+        # Each OTIO track becomes its own track, in file order (assumption: real Resolve does the same).
+        planned: Dict[str, List[List[Dict[str, Any]]]] = {"video": [], "audio": []}
+        transitions: List[Dict[str, Any]] = []
         for track in tracks:
             kind = "video" if track.get("kind") == "Video" else "audio"
+            planned[kind].append([])
             position = 0
             for child in track.get("children") or []:
+                if child.get("OTIO_SCHEMA", "").startswith("Transition"):
+                    # Assumption: Resolve keeps an SMPTE dissolve as a cross dissolve; the stand-in only records it.
+                    transitions.append({"track": (kind, len(planned[kind])), "at": position,
+                                        "type": child.get("transition_type"), "name": child.get("name")})
+                    continue
                 rng = child.get("source_range") or {}
                 rate = float(rng.get("duration", {}).get("rate") or 0)
                 if rate and abs(rate - fps) > 0.01:
@@ -512,22 +538,27 @@ class MediaPool:
                     path = (clips_by_name.get(str(child.get("name", "")).removesuffix("_audio")) or {}).get("path")
                 if not path or not os.path.isfile(path):
                     return None
-                planned[kind].append({"path": path, "start": position, "duration": duration, "source_start": source_start})
+                planned[kind][-1].append({"path": path, "start": position, "duration": duration,
+                                          "source_start": source_start})
                 position += duration
         timeline = self._project._new_timeline(name, fps)
         if timeline is None:
             return None
-        for kind, entries in planned.items():
-            for entry in entries:
-                media = self._item_for(entry["path"])
-                if media is None and options.get("importSourceClips", True):
-                    imported = self.ImportMedia([entry["path"]]) or []
-                    media = imported[0] if imported else None
-                if media is None:
-                    return None
-                timeline.tracks[kind][0].append(TimelineItem(
-                    self._session, name=media.GetName(), start=timeline._start_frame + entry["start"],
-                    duration=entry["duration"], media=media, source_start=entry["source_start"]))
+        timeline.transitions = transitions
+        for kind, track_entries in planned.items():
+            for index, entries in enumerate(track_entries):
+                while len(timeline.tracks[kind]) <= index:
+                    timeline.AddTrack(kind)
+                for entry in entries:
+                    media = self._item_for(entry["path"])
+                    if media is None and options.get("importSourceClips", True):
+                        imported = self.ImportMedia([entry["path"]]) or []
+                        media = imported[0] if imported else None
+                    if media is None:
+                        return None
+                    timeline.tracks[kind][index].append(TimelineItem(
+                        self._session, name=media.GetName(), start=timeline._start_frame + entry["start"],
+                        duration=entry["duration"], media=media, source_start=entry["source_start"]))
         self._project._current_timeline = timeline
         return timeline
 

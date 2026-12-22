@@ -168,7 +168,7 @@ def test_scenarios_a_b_c_full_production_path(db, tmp_path):
 
     # Scenario B: timeline, color/Fusion/audio, rights, and gates.
     _run_worker(db, 2)  # Resolve timeline (mock OTIO), color
-    assert (root / "07_Resolve_Project" / f"{project.slug}_timeline.otio").is_file()
+    assert (root / "07_Resolve_Project" / f"{project.slug}_main_v1.otio").is_file()  # versioned main timeline (Phase 7)
     _approve(db, project, owner, "color_grade", WorkflowStage.COLOR)
     _run_worker(db, 2)  # Fusion and audio
     _approve(db, project, owner, "audio_mix", WorkflowStage.AUDIO)
@@ -179,7 +179,16 @@ def test_scenarios_a_b_c_full_production_path(db, tmp_path):
 
     # Scenario C: pre-QC, explicit mock render, post-QC, package, delivery.
     _run_worker(db, 3)  # pre-render QC, render, post-render QC
-    render = db.query(Render).filter(Render.project_id == project.id).one()
+    from app.render.dispatcher import main_renders, render_kind
+
+    # Phase 7: the render step also renders Agent 4's highlight and short; delivery uses the main render.
+    render = main_renders(db.query(Render).filter(Render.project_id == project.id)).one()
+    cuts = {render_kind(r): r for r in db.query(Render).filter(Render.project_id == project.id)}
+    assert set(cuts) <= {"main", "highlight", "short"}
+    for kind, cut in cuts.items():
+        assert cut.status == RenderStatus.COMPLETED, (kind, cut.error)
+    if "short" in cuts:
+        assert (cuts["short"].width, cuts["short"].height) == (1080, 1920)
     assert render.status == RenderStatus.COMPLETED
     assert render.sha256 and len(render.sha256) == 64
     assert render.size and render.size > 0

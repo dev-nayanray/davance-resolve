@@ -13,6 +13,7 @@ const PAGES = [
   ["plan", "Plan"],
   ["research", "Research"],
   ["shots", "Shots"],
+  ["edit", "Edit & Grade"],
   ["assets", "Assets & Rights"],
   ["qc", "QC Reports"],
   ["publishing", "Publishing"],

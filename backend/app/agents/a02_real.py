@@ -25,7 +25,7 @@ from loguru import logger
 from app.agents.base import BaseAgent
 from app.agents.schemas import A02Output
 from app.config import get_settings
-from app.media import camera, engine, vision
+from app.media import camera, engine, speech, vision
 
 PROXY_FOLDER = "08_Proxy_Media"
 
@@ -184,6 +184,8 @@ def _analyse_quality(items: List[Dict[str, Any]], proxies: Dict[str, Optional[st
         }
         quality["thresholds"] = dict(vision.THRESHOLDS)
         item["quality"] = quality
+        # Speech in the original's sound (A-roll or B-roll for Agent 4); read only.
+        item["speech"] = speech.detect(item["file_path"], has_audio=bool((item.get("audio_tracks") or {}).get("value")))
         clips.append({"key": item["sha256"], "name": os.path.basename(item["file_path"]), "hashes": hashes, "quality": quality,
                       "pixels": (item["width"]["value"] or 0) * (item["height"]["value"] or 0), "item": item})
     vision.mark_near_duplicates(clips)

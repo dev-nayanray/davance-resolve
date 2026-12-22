@@ -108,6 +108,11 @@ SMOKE_ROUTES = [
     ("POST", P + "/shots/{sha256}/label", {"label": "GOOD"}, None, OWNER),
     ("GET", "/shots/agreement", None, None, OWNER),
     ("GET", P + "/plan", None, None, OWNER),
+    ("GET", P + "/edit", None, None, OWNER),
+    ("PUT", P + "/edit/changes/{sha256}", {"role": "B_ROLL"}, None, OWNER),  # unknown clip: 404
+    ("DELETE", P + "/edit/changes/{sha256}", None, None, OWNER),  # no change in force: 404
+    ("GET", P + "/edit/compare", None, {"a": 1, "b": 1}, OWNER),
+    ("PUT", P + "/edit/look", {"look": "warm_documentary"}, None, OWNER),
 ]
 
 # Reachable without credentials by design.
@@ -164,6 +169,11 @@ UNKNOWN_ID_ROUTES = {
     "GET " + P + "/shots": None,
     "POST " + P + "/shots/{sha256}/label": {"label": "BAD"},
     "GET " + P + "/plan": None,
+    "GET " + P + "/edit": None,
+    "PUT " + P + "/edit/changes/{sha256}": {"role": "A_ROLL"},
+    "DELETE " + P + "/edit/changes/{sha256}": None,
+    "GET " + P + "/edit/compare": None,
+    "PUT " + P + "/edit/look": {"look": "cool"},
 }
 SERVICE_ONLY = ("/publishing/result", "/publishing/pending", "/workers/", "/controller/")
 

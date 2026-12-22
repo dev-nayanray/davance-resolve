@@ -200,9 +200,35 @@ def _validate_dispatch(
     return input_data, str(exports_root), source
 
 
-def _planned_segments(input_data: Dict[str, Any]) -> Optional[List[Segment]]:
+EDIT_KINDS = ("main", "highlight", "short")
+
+
+def render_kind(render: Render) -> str:
+    """main, highlight or short. The cut is the last part of the render's idempotency key (main has none)."""
+    tail = str(render.idempotency_key or "").rsplit(":", 1)[-1]
+    return tail if tail in EDIT_KINDS[1:] else "main"
+
+
+def main_renders(query: Any) -> Any:
+    """Leave out the highlight and short renders: delivery, QC and publishing work on the main edit."""
+    return query.filter(~Render.idempotency_key.like("%:highlight"), ~Render.idempotency_key.like("%:short"))
+
+
+def _kind_shots(input_data: Dict[str, Any], kind: str) -> List[Dict[str, Any]]:
+    """The shots of one cut: the plan's shot list for the main edit, the edit's picture track for the others."""
+    if kind == "main":
+        return (input_data.get("editing_plan") or {}).get("shots") or []
+    edit = ((input_data.get("editing_plan") or {}).get("editing_blueprint") or {}).get("edit") or {}
+    return [
+        {"shot_id": f"{kind}-{n:03d}", "source_file_id": e.get("source_file_id"),
+         "in_point_seconds": e.get("in"), "out_point_seconds": e.get("out")}
+        for n, e in enumerate(((edit.get(kind) or {}).get("tracks") or {}).get("V1") or [], start=1)
+    ]
+
+
+def _planned_segments(input_data: Dict[str, Any], kind: str = "main") -> Optional[List[Segment]]:
     """The approved shot list as render segments, or None when there is no plan."""
-    shots = (input_data.get("editing_plan") or {}).get("shots") or []
+    shots = _kind_shots(input_data, kind)
     if not shots:
         return None
     paths = {
@@ -329,9 +355,9 @@ def _update_render(
     return db.get(Render, render_id)
 
 
-def _plan_seconds(input_data: Dict[str, Any]) -> Optional[float]:
+def _plan_seconds(input_data: Dict[str, Any], kind: str = "main") -> Optional[float]:
     """Length of the approved edit, or None when there is no shot list."""
-    shots = (input_data.get("editing_plan") or {}).get("shots") or []
+    shots = _kind_shots(input_data, kind)
     try:
         total = sum(float(s["out_point_seconds"]) - float(s["in_point_seconds"]) for s in shots)
     except (KeyError, TypeError, ValueError):
@@ -511,6 +537,7 @@ def _dispatch_mock(
     produce_corrupt: bool,
     produce_zero_frames: bool,
     segments: Optional[List[Segment]] = None,
+    fill: bool = False,
 ) -> Render:
     render = _update_render(
         db,
@@ -529,6 +556,7 @@ def _dispatch_mock(
             produce_corrupt=produce_corrupt,
             produce_zero_frames=produce_zero_frames,
             segments=segments,
+            fill=fill,
         )
     except Exception as exc:  # noqa: BLE001
         failed = _fail_render(db, render, RenderStatus.FAILED, f"mock render failed: {exc!r}")
@@ -663,6 +691,28 @@ def _manual_steps_confirmed(db: Session, render: Render, steps: List[str]) -> bo
     return ((previous.command_ids or {}).get("conform") or {}).get("manual_steps") == steps
 
 
+def _open_timeline(db: Session, render: Render, *, controller: Any, task: Optional[Task], project: Project,
+                   base_payload: Dict[str, Any], new_command: Callable[..., Any], settings: Any) -> None:
+    command_id = controller.enqueue(
+        new_command("open_timeline", **base_payload), project_id=project.id, critical=True,
+        task_id=task.id if task else render.task_id, render_id=render.id,
+        idempotency_key=f"{render.idempotency_key}:open_timeline",
+    )
+    try:
+        result = controller.wait_result(
+            command_id, timeout_seconds=settings.RENDER_COMMAND_ACK_TIMEOUT_SECONDS,
+            poll_interval_seconds=min(1.0, settings.RENDER_STATUS_POLL_INTERVAL_SECONDS),
+            description="open_timeline acknowledgement",
+        )
+    except TimeoutError as exc:
+        failed = _fail_render(db, render, RenderStatus.NEEDS_REVIEW, f"open_timeline: {exc}")
+        raise RenderLifecycleError(failed.error or str(exc)) from exc
+    if not result.ok:
+        failed = _fail_render(db, render, RenderStatus.FAILED,
+                              f"could not open timeline {base_payload['timeline_name']}: {result.error}")
+        raise RenderLifecycleError(failed.error or "open_timeline failed")
+
+
 def _dispatch_resolve(
     db: Session,
     render: Render,
@@ -672,6 +722,7 @@ def _dispatch_resolve(
     input_data: Dict[str, Any],
     client: Any = None,
     session_factory: Optional[Callable[[], Session]] = None,
+    kind: str = "main",
 ) -> Render:
     from app.resolve.client import ResolveControllerClient, new_command
 
@@ -685,9 +736,16 @@ def _dispatch_resolve(
     timeline = input_data.get("resolve_timeline") or {}
     timeline_name = (
         timeline.get("timeline_name")
+        or (timeline.get("final_report") or {}).get("timeline_name")  # where the timeline step stores it
         or timeline.get("name")
         or f"{project.slug}_timeline"
     )
+    versioned = {t.get("kind"): t.get("name") for t in (timeline.get("final_report") or {}).get("timelines") or []
+                 if isinstance(t, dict)}
+    if kind != "main" and not versioned.get(kind):
+        failed = _fail_render(db, render, RenderStatus.FAILED, f"no {kind} timeline was made in Resolve")
+        raise RenderLifecycleError(failed.error or "no timeline")
+    timeline_name = versioned.get(kind) or timeline_name
     base_payload = {
         "project_id": project.id,
         "render_id": render.id,
@@ -697,6 +755,10 @@ def _dispatch_resolve(
         "timeline_name": timeline_name,
         "idempotency_key": render.idempotency_key,
     }
+
+    if versioned:  # several timelines: make this cut's the current one before anything is applied to it
+        _open_timeline(db, render, controller=controller, task=task, project=project, base_payload=base_payload,
+                       new_command=new_command, settings=settings)
 
     # 0) Conform: apply the approved colour, title, audio and markers in Resolve first.
     render = _conform_in_resolve(
@@ -895,7 +957,7 @@ def _dispatch_resolve(
                 error=None,
             ) or render
             try:
-                return _complete_render(db, verifying, _plan_seconds(input_data))
+                return _complete_render(db, verifying, _plan_seconds(input_data, kind))
             except Exception as exc:  # noqa: BLE001
                 failed = _fail_render(db, verifying, RenderStatus.NEEDS_REVIEW, str(exc))
                 raise RenderLifecycleError(failed.error or str(exc)) from exc
@@ -941,8 +1003,12 @@ def dispatch_render(
     idempotency_key: Optional[str] = None,
     client: Any = None,
     session_factory: Optional[Callable[[], Session]] = None,
+    kind: str = "main",
 ) -> Render:
     """Dispatch and drive one render to a verified terminal state.
+
+    `kind` is the cut: the main edit, or Agent 4's highlight or short, each from its own shots (and in Resolve
+    from its own timeline).
 
     Duplicate dispatch with the same idempotency key returns the existing
     active/completed/needs-review render instead of creating another export.
@@ -963,6 +1029,8 @@ def dispatch_render(
         artifact_key = task.id if task else "manual"
         input_version = task.input_version if task else "manual"
         idempotency_key = f"render:{project.id}:{artifact_key}:{preset_name}:{input_version}"
+        if kind != "main":
+            idempotency_key += f":{kind}"
     render, existed = _create_render_record(
         db,
         task=task,
@@ -987,7 +1055,8 @@ def dispatch_render(
             source_clip_path=source,
             produce_corrupt=produce_corrupt,
             produce_zero_frames=produce_zero_frames,
-            segments=None if source_clip_path else _planned_segments(input_data),
+            segments=None if source_clip_path else _planned_segments(input_data, kind),
+            fill=kind == "short",  # the short is cropped to fill 9:16, not letterboxed
         )
     return _dispatch_resolve(
         db,
@@ -997,6 +1066,7 @@ def dispatch_render(
         input_data=input_data,
         client=client,
         session_factory=session_factory,
+        kind=kind,
     )
 
 

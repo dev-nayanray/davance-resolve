@@ -239,6 +239,7 @@ def detect_silence(file_path: str, threshold_db: float = -50.0, min_duration_s: 
 LOUDNESS_TARGETS = {
     "youtube_16x9": (-16.0, -14.0),   # YouTube: -14 ± 2
     "shorts_9x16": (-16.0, -14.0),
+    "highlight_16x9": (-16.0, -14.0),
     "master": (-24.0, -22.0),         # broadcast master
     "podcast": (-18.0, -16.0),
 }

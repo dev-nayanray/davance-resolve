@@ -1,0 +1,26 @@
+B1. Owner opens Edit & Grade
+  ok   the page shows version 1 and its timelines
+  ok   the multi-camera group says how it was synced
+  ok   missing shots are listed
+  ok   highlight and short shown
+  ok   the grade shows the correction check per clip
+B2. Owner makes two changes
+  ok   the leave-out change is shown
+  ok   the trim change is shown
+B3. Editor can change, viewer cannot
+  ok   editor sees the change form
+  ok   only the owner can make the edit again
+  ok   viewer sees no controls
+  ok   viewer sees the changes
+  ok   the API refuses a viewer's change
+B4. Owner makes the edit again
+  ok   version 2 is shown
+B5. Compare versions 1 and 2
+  compare: Compare versions | Older | Version 1 | Version 2 | Newer | Version 1 | Version 2 | Compare | Removed d_harbour.mp4 (9.3 s) | Trimmed c_street.mp4: 9.0 s → 6.5 s | Trimmed e_blue_dusk.mp4: 10.8 s → 10.4 s | Moved c_street.mp4: main (V1, V2) → hook, main (V1) | Moved e_blue_dusk.mp4: closing, main (V1, V2) → main, closing (V1) |  | Lengths: main 45.1 s → 44.9 s · highlight 88.5 s → 71.5 s · short 60
+  ok   the comparison lists the clip you left out as removed
+  ok   the comparison gives the lengths of both versions
+B6. Phone
+  ok   the Edit page fits a phone (390 <= 390)
+
+problems seen by the browser: none
+RESULT: PASS

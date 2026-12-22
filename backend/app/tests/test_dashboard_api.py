@@ -209,7 +209,10 @@ def test_each_decision_shows_what_it_is_about(client, db, project, owner_token):
         _decide(db, project.id, approval_type, stage)
         _drain(db)
     video = _pending(client, owner_token, "final_render")["previews"]
-    assert [p["kind"] for p in video] == ["video"] and _fetch(client, video[0]["url"]).headers["content-type"] == "video/mp4"
+    # Phase 7: the main edit first, then Agent 4's highlight (and short, when there is footage for one) with it.
+    assert {p["kind"] for p in video} == {"video"} and _fetch(client, video[0]["url"]).headers["content-type"] == "video/mp4"
+    assert not video[0]["caption"].startswith(("highlight", "short"))
+    assert all(p["caption"].startswith(("highlight", "short")) for p in video[1:])
     _decide(db, project.id, "final_render", WorkflowStage.POST_RENDER_QC)
     _drain(db)
     package = _pending(client, owner_token, "package")["previews"]

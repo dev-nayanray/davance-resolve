@@ -30,7 +30,8 @@ GATES = (
 @pytest.fixture
 def project(db, tmp_path):
     clip = _clip(tmp_path / "p" / "02_Raw_Footage" / "clip.mp4", seconds=5)
-    return _project_with_clips(db, tmp_path / "p", [clip])
+    # A 4 s plan for 5 s of footage: nothing missing, so AUTO has nothing to show the owner.
+    return _project_with_clips(db, tmp_path / "p", [clip], target_duration=4)
 
 
 def _auth(token) -> dict:
@@ -230,8 +231,8 @@ def test_no_mode_can_approve_rights_render_package_or_publishing(db, project):
 
 
 def test_auto_mode_asks_the_owner_when_there_is_something_to_look_at(db, tmp_path):
-    clip = _clip(tmp_path / "p" / "02_Raw_Footage" / "mute.mp4", audio=None)
-    project = _project_with_clips(db, tmp_path / "p", [clip])
+    clip = _clip(tmp_path / "p" / "02_Raw_Footage" / "mute.mp4", audio=None, seconds=5)
+    project = _project_with_clips(db, tmp_path / "p", [clip], target_duration=4)  # the edit itself has nothing missing
     machine.set_project_mode(db, project.id, "AUTO", by="1")
     _drain(db)
     assert _latest(db, project.id, WorkflowStage.AUDIO_APPROVAL).status == TaskStatus.WAITING_APPROVAL

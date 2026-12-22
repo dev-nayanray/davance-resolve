@@ -1,4 +1,8 @@
-"""Real A04 Color Grading agent.
+"""Real A04 Color Grading agent: blueprint Agents 5 (technical correction) and 6 (look and nodes).
+
+Phase 7: the correction is made per clip, grouped by camera and matched to the A-roll camera, and checked on
+the frames (app/grading/grade.py); the look and its node plan come from the brief's `look` and `look_lut`.
+The Phase 4 fields below are kept, so the approval page, the preview and the conform keep working.
 
 Phase 4 implementation. Reads A02's footage analysis + A03's editing plan,
 samples frames with FFmpeg + numpy/opencv, and produces a color plan:
@@ -18,12 +22,37 @@ creative LUT selection while keeping the measured values from this agent.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List
+import os
+from typing import Any, Dict, List, Optional
 
 from app.agents.base import BaseAgent
 from app.agents.schemas import A04Output
+from app.grading import grade as grading
 from app.media import camera as camera_profiles
 from app.media import color as color_engine
+
+
+def _reference_camera(editing_plan: Dict[str, Any], media: List[Dict[str, Any]]) -> Optional[str]:
+    """The camera that carries most A-roll seconds in the main edit: every other camera is matched to it."""
+    edit = (editing_plan.get("editing_blueprint") or {}).get("edit") or {}
+    cameras = {m.get("sha256"): (m.get("camera") or {}).get("camera") for m in media}
+    seconds: Dict[str, float] = {}
+    for event in ((edit.get("main") or {}).get("tracks") or {}).get("V1") or []:
+        if str(event.get("role", "")).startswith("A-roll") or event.get("role") == "A_ROLL":
+            camera = cameras.get(event.get("source_file_id")) or "unknown camera"
+            seconds[camera] = seconds.get(camera, 0.0) + float(event.get("seconds") or 0.0)
+    return max(seconds, key=seconds.get) if seconds else None
+
+
+def _in_edit(editing_plan: Dict[str, Any]) -> Optional[set]:
+    edit = (editing_plan.get("editing_blueprint") or {}).get("edit")
+    if not isinstance(edit, dict):
+        return None
+    used = set()
+    for kind in ("main", "highlight", "short"):
+        for track in ((edit.get(kind) or {}).get("tracks") or {}).values():
+            used |= {e.get("source_file_id") for e in track or []}
+    return used
 
 
 class A04Real(BaseAgent):
@@ -62,23 +91,41 @@ class A04Real(BaseAgent):
                 "highlight_shadow_analysis": {},
             }
 
-        # Sample 1 frame per usable clip and compute color stats.
+        editing_plan = input_data.get("editing_plan") or {}
+        in_edit = _in_edit(editing_plan)
+        if in_edit:  # grade what the edit uses; a clip left out has nothing on a timeline to grade
+            usable = [m for m in usable if m.get("sha256") in in_edit] or usable
+
+        # Measure each clip on a few frames (the Phase 4 single-frame analysis is kept for its readers).
         per_shot: List[Dict[str, Any]] = []
+        grade_inputs: List[Dict[str, Any]] = []
         for m in usable:
             file_path = m.get("file_path", "")
             duration = (m.get("duration_seconds") or {}).get("value", 0) or 0.0
-            # Sample at 25% into the clip (avoids fade-in / fade-out).
             sample_time = max(0.5, duration * 0.25) if duration > 2.0 else 0.5
             analysis = color_engine.analyze_color(file_path, time_seconds=sample_time)
+            profile = camera_profiles.detect_file(file_path)
             per_shot.append(
                 {
                     "shot_ref": m.get("sha256", ""),
                     "file_path": file_path,
                     "analysis": analysis.to_sourced(),
                     # Log, HDR or Rec.709, from the file's own metadata (never guessed from brightness).
-                    "camera_profile": camera_profiles.detect_file(file_path),
+                    "camera_profile": profile,
                 }
             )
+            grade_inputs.append({
+                "source_file_id": m.get("sha256", ""), "file": os.path.basename(file_path),
+                "camera": (m.get("camera") or {}).get("camera") or profile.get("camera"),
+                "frames": grading.rgb_frames(file_path, float(duration)),
+                "log_lut": profile.get("conversion_lut") if profile.get("log") else None,
+            })
+        look = str(brief.get("look") or grading.DEFAULT_LOOK)
+        look_lut = brief.get("look_lut") or None
+        if look_lut and not color_engine.is_known_lut(str(look_lut)) and not str(look_lut).lower().endswith(".cube"):
+            look_lut = None  # neither a known LUT nor a file name: not used
+        grade = grading.build_grade(grade_inputs, look=look, look_lut=look_lut,
+                                    reference_camera=_reference_camera(editing_plan, usable))
 
         # Aggregate across shots.
         analyses = [p["analysis"] for p in per_shot]
@@ -140,8 +187,10 @@ class A04Real(BaseAgent):
         avg_shadow = sum(shadow_ratios) / len(shadow_ratios) if shadow_ratios else None
         avg_highlight = sum(highlight_ratios) / len(highlight_ratios) if highlight_ratios else None
 
+        passed = sum(1 for row in grade["clips"] if row.get("qc", {}).get("passed"))
         summary = (
-            f"Color plan produced for {len(per_shot)} shot(s). "
+            f"Color plan produced for {len(per_shot)} shot(s) from {len(grade['cameras'])} camera(s); "
+            f"the correction check passed on {passed}. Look: {grade['look_title']}. "
             f"Mean exposure spread: {spread:.1f}. "
             f"LUT recommendations: {', '.join(lut_recs) or 'none'}."
         )
@@ -151,8 +200,14 @@ class A04Real(BaseAgent):
             "schema_version": "0.1.0",
             "summary": summary,
             "warnings": [
-                f"shot-matching: {mismatches} mismatch(es) detected" if mismatches > 0 else "",
+                # Raw brightness differences between shots are what the correction is for; what is still off after it
+                # is reported per camera below.
                 *_profile_warnings(per_shot),
+                *[f"{row['file']}: correction check failed: {'; '.join(row['qc']['problems'])}"
+                  for row in grade["clips"] if not row.get("qc", {}).get("passed")],
+                *[f"{row['file']}: {note}" for row in grade["clips"] for note in row.get("at_limit") or []],
+                *[f"camera {c['camera']} is {c['difference_to_reference'] * 100:.0f} % off the A-roll camera "
+                  "after correction" for c in grade["cameras"] if c.get("matched") is False],
             ],
             "color_correction_plan": {
                 "per_shot": per_shot,
@@ -162,21 +217,17 @@ class A04Real(BaseAgent):
                     "shot_mismatch_count": mismatches,
                 },
                 "instructions": [
-                    {"shot_ref": p["shot_ref"], "action": "normalize_exposure", "target_mean_luma": 128}
-                    for p in per_shot
+                    {"shot_ref": row["source_file_id"], "action": "technical_correction", "reasons": row.get("reasons") or []}
+                    for row in grade["clips"]
                 ],
-                # Task 05: CDL (Color Decision List) per shot for verified LUT/CDL application.
-                # CDL values: slope (gain), offset (lift), power (gamma), saturation.
+                # Node 1 per shot: white balance and exposure, per channel (Agents 5).
                 "cdl": [
-                    {
-                        "shot_ref": p["shot_ref"],
-                        "slope": 1.0 + (128 - (p["analysis"]["mean_luminance"]["value"] or 128)) / 128.0,
-                        "offset": 0.0,
-                        "power": 1.0,
-                        "saturation": 1.0,
-                    }
-                    for p in per_shot
+                    {"shot_ref": row["source_file_id"], **(row["nodes"][0]["cdl"] if row["nodes"] else
+                                                        {"slope": 1.0, "offset": 0.0, "power": 1.0, "saturation": 1.0})}
+                    for row in grade["clips"]
                 ],
+                # Agents 5 and 6: cameras, per-clip nodes, the check on the frames, the look.
+                "grade": grade,
                 # Task 05: Grade version management — track the grade version
                 # so the owner can compare versions and approve the final one.
                 "grade_version": "v1",
@@ -191,6 +242,9 @@ class A04Real(BaseAgent):
                 "mismatches": mismatches,
                 "spread": spread,
                 "threshold": 15.0,
+                "measured": "before correction",
+                "cameras_after_correction": grade["cameras"],
+                "reference_camera": grade["reference_camera"],
             },
             "highlight_shadow_analysis": {
                 "avg_shadow_ratio": {"value": avg_shadow, "source": "ffmpeg", "detail": "pixels < 64"},

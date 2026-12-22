@@ -89,6 +89,7 @@ class MediaItem(BaseModel):
     proxy_path: Optional[str] = None  # Agent 2: H.264 proxy in 08_Proxy_Media
     quality: Optional[Dict[str, Any]] = None  # Agent 3: measures, verdict (keep / check / reject), reasons
     near_duplicate_of: Optional[str] = None  # Agent 3: sha256 of the better clip showing the same pictures
+    speech: Optional[Dict[str, Any]] = None  # Agent 3: speech in the sound (audio rule), for A-roll / B-roll
 
 
 class A02Output(_BaseAgentOutput):
@@ -107,6 +108,8 @@ class ShotRef(BaseModel):
     in_point_seconds: float
     out_point_seconds: float
     role: str = Field(description="A-roll | B-roll | cutaway | intro | outro")
+    section: Optional[str] = None  # Agent 4: the plan section the shot belongs to
+    source_file_path: Optional[str] = None
 
 
 class A03Output(_BaseAgentOutput):
