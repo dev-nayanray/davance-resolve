@@ -200,7 +200,7 @@ def test_a_conform_command_that_fails_in_resolve_stops_the_render(db, tmp_path, 
     _timeline_in_resolve(db, project, adapter, tmp_path)
     from app.resolve import conform
 
-    def plan_with_missing_audio(input_data, project_name, lut_folder):
+    def plan_with_missing_audio(input_data, project_name, lut_folder, kind="main"):
         plan = conform.ConformPlan()
         source = input_data["media_inventory"][0]["file_path"]
         plan.steps.append(conform.ConformStep("audio", "place_audio", {"placements": [

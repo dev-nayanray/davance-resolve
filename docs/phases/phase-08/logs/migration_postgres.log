@@ -1,0 +1,43 @@
+created p8_mig
+== upgrade head
+INFO  [alembic.runtime.migration] Running upgrade 0009_research_and_ai_spending -> 0010_shot_labels, Shot labels: a person's good / bad judgement of each clip, to compare with Agent 3.
+INFO  [alembic.runtime.migration] Running upgrade 0010_shot_labels -> 0011_edit_changes, Edit changes: a person's role, panel and in / out changes per clip, applied by Agent 4 on every run.
+INFO  [alembic.runtime.migration] Running upgrade 0011_edit_changes -> 0012_transcripts, Transcripts: what is said in a recording, given by a person, used for its subtitles.
+0012_transcripts (head)
+                                       Table "public.transcripts"
+   Column   |           Type           | Collation | Nullable |                 Default                 
+------------+--------------------------+-----------+----------+-----------------------------------------
+ id         | integer                  |           | not null | nextval('transcripts_id_seq'::regclass)
+ project_id | character varying(36)    |           | not null | 
+ sha256     | character varying(64)    |           | not null | 
+ format     | character varying(8)     |           | not null | 
+ content    | text                     |           | not null | 
+ cleared    | boolean                  |           | not null | 
+ changed_by | integer                  |           |          | 
+ created_at | timestamp with time zone |           | not null | 
+Indexes:
+    "transcripts_pkey" PRIMARY KEY, btree (id)
+    "ix_transcripts_project_id" btree (project_id)
+    "ix_transcripts_sha256" btree (sha256)
+Foreign-key constraints:
+    "transcripts_changed_by_fkey" FOREIGN KEY (changed_by) REFERENCES users(id) ON DELETE SET NULL
+    "transcripts_project_id_fkey" FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+
+== downgrade -1
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 0012_transcripts -> 0011_edit_changes, Transcripts: what is said in a recording, given by a person, used for its subtitles.
+0011_edit_changes
+
+== upgrade head again
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade 0011_edit_changes -> 0012_transcripts, Transcripts: what is said in a recording, given by a person, used for its subtitles.
+0012_transcripts (head)
+== copy of the Phase 7 live database
+copied p7_live -> p8_from_p7
+0011_edit_changes
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade 0011_edit_changes -> 0012_transcripts, Transcripts: what is said in a recording, given by a person, used for its subtitles.
+0012_transcripts (head)
+projects|60
+tasks|726
+transcripts|0

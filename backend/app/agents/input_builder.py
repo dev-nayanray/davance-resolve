@@ -490,6 +490,12 @@ def build_agent_input(db: Session, task: Task) -> Dict[str, Any]:
 
         input_data["edit_overrides"] = in_force(db, task.project_id)
 
+    # Transcripts given on the Finish page; the audio step makes subtitles from them.
+    if task.stage == int(WorkflowStage.AUDIO):
+        from app.voice.stored import in_force as transcripts_in_force
+
+        input_data["transcripts"] = transcripts_in_force(db, task.project_id)
+
     # Research the owner approved; nothing from a report that is waiting or rejected.
     from app.research.report import approved_for_agents
 

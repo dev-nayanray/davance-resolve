@@ -155,6 +155,18 @@ def build_previews(db: Session, project: Project, approval_type: str, result: Di
                 b.add("image", b.frame(source, 1.0, "after", _cdl_filter(cdl)), f"Shot {i} after",
                       f"{_slope_text(cdl)} · approximate preview; the final grade is made in Resolve", f"shot-{i}")
         elif approval_type == "audio_mix":
+            # The finished mix of each cut first: what the owner is approving.
+            for kind, mix in (result.get("mixes") or {}).items():
+                if not isinstance(mix, dict):
+                    continue
+                lufs = mix.get("lufs")
+                music = (mix.get("music") or {}).get("file")
+                caption = " · ".join(x for x in (
+                    f"{lufs:.1f} LUFS" if isinstance(lufs, (int, float)) else "",
+                    f"music {music}" if music else "no music",
+                    "within target" if mix.get("within_target") else "check the level",
+                ) if x)
+                b.add("audio", mix.get("mix_path"), f"{kind} mix", caption, "mix")
             for item in (result.get("audio_editing_plan") or {}).get("processed_audio_files") or []:
                 measured = item.get("measured_lufs")
                 caption = f"{measured:.1f} LUFS after cleaning" if isinstance(measured, (int, float)) else ""

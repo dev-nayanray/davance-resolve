@@ -13,8 +13,8 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 | 5 Research agent | `phase/05-research` | **Acceptance passed with the built-in rules** (real AI provider, live Wikipedia fetch, Docker, CI not verified) | [phase-05/REPORT.md](phase-05/REPORT.md) |
 | 6 Agents 1–3 | `phase/06-agents-1-3` | **Acceptance passed on test clips** (agreement with your ~100 labelled shots, real camera files, Docker, CI not verified) | [phase-06/REPORT.md](phase-06/REPORT.md) |
 | 7 Agents 4–6 | `phase/07-agents-4-6` | **Acceptance passed on test clips against the Resolve stand-in** (the Sendai sample, real Resolve, your own recordings, Docker, CI not verified) | [phase-07/REPORT.md](phase-07/REPORT.md) |
-| 8 Agents 7–9 | | Next; voice needs your decision | |
-| 9 Agents 10–12 | | Not started | |
+| 8 Agents 7–9 | `phase/08-agents-7-9` | **Acceptance passed on test clips against the Resolve stand-in** (listening by ear, the Sendai sample, real Resolve, paid AI voice, faster-whisper, real translation, Docker, CI not verified) | [phase-08/REPORT.md](phase-08/REPORT.md) |
+| 9 Agents 10–12 | | Next | |
 | 10 Photo agents 13–18 | | Not started; needs your choice of photo software | |
 | 11 Integration | | Not started | |
 | 12 Optimization and deployment | | Not started | |
@@ -127,6 +127,28 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 - [ ] Docker stack started with the changes: NOT VERIFIED (database not backed up yet)
 - [ ] GitHub CI run: NOT VERIFIED (billing lock)
 
+## Phase 8 items
+
+- [x] Adaptive noise reduction per clip (none for a clean recording, refused if it harms the voice); loudness within 1 LU
+- [x] Music by mood or your choice, ambient sound in pauses, effects at section changes: only from cleared files
+- [x] A mix of each cut (stems + mix) at the target loudness, true peak ≤ −1 dBTP; the render uses it
+- [x] Narration: your recording placed in a pause, or a free draft voice; the paid AI voice refused, nothing sent
+- [x] Transcripts (you, a file beside the clip, or faster-whisper when installed); subtitles through the cut with broadcast rules
+- [x] Subtitle timing checked against the finished voice track; SRT and WebVTT downloads; burned into the cuts you choose
+- [x] Translation through the AI adapter (mock marked as not real); pronunciation list with where each word is heard
+- [x] Title, name captions, place cards, end card with licence credits: safe area, contrast ≥ 4.5:1, in the render
+- [x] Graphics track and stem tracks in Resolve (stand-in), camera sound switched off; SRT import as a manual step
+- [x] Thumbnails from real frames of the render, away from graphics, contrast-checked, ≤ 2 MB
+- [x] Finish page with your choices and owner-only reruns; migration 0012; full suite on SQLite and PostgreSQL; browser as owner, editor and viewer, desktop and phone
+- [ ] Listening by ear: NOT VERIFIED (yours to do on the Finish page)
+- [ ] The Sendai sample: NOT VERIFIED (footage not available to me)
+- [ ] Real DaVinci Resolve (graphics track, stems, SRT import): NOT VERIFIED (stand-in only)
+- [ ] Paid AI voice: NOT VERIFIED (not set up; needs your approval)
+- [ ] faster-whisper and a real translation provider: NOT VERIFIED (not installed / not chosen)
+- [ ] An animated map: NOT VERIFIED (needs your Fusion template)
+- [ ] Docker stack started with the changes: NOT VERIFIED (database not backed up yet)
+- [ ] GitHub CI run: NOT VERIFIED (billing lock)
+
 ## Decisions needed from you
 
 1. Is there real data in the Docker database? If yes, may I back it up (with the new `scripts.backup` command) before Docker is touched?
@@ -139,3 +161,6 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 8. Where should backup copies be kept (external drive, NAS, a cloud service)? (Phase 3; nothing is sent anywhere until you choose)
 9. About 100 of your own shots, each labelled good or bad on the project's Shots page, to test Agent 3's shot check against your judgement. (Phase 6 is built; the page is ready)
 10. The Sendai sample footage, to run Phase 7's own test (edit and grade it, change it, rerun). (Phase 7)
+11. Listen to the three mixes on the Finish page and say whether the music level, the dip and the cleaning are right. (Phase 8)
+12. A paid AI voice (for example ElevenLabs): yes or no, and a monthly limit. Until then your own recording or the free draft voice is used. (Phase 8)
+13. May I install faster-whisper (free, runs on this computer, about 1 GB of model files) for transcripts with word times? (Phase 8)

@@ -14,6 +14,7 @@ const PAGES = [
   ["research", "Research"],
   ["shots", "Shots"],
   ["edit", "Edit & Grade"],
+  ["finish", "Sound, Subtitles & Graphics"],
   ["assets", "Assets & Rights"],
   ["qc", "QC Reports"],
   ["publishing", "Publishing"],

@@ -795,6 +795,104 @@ export interface ErrorRow {
 
 // ─── API calls ──────────────────────────────────────────────────────────────
 
+// ─── Finish: sound, subtitles, graphics, thumbnails (Phase 8) ─────────────
+
+export interface FinishMix {
+  url: string | null;
+  stems: Record<string, string | null>;
+  seconds: number;
+  lufs: number | null;
+  target_lufs?: number;
+  true_peak_dbtp: number | null;
+  within_target: boolean;
+  preset: string;
+  voice_lufs: number | null;
+  music?: { file: string; ducking_db: number | null; gain_db: number; level_under_voice_db: number | null; level_between_db: number | null };
+  ambient?: { file: string; pauses: number[][] };
+  sfx: { file: string; at: number; reason: string }[];
+  warnings: string[];
+}
+
+export interface SubtitleCue {
+  index: number;
+  start: number;
+  end: number;
+  text: string;
+  lines: string[];
+  cps: number;
+}
+
+export interface FinishSubtitles {
+  cues: SubtitleCue[];
+  problems: string[];
+  timing: { status: string; cues: number; in_sync: number; median_offset_seconds: number | null; rules: Record<string, number>; source: string };
+  timing_rows: { index: number; offset_seconds: number | null; covered: number; ok: boolean }[];
+  languages: Record<string, { ok: boolean; provider?: string; mock?: boolean; error?: string; problems?: string[]; cues?: SubtitleCue[] }>;
+  burned: boolean;
+}
+
+export interface FinishGraphic {
+  kind: string;
+  text: string;
+  start: number;
+  end: number;
+  url: string | null;
+  credits?: string[];
+}
+
+export interface FinishThumbnail {
+  variation_id: string;
+  url: string | null;
+  concept: string;
+  text_options: string[];
+  provider?: string;
+  source_seconds?: number | null;
+  score?: number | null;
+  checks?: { contrast_behind_text: number; panel_added: boolean; contrast_with_panel: number; size_bytes: number; text_band: string } | null;
+}
+
+export interface FinishSettings {
+  music_mood?: string | null;
+  music_track?: string | null;
+  voice_provider?: string | null;
+  narration_script?: string | null;
+  narration_times?: Record<string, number> | null;
+  subtitle_languages?: string[] | null;
+  burn_subtitles?: string[] | null;
+  people?: { name: string; role: string; match: string }[] | null;
+  locations?: { name: string; lat?: number | null; lon?: number | null; section?: string | null }[] | null;
+  pronunciations?: { word: string; say: string; note?: string }[] | null;
+  credits?: string[] | null;
+  sfx_at_sections?: boolean | null;
+  thumbnail_text?: string | null;
+  title?: string | null;
+}
+
+export interface FinishOverview {
+  has_audio_run: boolean;
+  has_graphics_run: boolean;
+  clips: { file: string; measured_lufs: number | null; target_lufs: number | null;
+    noise_reduction: { noise_floor_before_db: number | null; noise_floor_after_db: number | null; snr_before_db: number | null;
+      snr_after_db: number | null; reduction_db: number | null; reason: string; loudness_within_1lu: boolean | null } | null }[];
+  mixes: Record<string, FinishMix>;
+  narration: { provider?: string; note?: string; placed?: { file: string; at: number; length: number; placement: string; draft?: boolean }[] };
+  sound_library: { music?: { chosen: string | null; mood: string; reason: string }; ambient?: string | null; sfx?: string[]; not_cleared?: string[] };
+  subtitles: Record<string, FinishSubtitles>;
+  transcripts: { file: string; source: string | null; timing?: string; error?: string; phrases: number }[];
+  pronunciation_review: { words?: { word: string; say: string; note: string; heard_at_seconds: number[]; in_script: boolean }[]; how_to_review?: string };
+  graphics: Record<string, FinishGraphic[]>;
+  graphics_notes: string[];
+  graphics_checks: { text_contrast_worst_case?: number; contrast_needed?: number; contrast_ok?: boolean; safe_area?: string };
+  manual_steps: string[];
+  thumbnails: FinishThumbnail[];
+  thumbnail_review: { recommended?: number; reason?: string; candidates?: number };
+  audio_warnings: string[];
+  audio_notes: string[];
+  recordings: { sha256: string; file_name: string; transcript: { format: string; content: string; changed_at: string } | null }[];
+  settings: FinishSettings;
+  choices: { music_mood: string[]; voice_provider: string[]; burn_subtitles: string[] };
+}
+
 export const api = {
   login,
   me: () => apiFetch<{ id: number; email: string; role: string }>("/auth/me"),
@@ -929,6 +1027,17 @@ export const api = {
     apiFetch<EditComparison>(`/projects/${projectId}/edit/compare?a=${a}&b=${b}`),
   setLook: (projectId: string, look: string, lookLut: string | null) =>
     apiFetch<any>(`/projects/${projectId}/edit/look`, { method: "PUT", body: JSON.stringify({ look, look_lut: lookLut }) }),
+  // ─── Finish ───────────────────────────────────────────────────
+  finish: (projectId: string) => apiFetch<FinishOverview>(`/projects/${projectId}/finish`),
+  setFinishSettings: (projectId: string, settings: FinishSettings) =>
+    apiFetch<any>(`/projects/${projectId}/finish/settings`, { method: "PUT", body: JSON.stringify(settings) }),
+  setTranscript: (projectId: string, sha256: string, format: "srt" | "vtt" | "text", content: string) =>
+    apiFetch<any>(`/projects/${projectId}/finish/transcripts/${sha256}`, { method: "PUT", body: JSON.stringify({ format, content }) }),
+  clearTranscript: (projectId: string, sha256: string) =>
+    apiFetch<any>(`/projects/${projectId}/finish/transcripts/${sha256}`, { method: "DELETE" }),
+  downloadSubtitles: (projectId: string, kind: string, language: string, format: "srt" | "vtt") =>
+    download(`/projects/${projectId}/finish/subtitles/${kind}?language=${encodeURIComponent(language)}&format=${format}`,
+      `${kind}.${language}.${format}`),
   // ─── Research ─────────────────────────────────────────────────
   research: (projectId: string) => apiFetch<ResearchOverview>(`/projects/${projectId}/research`),
   addResearchSource: (projectId: string, data: SourceInput) =>

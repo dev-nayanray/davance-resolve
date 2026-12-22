@@ -695,3 +695,22 @@ class EditChange(Base):
     cleared: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     changed_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class Transcript(Base):
+    """What is said in one recording, given by a person on the Finish page (SRT, WebVTT or plain text).
+
+    Every save is a new row, so the history stays; the newest row for a recording is in force, and a
+    row with `cleared` set takes it back. The audio step uses it for that recording's subtitles.
+    """
+
+    __tablename__ = "transcripts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    format: Mapped[str] = mapped_column(String(8), nullable=False)  # srt, vtt or text
+    content: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    cleared: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    changed_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)

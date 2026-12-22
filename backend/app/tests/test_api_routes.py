@@ -113,6 +113,11 @@ SMOKE_ROUTES = [
     ("DELETE", P + "/edit/changes/{sha256}", None, None, OWNER),  # no change in force: 404
     ("GET", P + "/edit/compare", None, {"a": 1, "b": 1}, OWNER),
     ("PUT", P + "/edit/look", {"look": "warm_documentary"}, None, OWNER),
+    ("GET", P + "/finish", None, None, OWNER),
+    ("PUT", P + "/finish/settings", {"music_mood": "calm"}, None, OWNER),
+    ("PUT", P + "/finish/transcripts/{sha256}", {"format": "text", "content": "Hello."}, None, OWNER),  # unknown: 404
+    ("DELETE", P + "/finish/transcripts/{sha256}", None, None, OWNER),  # none in force: 404
+    ("GET", P + "/finish/subtitles/{kind}", None, {"format": "srt"}, OWNER),
 ]
 
 # Reachable without credentials by design.
@@ -174,6 +179,11 @@ UNKNOWN_ID_ROUTES = {
     "DELETE " + P + "/edit/changes/{sha256}": None,
     "GET " + P + "/edit/compare": None,
     "PUT " + P + "/edit/look": {"look": "cool"},
+    "GET " + P + "/finish": None,
+    "PUT " + P + "/finish/settings": {"music_mood": "calm"},
+    "PUT " + P + "/finish/transcripts/{sha256}": {"format": "text", "content": "Hello."},
+    "DELETE " + P + "/finish/transcripts/{sha256}": None,
+    "GET " + P + "/finish/subtitles/{kind}": None,
 }
 SERVICE_ONLY = ("/publishing/result", "/publishing/pending", "/workers/", "/controller/")
 
@@ -242,6 +252,7 @@ def completed_project(db, owner_token, tmp_path):
         "report_id": 0,
         "claim_id": "c1",
         "sha256": "0" * 64,  # shots: a clip that is not in the analysis, so the label route answers 404
+        "kind": "main",  # finish: the main cut's subtitles
         "evidence": os.path.join(project_root, "12_License_Evidence", "owner-owned.txt"),
         "_status": db.get(Project, project_id).status.value,
     }

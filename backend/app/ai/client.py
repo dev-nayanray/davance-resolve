@@ -161,6 +161,10 @@ class MockLLMProvider(LLMProvider):
             raw = self._mock_a04(facts)
         elif model_name == "A09Output":
             raw = self._mock_a09(facts)
+        elif model_name == "TranslationOutput":
+            # Not a translation: the original marked with the language, so the flow can be tested free.
+            language = str(facts.get("language") or "xx")
+            raw = {"language": language, "lines": [f"[{language}] {line}" for line in facts.get("lines") or []]}
         else:
             raw = self._mock_generic(output_model, facts)
 

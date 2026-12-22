@@ -17,6 +17,8 @@ creative design while keeping the template allow-list enforced.
 """
 from __future__ import annotations
 
+import os
+import tempfile
 from typing import Any, Dict, List
 
 from app.agents.base import BaseAgent
@@ -136,7 +138,23 @@ class A05Real(BaseAgent):
             ],
         }
 
+        # Phase 8: the graphics themselves, drawn for each cut and timed from the edit.
+        from app.graphics.plan import build_graphics
+
+        root = input_data.get("project_root") or os.path.join(tempfile.gettempdir(), "davance_graphics")
+        out_dir = os.path.join(root, "06_AI_Assets", "graphics",
+                               f"task_{input_data.get('task_id') or 'manual'}")
+        drawn = build_graphics(input_data, out_dir)
+        main_graphics = drawn["graphics"].get("main") or []
+        thirds = [g for g in main_graphics if g["kind"] == "lower_third"]
+        if thirds:
+            mg_plan["lower_thirds"] = [{"template": lower_third_template, "at_seconds": g["start"], "text": g["text"],
+                                        "duration_seconds": round(g["end"] - g["start"], 3)} for g in thirds]
+        else:
+            mg_plan["lower_thirds"] = []
+
         summary = (
+            f"{sum(len(v) for v in drawn['graphics'].values())} graphic(s) drawn for {len(drawn['graphics'])} cut(s). "
             f"Fusion plan produced for {project_type}: "
             f"intro={intro_template}, outro={outro_template}, title={title_template}, "
             f"lower_third={lower_third_template}."
@@ -146,7 +164,13 @@ class A05Real(BaseAgent):
             "agent_id": "A05",
             "schema_version": "0.1.0",
             "summary": summary,
-            "warnings": ["Fusion templates have not been verified in DaVinci Resolve; check them before the final render."],
+            "warnings": ["Fusion templates have not been verified in DaVinci Resolve; check them before the final render."]
+            + drawn["notes"],
+            "graphics": drawn["graphics"],
+            "graphics_notes": drawn["notes"],
+            "graphics_checks": drawn["checks"],
+            "manual_steps": drawn["manual_steps"],
+            "credits": drawn["credits"],
             "fusion_workflow": {
                 "intro_template": intro_template,
                 "outro_template": outro_template,

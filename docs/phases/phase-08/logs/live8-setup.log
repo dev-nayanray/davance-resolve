@@ -1,0 +1,21 @@
+voices (Windows text-to-speech)
+  ok   the guide's voice was made
+  ok   the narration recording was made
+  guide speaks for 18.9 s
+clips
+library sounds
+project cf1c936d-8710-42c5-ab18-6108aaca565e
+intake {'scanned': 9, 'assets_created': 9, 'folders_scanned': ['02_Raw_Footage', '03_Audio', '05_Stock_Media']}
+  state: READY_FOR_APPROVAL EDITING_PLAN_APPROVAL WAITING_APPROVAL 
+  ok   editing_plan is waiting for the owner
+  test approval editing_plan: 201
+  state: READY_FOR_APPROVAL COLOR_APPROVAL WAITING_APPROVAL 
+  ok   color_grade is waiting for the owner
+  test approval color_grade: 201
+  state: READY_FOR_APPROVAL FINAL_RIGHTS_REVIEW PENDING 
+  state: READY_FOR_APPROVAL FINAL_RIGHTS_REVIEW PENDING 
+  ok   the first audio run mixed the cuts (['highlight', 'main', 'short'])
+  first-run warnings: ['1 asset(s) are PENDING/BLOCKED — must be cleared before final mix', 'noise reduction was skipped for b_guide_second_angle.mp4: it removed the recording itself', '1 library sound(s) are not cleared and were not used: whoosh.wav']
+
+problems seen by the browser: none
+RESULT: PASS

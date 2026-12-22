@@ -76,16 +76,53 @@ def _has_audio(path: str) -> bool:
     return any(s.get("codec_type") == "audio" for s in _ffprobe_rendered(path).get("streams", []))
 
 
+def _audio_seconds(path: str) -> float:
+    try:
+        return float(_ffprobe_rendered(path).get("format", {}).get("duration") or 0.0)
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
 def _segment_length(segment: Segment) -> float:
     if segment.end is not None:
         return max(0.0, segment.end - segment.start)
     return max(0.0, float(_ffprobe_rendered(segment.path).get("format", {}).get("duration") or 0.0) - segment.start)
 
 
-def _join_segments(segments: List[Segment], preset: RenderPreset, output_path: str, fill: bool = False) -> None:
+MIX_LENGTH_TOLERANCE = 0.1
+FADE_SECONDS = 0.4
+
+
+def _overlay_chains(overlays: List[Dict[str, Any]], first_input: int, fps: float, total: float) -> tuple:
+    """Inputs and filters laying full-frame PNG graphics over [video] at their times."""
+    args: List[str] = []
+    chains: List[str] = []
+    current = "video"
+    for n, item in enumerate(overlays):
+        index = first_input + n
+        start, end = float(item["start"]), min(float(item["end"]), total)
+        if end <= start:
+            continue
+        if item.get("fade"):
+            args += ["-loop", "1", "-framerate", f"{fps:g}", "-t", f"{total:.3f}", "-i", item["png"]]
+            fade = min(FADE_SECONDS, (end - start) / 3)
+            chains.append(f"[{index}:v:0]format=rgba,fade=t=in:st={start:.3f}:d={fade:.3f}:alpha=1,"
+                          f"fade=t=out:st={end - fade:.3f}:d={fade:.3f}:alpha=1[g{n}]")
+        else:
+            args += ["-i", item["png"]]
+            chains.append(f"[{index}:v:0]format=rgba[g{n}]")
+        chains.append(f"[{current}][g{n}]overlay=0:0:enable='between(t,{start:.3f},{end:.3f})'[o{n}]")
+        current = f"o{n}"
+    return args, chains, current
+
+
+def _join_segments(segments: List[Segment], preset: RenderPreset, output_path: str, fill: bool = False,
+                   mix_path: Optional[str] = None, overlays: Optional[List[Dict[str, Any]]] = None) -> None:
     """Join the shots in order and bring the mix to the preset's loudness.
 
     fill: crop the centre of each shot to fill the frame (the 9:16 short) instead of letterboxing it.
+    mix_path: the finished sound of this cut (Agent 7); used when it is as long as the picture.
+    overlays: graphics and subtitle cards (full-frame PNGs) with their times.
     """
     from app.media.audio import LOUDNESS_TARGETS, measure_loudness
 
@@ -95,22 +132,30 @@ def _join_segments(segments: List[Segment], preset: RenderPreset, output_path: s
 
     with tempfile.TemporaryDirectory(prefix="davance_mix_") as tmp:
         # Audio first: the gain must come from a measurement of the whole mix.
-        mix_path = os.path.join(tmp, "mix.wav")
+        total = sum(lengths)
+        if mix_path and abs(_audio_seconds(mix_path) - total) <= MIX_LENGTH_TOLERANCE:
+            _build_mix = False
+        else:
+            if mix_path:
+                logger.warning(f"the finished mix is not as long as the picture ({total:.2f} s); using the clips' own sound")
+            _build_mix = True
+            mix_path = os.path.join(tmp, "mix.wav")
         args: List[str] = []
-        for segment, length in zip(segments, lengths):
-            source = segment.audio_path or segment.path
-            if _has_audio(source):
-                args += ["-ss", f"{segment.start:.3f}", "-t", f"{length:.3f}", "-i", source]
-            else:
-                args += ["-f", "lavfi", "-t", f"{length:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
-        # apad + atrim keeps every shot's audio exactly as long as its picture.
-        chains = [
-            f"[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:{length:.3f},asetpts=PTS-STARTPTS[a{i}]"
-            for i, length in enumerate(lengths)
-        ]
-        joined = "".join(f"[a{i}]" for i in range(len(segments)))
-        chains.append(f"{joined}concat=n={len(segments)}:v=0:a=1[mix]")
-        _run_ffmpeg(["-y", *args, "-filter_complex", ";".join(chains), "-map", "[mix]", "-c:a", "pcm_s16le", mix_path])
+        if _build_mix:
+            for segment, length in zip(segments, lengths):
+                source = segment.audio_path or segment.path
+                if _has_audio(source):
+                    args += ["-ss", f"{segment.start:.3f}", "-t", f"{length:.3f}", "-i", source]
+                else:
+                    args += ["-f", "lavfi", "-t", f"{length:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
+            # apad + atrim keeps every shot's audio exactly as long as its picture.
+            chains = [
+                f"[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:{length:.3f},asetpts=PTS-STARTPTS[a{i}]"
+                for i, length in enumerate(lengths)
+            ]
+            joined = "".join(f"[a{i}]" for i in range(len(segments)))
+            chains.append(f"{joined}concat=n={len(segments)}:v=0:a=1[mix]")
+            _run_ffmpeg(["-y", *args, "-filter_complex", ";".join(chains), "-map", "[mix]", "-c:a", "pcm_s16le", mix_path])
 
         audio_filters: List[str] = []
         low, high = LOUDNESS_TARGETS.get(preset.name, (-16.0, -14.0))
@@ -136,6 +181,8 @@ def _join_segments(segments: List[Segment], preset: RenderPreset, output_path: s
         ]
         joined = "".join(f"[v{i}]" for i in range(len(segments)))
         chains.append(f"{joined}concat=n={len(segments)}:v=1:a=0[video]")
+        extra, overlay_chains, picture = _overlay_chains(overlays or [], len(segments) + 1, preset.fps, total)
+        chains += overlay_chains
 
         if preset.video_codec == "prores":
             video_codec = ["-c:v", "prores_ks", "-profile:v", "3"]  # ProRes 422 HQ
@@ -145,8 +192,8 @@ def _join_segments(segments: List[Segment], preset: RenderPreset, output_path: s
         if preset.audio_codec == "aac":
             audio_codec += ["-b:a", preset.audio_bitrate]
         _run_ffmpeg([
-            "-n", *args, "-i", mix_path,
-            "-filter_complex", ";".join(chains), "-map", "[video]", "-map", f"{len(segments)}:a:0",
+            "-n", *args, "-i", mix_path, *extra,
+            "-filter_complex", ";".join(chains), "-map", f"[{picture}]", "-map", f"{len(segments)}:a:0", "-t", f"{total:.3f}",
             *video_codec, *audio_filters, *audio_codec, output_path,
         ])
 
@@ -160,6 +207,8 @@ def mock_render(
     produce_zero_frames: bool = False,
     segments: Optional[List[Segment]] = None,
     fill: bool = False,
+    mix_path: Optional[str] = None,
+    overlays: Optional[List[Dict[str, Any]]] = None,
 ) -> MockRenderResult:
     """Render a file with ffmpeg (dev/test path).
 
@@ -207,7 +256,8 @@ def mock_render(
         subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=60)
     else:
         try:
-            _join_segments(segments or [Segment(path=source_clip_path)], preset, output_path, fill=fill)
+            _join_segments(segments or [Segment(path=source_clip_path)], preset, output_path, fill=fill,
+                           mix_path=mix_path if segments else None, overlays=overlays if segments else None)
         except subprocess.CalledProcessError as exc:
             raise RuntimeError(f"ffmpeg render failed: {(exc.stderr or '').strip()[-400:]}") from exc
 

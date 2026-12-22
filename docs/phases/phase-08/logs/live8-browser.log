@@ -1,0 +1,19 @@
+B1. Editor opens the Finish page
+  ok   the mix of each cut is shown with its loudness
+  ok   each mix can be played
+  ok   the music chosen is shown with the reason
+  ok   the effect without a licence is listed as not used
+B2. Editor gives a transcript and the choices
+  ok   only the owner can run a step again
+  ok   the page says a paid AI voice needs your approval
+  ok   no paid voice can be chosen
+B3. Viewer cannot change anything
+  ok   viewer sees no save buttons
+  ok   the API refuses a viewer's change
+  ok   the API refuses a paid AI voice, even for the owner
+B4. Owner runs the graphics and the sound again
+  state: READY_FOR_APPROVAL FINAL_RIGHTS_REVIEW SUPERSEDED 
+  state: READY_FOR_APPROVAL FINAL_RIGHTS_REVIEW SUPERSEDED 
+
+problems seen by the browser: none
+RESULT: PASS

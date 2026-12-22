@@ -40,6 +40,8 @@ ALLOWED_COMMANDS = {
     "apply_lut",
     "apply_grade",
     "place_audio",
+    "place_graphics",
+    "place_mix",
     "render_add_job",
     "render_start",
     "render_status",
