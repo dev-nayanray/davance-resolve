@@ -26,6 +26,21 @@ from app.photo.engine import LocalPhotoEngine, PhotoEngineError
 PHOTO_FOLDERS = ("04_Images", "02_Raw_Footage")
 RETOUCH_STRENGTH = {"off": 0.0, "light": 0.2, "natural": 0.35}
 WB_AMOUNT = {"as_shot": 0.0, "balanced": 0.5, "neutral": 1.0}
+# Warm light early or late in the day (golden hour) is kept as shot by "balanced", the default. The hours are the
+# camera's local clock, roughly the sun's last and first hours anywhere; the sun's real position needs the place.
+GOLDEN_HOURS = set(range(5, 9)) | set(range(15, 19))  # 05:00-08:59 and 15:00-18:59
+WARM_LIGHT_MAX_BLUE = 40.0  # blue more than 40 % under green is more likely lamp light or a wrong camera setting
+
+
+def _hour_taken(meta: Dict[str, Any]) -> Optional[int]:
+    """The hour from the photo's own "taken" time (EXIF "2026:10:20 16:10:18"), or None when the file has none."""
+    match = re.match(r"\d{4}:\d{2}:\d{2} (\d{2}):", str(meta.get("taken") or ""))
+    return int(match.group(1)) if match else None
+
+
+def is_golden_hour_light(blue_pct: float, red_pct: float, hour: Optional[int]) -> bool:
+    """Warm light that is part of the picture: warm (blue under green, red not), moderate, and taken early or late."""
+    return hour in GOLDEN_HOURS and -WARM_LIGHT_MAX_BLUE <= blue_pct < 0 and red_pct > blue_pct
 DEFAULT_EXPORT = {"format": "jpeg", "bit_depth": 8, "long_side": None, "quality": 92, "metadata": True}
 
 
@@ -222,11 +237,17 @@ class A15PhotoColor(_PhotoAgent):
             meta = row.get("metadata") or {}
             groups.setdefault(f"{meta.get('camera')}|{(meta.get('taken') or '')[:13]}", []).append(r["photo"])
         group_gains: Dict[str, List[float]] = {}
+        group_golden: Dict[str, bool] = {}  # one decision per series, so photos side by side still match
         for key, members in groups.items():
-            gains = [meas[m]["measurements"]["white_balance"]["neutral_gains"] for m in members
-                     if (meas.get(m) or {}).get("measurements")]
-            if gains:
+            wbs = [meas[m]["measurements"]["white_balance"] for m in members
+                   if (meas.get(m) or {}).get("measurements")]
+            if wbs:
+                gains = [wb["neutral_gains"] for wb in wbs]
                 group_gains[key] = [round(statistics.median(g[i] for g in gains), 4) for i in range(3)]
+                meta = (meas.get(members[0]) or {}).get("metadata") or {}
+                group_golden[key] = is_golden_hour_light(statistics.median(wb["cast_blue_pct"] for wb in wbs),
+                                                         statistics.median(wb["cast_red_pct"] for wb in wbs),
+                                                         _hour_taken(meta))
         rows, manual = [], []
         for r in recipes:
             if not r.get("kept", True):
@@ -243,14 +264,18 @@ class A15PhotoColor(_PhotoAgent):
                     reasons.append(f"exposure {stops:+.2f} stops ({'your choice' if 'exposure' in mine else 'measured'})")
                 colour = mine.get("color", "balanced")
                 cast = m["white_balance"]["cast"]
-                amount = WB_AMOUNT[colour] if (colour != "balanced" or cast != "neutral") else 0.0
+                meta = row.get("metadata") or {}
+                key = f"{meta.get('camera')}|{(meta.get('taken') or '')[:13]}"
+                golden = colour == "balanced" and cast != "neutral" and group_golden.get(key, False)
+                amount = WB_AMOUNT[colour] if (colour != "balanced" or cast != "neutral") and not golden else 0.0
+                if golden:
+                    reasons.append(f"warm light kept as shot: taken at {_hour_taken(meta):02d}h, early or late in the "
+                                   "day (golden hour). Choose colour 'neutral' to correct it")
                 if amount:
-                    meta = row.get("metadata") or {}
-                    gains = group_gains.get(f"{meta.get('camera')}|{(meta.get('taken') or '')[:13]}",
-                                            m["white_balance"]["neutral_gains"])
+                    gains = group_gains.get(key, m["white_balance"]["neutral_gains"])
                     cdl = rc.combine_cdl(cdl, slope=rc.gains_to_slope(gains, amount))
                     reasons.append(f"white balance: {int(amount * 100)} % of the way to neutral (a {cast} cast; "
-                                   f"{'your choice' if 'color' in mine else 'balanced, so warm light stays warm'})")
+                                   f"{'your choice' if 'color' in mine else 'balanced: half way, the default'})")
                 elif colour == "as_shot":
                     reasons.append("colour kept as shot (your choice)")
                 if m["noise_sigma"] > analysis.NOISY_SIGMA:
@@ -276,7 +301,10 @@ class A15PhotoColor(_PhotoAgent):
                          "preview_problem": shown.get("why")})
         icc = ("Exports are for screens: sRGB. The local engine embeds an sRGB profile in 8-bit files; Resolve's export "
                "has no profile setting, so Agent 18 checks each exported file for one.")
-        summary = f"Colour set for {len(rows)} photo(s); {sum(1 for r in rows if r['reasons'])} changed, the rest kept as shot."
+        changed = sum(1 for r in rows if r["cdl"] != rc.identity_cdl() or r["look"] != "natural" or r["crop"])
+        golden = sum(1 for r in rows if any(w.startswith("warm light kept as shot") for w in r["reasons"]))
+        summary = (f"Colour set for {len(rows)} photo(s); {changed} changed, the rest kept as shot"
+                   + (f" ({golden} for their golden-hour light)." if golden else "."))
         return self.output(input_data, summary, rows, recipes=recipes, output_profile="sRGB", icc=icc,
                            series={k: len(v) for k, v in groups.items()}, manual_steps=manual)
 

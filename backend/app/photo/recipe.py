@@ -122,7 +122,9 @@ def ellipse_mask(shape: Tuple[int, int], box: Dict[str, float], grow: float = 1.
     h, w = shape
     cx, cy = (box["x"] + box["w"] / 2) * w, (box["y"] + box["h"] / 2) * h
     ax, ay = box["w"] * w * grow / 2, box["h"] * h * grow / 2
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    # A column and a row that broadcast: full-size integer grids would take ~190 MB for a 12-megapixel photo.
+    yy = np.arange(h, dtype=np.float32)[:, None]
+    xx = np.arange(w, dtype=np.float32)[None, :]
     d = ((xx - cx) / max(ax, 1)) ** 2 + ((yy - cy) / max(ay, 1)) ** 2
     return np.clip((1.0 - d) / max(feather, 1e-3), 0.0, 1.0).astype(np.float32)
 

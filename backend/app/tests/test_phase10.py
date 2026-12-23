@@ -251,6 +251,46 @@ def test_colour_moves_toward_neutral_and_a_series_matches(shoot):
     assert _rows(out["photo_color"])["cast"]["cdl"] == rc.identity_cdl()
 
 
+def test_golden_hour_light_is_kept_by_default_and_lamp_light_is_not(tmp_path):
+    """The default keeps warm light taken early or late in the day; at night, or very orange, it is still corrected."""
+    root = tmp_path / "golden"
+    media_engine.init_project_folders(str(root))
+    images = root / "04_Images"
+    warm = np.array([1.0, 0.95, 0.68], np.float32)  # blue about 30 % under green, as late sun
+    photos = {  # one camera each, so each photo is its own series
+        "golden": _write(images / "a_golden.jpg", _scene(11) * warm, ("Davance", "CamA"), "2026:10:20 16:30:00"),
+        "night": _write(images / "b_night.jpg", _scene(12) * warm, ("Davance", "CamB"), "2026:10:20 21:00:00"),
+        "orange": _write(images / "c_orange.jpg", _scene(13) * np.array([1.0, 0.9, 0.45], np.float32),
+                         ("Davance", "CamC"), "2026:10:20 16:40:00"),
+    }
+    files = [{"id": i, "folder": "04_Images", "file_path": p, "sha256": _sha(p), "is_proxy": False}
+             for i, p in enumerate(photos.values())]
+    shoot = {"root": root, "photos": photos, "files": files,
+             "folder_paths": {f: str(root / f) for f in media_engine.PROJECT_FOLDERS}}
+    _, out = _pipeline(shoot, upto="color")
+    measured = {k: r["measurements"]["white_balance"] for k, r in _rows(out["photo_intake"]).items()}
+    assert measured["golden"]["cast"] == measured["night"]["cast"] == "warm"
+    assert -40 < measured["golden"]["cast_blue_pct"] < -20 and measured["orange"]["cast_blue_pct"] < -40
+    colour = _rows(out["photo_color"])
+    # Golden hour: kept exactly as shot, and said so.
+    assert colour["golden"]["cdl"] == rc.identity_cdl()
+    assert any("warm light kept as shot" in why and "16h" in why for why in colour["golden"]["reasons"])
+    assert out["photo_color"]["summary"] == ("Colour set for 3 photo(s); 2 changed, the rest kept as shot "
+                                             "(1 for their golden-hour light).")
+    # The same light at 21:00 (lamps) and very orange light at 16:40 are still corrected, as before (half way; the
+    # gains are limited, so a very strong cast moves less than half).
+    for key in ("night", "orange"):
+        after = analysis.white_balance(analysis.load_rgb(colour[key]["preview"]))["cast_blue_pct"]
+        assert colour[key]["cdl"] != rc.identity_cdl() and after > measured[key]["cast_blue_pct"] + 4, key
+        assert any("half way" in why for why in colour[key]["reasons"]), key
+    night_after = analysis.white_balance(analysis.load_rgb(colour["night"]["preview"]))["cast_blue_pct"]
+    assert night_after > measured["night"]["cast_blue_pct"] / 2 - 6
+    # Your choice wins: 'neutral' corrects the golden-hour photo too.
+    _, out = _pipeline(shoot, {ALL: {"color": "neutral"}}, upto="color")
+    neutral = analysis.white_balance(analysis.load_rgb(_rows(out["photo_color"])["golden"]["preview"]))
+    assert abs(neutral["cast_blue_pct"]) < abs(measured["golden"]["cast_blue_pct"]) / 2  # gains are limited to 1.25
+
+
 # ─── Agent 14 ───────────────────────────────────────────────────────────────
 
 

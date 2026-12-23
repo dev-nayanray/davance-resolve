@@ -255,3 +255,29 @@ You said "download if need anything", so:
   installed" case on purpose). A new test, `test_the_installed_face_model_loads_and_finds_no_face_in_a_scene_without_people`,
   runs where the model is installed and is skipped elsewhere (CI).
 - **Tests:** test_phase10 plus test_photo_resolve: 19 passed with the model; 18 passed and 1 skipped without it.
+
+## Follow-up: golden-hour light is kept by default (owner approved)
+
+You tried the system on one of your photos (a portrait taken at 16:10 in October). The automatic colour step treated
+its warm late-afternoon light as a colour fault and moved it half way to neutral, so the photo came out cooler and
+flatter. You agreed to change the default.
+
+- **Rule (Agent 15, colour "balanced", the default):** warm light is kept exactly as shot when the photo was taken
+  early or late in the day (05:00-08:59 or 15:00-18:59 by the camera's clock) and the warmth is moderate (blue at
+  most 40 % under green). The photo's reasons say so: "warm light kept as shot: taken at 16h …". Otherwise nothing
+  changed: warm light at night (lamps) or very orange light is still corrected half way, and your choice wins:
+  "neutral" corrects golden-hour light too, "as shot" keeps any light. One decision per series (same camera, same
+  hour), so photos side by side still match.
+- **Limit:** the hours are the camera's local clock, not the sun's real position (that needs the place). A photo
+  without a "taken" time keeps the old behaviour.
+- **Summary fixed:** "N changed" now counts photos whose colour really changed, and says how many kept their
+  golden-hour light (before, a photo with only an explanation counted as changed).
+- **Also fixed:** the retouch mask built two full-size integer grids (about 190 MB for a 12-megapixel photo); one
+  export of your 16 photos ran out of memory while the full test suite ran beside it. It now uses a row and a column
+  that broadcast; the mask is identical pixel for pixel (checked at 1200x900 and 3008x4000).
+- **Test:** `test_golden_hour_light_is_kept_by_default_and_lamp_light_is_not` (generated photos: 16:30 kept, 21:00 and
+  very orange corrected, "neutral" on request corrects). It fails on the old code (the 16:30 photo was corrected).
+- **Your photos (this PC, read-only, nothing committed):** of the 16, the 6 taken at about 16:05-16:10 now keep their
+  light; 2 evening photos are still corrected. QC 32/32 pass; originals 16/16 unchanged; no new files in the folder.
+- **Tests:** full SQLite run 722 passed, 1 skipped (the face-model test, model not set in that run); photo tests with
+  the face model 20 passed; ruff clean.

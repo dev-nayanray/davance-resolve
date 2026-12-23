@@ -235,7 +235,7 @@ MAIN_AGENTS: Tuple[Component, ...] = (
         ("RAW Development", PARTIAL, None, "Resolve develops RAW; not tested: no RAW files yet and no Resolve Studio here."),
         ("Exposure", VERIFIED, "test_phase10.py::test_colour_moves_toward_neutral_and_a_series_matches"),
         ("White Balance", VERIFIED, "test_phase10.py::test_colour_moves_toward_neutral_and_a_series_matches",
-         "Half way to neutral by default, so warm light stays warm; 'as shot' and 'neutral' on request."),
+         "Half way to neutral by default; warm light early or late in the day (golden hour) is kept as shot; 'as shot' and 'neutral' on request."),
         ("Color Correction", VERIFIED, "test_phase10.py::test_colour_moves_toward_neutral_and_a_series_matches"),
         ("Creative Photo Grading", PARTIAL, None, "Resolve's own looks by name; the local engine only approximates them."),
         ("ICC Profile", VERIFIED, "test_phase10.py::test_exports_carry_an_srgb_profile",
