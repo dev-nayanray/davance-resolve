@@ -109,18 +109,18 @@ def test_a09_has_provenance():
 
 
 def test_a10_produces_search_intent_suggestions():
-    """A10 produces search-intent suggestions in the metadata package."""
+    """A10 suggests searches to check by hand: the project's own keywords (Phase 9: no guessed template queries)."""
     a10 = A10Real()
     result = a10.run({
-        "brief": {"name": "My Video", "type": "youtube_essay"},
+        "brief": {"name": "My Video", "type": "youtube_essay", "topic": "harbour mornings in winter"},
         "editing_plan": {"scene_timing": {"opening": 10, "main": 100, "closing": 30}},
     })
     assert result.ok
     meta = result.output_json["metadata_package"]
-    assert "search_intent_suggestions" in meta
     assert len(meta["search_intent_suggestions"]) >= 2
-    assert "intent" in meta["search_intent_suggestions"][0]
-    assert "query" in meta["search_intent_suggestions"][0]
+    keywords = [k["keyword"] for k in result.output_json["keywords"]]
+    for item in meta["search_intent_suggestions"]:
+        assert item["query"] in keywords and item["intent"] == "check by hand"
 
 
 def test_a10_keyword_source_documented():
@@ -129,19 +129,19 @@ def test_a10_keyword_source_documented():
     result = a10.run({"brief": {"name": "Test", "type": "youtube_essay"}})
     assert result.ok
     meta = result.output_json["metadata_package"]
-    assert "keyword_source" in meta
-    assert "Estimated" in meta["keyword_source"] or "Unverified" in meta["keyword_source"]
+    assert "project's own words" in meta["keyword_source"] and "unknown" in meta["keyword_source"]
 
 
 def test_a10_never_invents_search_volume():
-    """A10 never invents search volume values (all are Estimated/None)."""
+    """A10 never invents search volume (Phase 9: shown as unknown, not as an "estimated" web lookup)."""
     a10 = A10Real()
-    result = a10.run({"brief": {"name": "Test", "type": "youtube_essay"}})
+    result = a10.run({"brief": {"name": "Test Harbour", "type": "youtube_essay", "topic": "harbour mornings"}})
     assert result.ok
+    assert result.output_json["keywords"]
     for kw in result.output_json["keywords"]:
         sv = kw["search_volume"]
-        assert sv["source"] == "web_lookup"
-        assert "Estimated" in (sv["detail"] or "") or "Unverified" in (sv["detail"] or "")
+        assert sv["value"] is None and sv["source"] == "unknown"
+        assert "no keyword tool" in sv["detail"]
 
 
 # ─── A11 Social Distribution tests ──────────────────────────────────────

@@ -1,0 +1,34 @@
+A1. Before the final render approval only the owner may download the render
+  ok   viewer render download before approval -> 409 (want 409): the final render has not been approved yet: only the owner can download it before that
+  ok   editor render download before approval -> 409 (want 409): the final render has not been approved yet: only the owner can download it before that
+  ok   owner render download before approval -> 200 (want 200), 67346238 bytes
+A2. Test approval of the final render (throwaway database only)
+  ok   the final render waits for the owner
+  ok   test approval recorded (201)
+  state: READY_FOR_APPROVAL PACKAGE_APPROVAL WAITING_APPROVAL 
+  ok   after the approval the viewer can download the render (200)
+A3. The package and the audience report are made
+  ok   package made; title: Matsushima Bay: Boats
+  titles: ['Matsushima Bay: Boats', 'We come down to the bay every morning before the boats go out', 'Boats with harbour guide Aiko Sato', 'Phase 8 Bay Morning 013912']
+  keywords: [('Matsushima Bay', ['place']), ('Aiko Sato', ['person']), ('bay morning', ['project name']), ('boats', ['what is said ×2'])]
+  ok   no keyword has an invented search volume
+  ok   no template title
+  ok   mock AI text kept apart and unused: ['Phase 8 Bay Morning 013912 — Complete Guide (2026)']
+  chapters: [('0:00', 'We come down to the bay every morning…')] {'ready': False, 'reasons': ['the cut (45 s) makes 1 chapter(s) of at least 10 s; YouTube needs 3']}
+  ok   the 45 s cut honestly gets no YouTube chapters, with the reason
+  ok   audience report: 0 risk(s), 3 highlight(s), 1 short idea(s), all estimates
+  ok   performance and engagement: not available
+  ok   the package waits for the owner
+A4. Nothing leaves before approval
+  ok   viewer delivery zip download -> 409: the publishing package has not been approved yet: the owner approves it on the Review page
+  ok   owner delivery zip download -> 409: the publishing package has not been approved yet: the owner approves it on the Review page
+  ok   owner 'manually delivered' -> 409: the publishing package has not been approved yet: the owner approves it on the Review page
+  ok   publish approval before the package approval -> 422: approval gate PUBLISH_APPROVAL does not exist for project
+  ok   publish decision on the Review API before the package approval -> 409
+  FAIL the publisher queue is empty
+  ok   no publishing step exists
+
+problems in the browser: 0
+FAILED CHECKS: 1
+   the publisher queue is empty
+this project in queue: 0 others: 24

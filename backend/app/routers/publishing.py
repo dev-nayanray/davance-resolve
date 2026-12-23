@@ -9,9 +9,11 @@ Phase 6. The publishing workflow has TWO separate approval gates:
      Only the owner can publish. APPROVE → the PublisherWorker picks up the
      publish task (if enabled). REJECT → no publish.
 
-Manual delivery: at any point, the owner can download the manual delivery
-zip (prepared by A11) and upload manually. The publications row is marked
-publish_status='manual'.
+Manual delivery: once the owner has approved the package, the manual delivery
+zip (prepared by A11) can be downloaded; once the owner has given the publish
+approval, the owner can record that it was uploaded by hand. The publications
+row is then marked publish_status='manual'. Before those approvals both are
+refused (409): nothing leaves the system without the owner's decision.
 
 A11 (the agent) prepares packages; it has NO platform API access. The
 PublisherWorker (a separate package in `publisher_worker/`) is the ONLY
@@ -31,6 +33,7 @@ from sqlalchemy.orm import Session
 from app.auth.rbac import CurrentUser, require_editor, require_owner, require_viewer
 from app.db.base import get_db
 from app.db.models import AgentOutput, Approval, ApprovalDecision, Project, Publication
+from app.publishing.guards import NotApproved, approved_package, approved_publish
 
 router = APIRouter(prefix="/projects/{project_id}/publishing", tags=["publishing"])
 
@@ -126,14 +129,12 @@ def mark_manual_delivery(
     if project is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found")
 
-    # Find the manual delivery zip from A11's output.
-    a11 = (
-        db.query(AgentOutput)
-        .filter(AgentOutput.project_id == project_id, AgentOutput.agent_id == "A11")
-        .order_by(AgentOutput.created_at.desc())
-        .first()
-    )
-    manual_path = (a11.output_json or {}).get("manual_delivery_path") if a11 else None
+    # Only the package the owner approved for publishing may be recorded as delivered.
+    try:
+        _, approved = approved_publish(db, project_id)
+    except NotApproved as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    manual_path = (approved.output_json or {}).get("manual_delivery_path")
     if not manual_path or not os.path.isfile(manual_path):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "manual delivery zip not found (run A11 first)")
 
@@ -156,14 +157,14 @@ def download_manual_delivery(
     user: CurrentUser = Depends(require_viewer),
     db: Session = Depends(get_db),
 ):
-    """Download the manual delivery zip (viewer+)."""
-    a11 = (
-        db.query(AgentOutput)
-        .filter(AgentOutput.project_id == project_id, AgentOutput.agent_id == "A11")
-        .order_by(AgentOutput.created_at.desc())
-        .first()
-    )
-    manual_path = (a11.output_json or {}).get("manual_delivery_path") if a11 else None
+    """Download the manual delivery zip (viewer+), only after the owner approved this package (409 before)."""
+    if db.get(Project, project_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "project not found")
+    try:
+        _, approved = approved_package(db, project_id)
+    except NotApproved as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    manual_path = (approved.output_json or {}).get("manual_delivery_path")
     if not manual_path or not os.path.isfile(manual_path):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "manual delivery zip not found")
     return FileResponse(
@@ -215,14 +216,10 @@ def pending_publish(
     pending = db.query(Publication).filter(Publication.publish_status == "approved").all()
     tasks: List[PendingPublishTask] = []
     for pub in pending:
-        # Find the A11 output for the platform package.
-        a11 = (
-            db.query(AgentOutput)
-            .filter(AgentOutput.project_id == pub.project_id, AgentOutput.agent_id == "A11")
-            .order_by(AgentOutput.created_at.desc())
-            .first()
-        )
-        if not a11:
+        # Only a package the owner approved for publishing, as approved; a newer unapproved version is not sent.
+        try:
+            _, a11 = approved_publish(db, pub.project_id)
+        except NotApproved:
             continue
         platform_packages = (a11.output_json or {}).get("platform_packages", [])
         package = next((p for p in platform_packages if p.get("platform") == pub.platform), None)

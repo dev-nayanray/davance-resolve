@@ -376,10 +376,21 @@ def download_render(
     user: CurrentUser = Depends(require_viewer),
     db: Session = Depends(get_db),
 ):
-    """Download a rendered file. Viewer+ can download."""
+    """Download a rendered file.
+
+    The owner may download any verified render (to review it). Editors and viewers may download only after the owner
+    approved the final render (409 before); until then they watch it through the page's preview.
+    """
+    from app.publishing.guards import final_render_approved
+
     render = db.get(Render, render_id)
     if render is None or render.project_id != project_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "render not found")
+    if not user.is_owner and not final_render_approved(db, project_id):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "the final render has not been approved yet: only the owner can download it before that",
+        )
     if render.status != RenderStatus.COMPLETED:
         raise HTTPException(
             status.HTTP_409_CONFLICT,

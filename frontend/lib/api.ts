@@ -795,6 +795,135 @@ export interface ErrorRow {
 
 // ─── API calls ──────────────────────────────────────────────────────────────
 
+// ─── Publishing review: package, audience report, changes, decisions (Phase 9) ─
+
+export interface ReviewKeyword {
+  keyword: string;
+  search_volume?: { value: number | null; source: string; detail?: string | null } | null;
+  found_in?: string[];
+}
+
+export interface ReviewChapter {
+  title: string;
+  start_seconds: number;
+  end_seconds: number;
+  timecode: string;
+  sections: string[];
+  title_source: string;
+}
+
+export interface Estimate {
+  what?: string;
+  kind?: string;
+  at?: number;
+  timecode?: string;
+  seconds?: number;
+  basis: string;
+}
+
+export interface AudienceReport {
+  label: string;
+  length_seconds: number;
+  hook: {
+    first_words_at: number | null;
+    cuts_in_first_15s: number;
+    opening_shot: { file: string; score: number | null } | null;
+    findings: Estimate[];
+    suggested_opening_line: { line: string; timecode: string; why: string; basis: string } | null;
+  } | null;
+  retention_risks: (Estimate & { kind: string; what: string; timecode: string; seconds: number })[];
+  highlights: { timecode: string; seconds: number; file: string; score: number; why: string; basis: string }[];
+  shorts_ideas: { timecode: string; seconds: number; text: string; why: string; basis: string; start: number; end: number }[];
+  content_performance: { available: boolean; why: string };
+  engagement: { available: boolean; why: string };
+  notes: string[];
+}
+
+export interface SeoPackage {
+  summary: string;
+  warnings: string[];
+  notes: string[];
+  titles: string[];
+  chosen_title: string | null;
+  title_sources: { title: string; source: string }[];
+  description: string;
+  description_source: string | null;
+  keywords: ReviewKeyword[];
+  tags: string[];
+  tags_source: string | null;
+  hashtags: string[];
+  chapters: ReviewChapter[];
+  chapter_check: { ready?: boolean; reasons?: string[] };
+  limits: Record<string, { limit: number; length?: number; longest?: number }>;
+  ai_suggestion: { provider?: string; mock?: boolean; titles?: string[]; description?: string; note?: string; error?: string } | null;
+  changes_applied: string[];
+  audience_report: AudienceReport;
+}
+
+export interface ReviewGate {
+  status: string | null;
+  task_id: string | null;
+  waiting: boolean;
+  artifact_ref: string | null;
+  artifact_version: string | null;
+  decisions: { decision: string; comments: string | null; artifact_version: string; decided_at: string | null }[];
+  you_can_decide: boolean;
+}
+
+export interface PackageChange {
+  field: string;
+  key: string | null;
+  label: string;
+  value: any;
+  revision: boolean;
+  note: string | null;
+  changed_at: string;
+}
+
+export interface ReviewOverview {
+  project: { id: string; name: string; status: string };
+  package: SeoPackage | null;
+  package_task: { task_id: string; version: string; status: string } | null;
+  seo_step: { status: string; version: string } | null;
+  platform_packages: { platform: string; title: string; description: string; tags: string[]; hashtags: string[]; aspect_ratio: string | null }[];
+  gates: { package: ReviewGate; publish: ReviewGate };
+  versions: { task_id: string; version: string; status: string; created_at: string | null; title: string | null; changes_applied: string[]; has_output: boolean }[];
+  changes: PackageChange[];
+  history: (PackageChange & { cleared: boolean })[];
+  delivery: {
+    download: { allowed: boolean; why: string };
+    mark_delivered: { allowed: boolean; why: string };
+    publications: { platform: string; status: string; published_at: string | null }[];
+    uploads: string;
+  };
+  you: { role: string; can_change: boolean; can_decide: boolean };
+}
+
+export interface PackageChangesInput {
+  title?: string;
+  description?: string;
+  tags?: string[];
+  chapter_titles?: Record<string, string>;
+  require_words?: string[];
+  avoid_words?: string[];
+  add_keywords?: string[];
+  remove_keywords?: string[];
+  note?: string;
+}
+
+export interface PackageComparison {
+  before: { task_id: string; version: string };
+  after: { task_id: string; version: string };
+  title: { before: string; after: string; changed: boolean };
+  titles: { added: string[]; removed: string[] };
+  description: { changed: boolean; added: string[]; removed: string[] };
+  tags: { added: string[]; removed: string[] };
+  hashtags: { added: string[]; removed: string[] };
+  keywords: { added: string[]; removed: string[] };
+  chapters: { before: string[]; after: string[]; changed: boolean };
+  total_changes: number;
+}
+
 // ─── Finish: sound, subtitles, graphics, thumbnails (Phase 8) ─────────────
 
 export interface FinishMix {
@@ -1027,6 +1156,16 @@ export const api = {
     apiFetch<EditComparison>(`/projects/${projectId}/edit/compare?a=${a}&b=${b}`),
   setLook: (projectId: string, look: string, lookLut: string | null) =>
     apiFetch<any>(`/projects/${projectId}/edit/look`, { method: "PUT", body: JSON.stringify({ look, look_lut: lookLut }) }),
+  // ─── Publishing review ────────────────────────────────────────
+  review: (projectId: string) => apiFetch<ReviewOverview>(`/projects/${projectId}/review`),
+  setPackageChanges: (projectId: string, changes: PackageChangesInput) =>
+    apiFetch<any>(`/projects/${projectId}/review/changes`, { method: "PUT", body: JSON.stringify(changes) }),
+  requestRevision: (projectId: string, changes: PackageChangesInput & { comment: string }) =>
+    apiFetch<any>(`/projects/${projectId}/review/revision`, { method: "POST", body: JSON.stringify(changes) }),
+  decidePackage: (projectId: string, gate: "package" | "publish", decision: "APPROVE" | "REJECT", comment = "") =>
+    apiFetch<any>(`/projects/${projectId}/review/decision`, { method: "POST", body: JSON.stringify({ gate, decision, comment }) }),
+  comparePackages: (projectId: string, a: string, b: string) =>
+    apiFetch<PackageComparison>(`/projects/${projectId}/review/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`),
   // ─── Finish ───────────────────────────────────────────────────
   finish: (projectId: string) => apiFetch<FinishOverview>(`/projects/${projectId}/finish`),
   setFinishSettings: (projectId: string, settings: FinishSettings) =>
