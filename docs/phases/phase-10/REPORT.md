@@ -15,8 +15,9 @@ Not done, and why:
   stand-in that accepts only the published photo methods. The real check needs Resolve Studio on the Mac mini.
 - **RAW.** No RAW files yet. The local engine refuses RAW, with the reason, and leaves it to Resolve. RAW is NOT
   VERIFIED.
-- **Faces.** OpenCV 5 dropped the old face finder, and the free replacement model (YuNet) is not installed (decision
-  17). Until then faces are "not measured", and you mark a portrait yourself to have it retouched.
+- **Faces.** OpenCV 5 dropped the old face finder; the free replacement model (YuNet) is used when installed and
+  `PHOTO_FACE_MODEL` points to it. You approved the download (decision 17, follow-up below). Without the model, faces
+  are "not measured" and you mark a portrait yourself to have it retouched.
 
 ## What Phase 10 had to deliver
 
@@ -213,7 +214,8 @@ Changed:
   - **Export file order**: exported files are matched to photos by the album's sorted order;
   - **Fusion compositions in Resolve**: written to Resolve's format, but not yet loaded by a real Resolve.
 - **RAW**: no RAW files yet (decision 16).
-- **Faces**: without the model, faces are not measured (decision 17).
+- **Faces**: checked on your 16 photos on this PC only (see the follow-up); not yet on the Mac mini or in Docker,
+  where the model must be installed and `PHOTO_FACE_MODEL` set.
 - **The Docker stack** with these changes: not started (its database is not backed up). It was running during this
   phase and was not touched.
 - **GitHub CI**: billing lock.
@@ -233,6 +235,23 @@ Phase 11, integration.
 1. (Decision 4) Run the Resolve probe on the Mac mini with Studio 21.2 or later, now with `--test-photo <a photo>`.
    This is the real check of everything above.
 2. (Decision 16) A few RAW files from each of your cameras, for the RAW check.
-3. (Decision 17) May I download the free YuNet face model (OpenCV, MIT licence, about 230 KB)? With it, portraits
-   are found and retouched without you marking them.
+3. ~~(Decision 17) The YuNet face model~~: approved and installed on this PC (follow-up below). Install it on the Mac
+   mini too and set `PHOTO_FACE_MODEL` (see `.env.example`).
 4. Resolve is still open on this PC (I started it for the probe). You can close it.
+
+## Follow-up: the face model (decision 17, approved)
+
+You said "download if need anything", so:
+
+- **Downloaded** OpenCV's YuNet face model `face_detection_yunet_2023mar.onnx` (MIT licence, 232,589 bytes) from the
+  opencv_zoo repository into a folder outside the repository. Its SHA-256 `8f2383e4…2552fa4` matches the checksum the
+  repository publishes. It is not committed; `.env.example` says where to get it and how to set `PHOTO_FACE_MODEL`.
+- **Your 16 photos with the model, on this PC, read-only:** one face found in 15 photos (confidence 0.92 to 0.95),
+  none in the remaining photo. Retouching then ran on the 15 portraits without you marking them. Export: 16 photos and
+  16 designs; QC 32/32 pass; originals 16/16 unchanged (SHA-256 and modified time); no new files in their folder.
+  Nothing of them is committed.
+- **Found and fixed:** `test_intake_fingerprints_measures_and_never_touches_originals` assumed the model is never
+  installed, so it failed on a PC that has it. It now removes `PHOTO_FACE_MODEL` for itself (it tests the "not
+  installed" case on purpose). A new test, `test_the_installed_face_model_loads_and_finds_no_face_in_a_scene_without_people`,
+  runs where the model is installed and is skipped elsewhere (CI).
+- **Tests:** test_phase10 plus test_photo_resolve: 19 passed with the model; 18 passed and 1 skipped without it.

@@ -180,7 +180,7 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 - [x] Your 16 photos run through every step on this PC: 32/32 QC pass, 16/16 originals unchanged (nothing of them committed)
 - [ ] The real Resolve photo API: NOT VERIFIED (the free edition refuses outside scripts; Studio on the Mac mini)
 - [ ] RAW: NOT VERIFIED (no RAW files yet)
-- [ ] Faces found automatically: NOT VERIFIED (the free face model is not installed; decision 17)
+- [x] Faces found automatically on this PC with the free YuNet model (approved): 15 of your 16 photos, retouched, QC 32/32 (Mac mini and Docker still need the model)
 - [ ] Docker stack started with the changes: NOT VERIFIED (database not backed up yet)
 - [ ] GitHub CI run: NOT VERIFIED (billing lock)
 
@@ -202,4 +202,4 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 14. A keyword tool for search volumes (paid): yes or no. Until then volume is shown as unknown. (Phase 9)
 15. An analytics connection (for example YouTube Analytics, which needs access to your channel) for performance and engagement: yes or no. (Phase 9)
 16. A few RAW files from each of your cameras, for the RAW check. (Phase 10)
-17. May I download the free YuNet face model (OpenCV, MIT licence, about 230 KB) so portraits are found without you marking them? (Phase 10)
+17. ~~May I download the free YuNet face model?~~ Approved and installed on this PC; set `PHOTO_FACE_MODEL` on the Mac mini too. (Phase 10)

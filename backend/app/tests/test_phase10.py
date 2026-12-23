@@ -166,7 +166,8 @@ def faces_known(monkeypatch):
 # ─── Agent 13 ───────────────────────────────────────────────────────────────
 
 
-def test_intake_fingerprints_measures_and_never_touches_originals(shoot):
+def test_intake_fingerprints_measures_and_never_touches_originals(shoot, monkeypatch):
+    monkeypatch.delenv(analysis.FACE_MODEL_ENV, raising=False)  # this test is about a PC without the face model
     out = _run(A13PhotoIntake(), _input(shoot))
     assert len(out["photos"]) == 9 and out["engine"] == "local"
     for row in out["photos"]:
@@ -179,6 +180,12 @@ def test_intake_fingerprints_measures_and_never_touches_originals(shoot):
     assert any("Faces were not measured" in n for n in out["notes"])  # the face model is not installed
     assert "Made by the local engine" in " ".join(out["notes"])
     _originals_unchanged(shoot)
+
+
+@pytest.mark.skipif(analysis.face_model_path() is None, reason="the YuNet face model is not installed (PHOTO_FACE_MODEL)")
+def test_the_installed_face_model_loads_and_finds_no_face_in_a_scene_without_people():
+    """Runs only where the free YuNet model is installed: the model loads and answers (a list, not 'not measured')."""
+    assert analysis.faces(_scene(1)) == []
 
 
 def test_metadata_comes_from_the_file(shoot):
