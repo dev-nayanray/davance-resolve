@@ -1,0 +1,83 @@
+{
+  "driver": {
+    "mode": "HYBRID",
+    "seconds": 56.5,
+    "problems": [
+      "Phase 11 Run4 Documentary: failed: RENDER NEEDS_REVIEW: render_error: mock render failed: RuntimeError('ffmpeg render failed: [fc#0 @ 0000020e01e52d40] Error while filtering: Cannot allocate memory\\n[fc#0 @ 0000020e01e52d40] Task finished with error code: -12 (Cannot allocate memory)\\n[fc#0 @ 0000020e01e52d40] Terminating thread with return code -12 (Cannot allocate memory)')"
+    ],
+    "projects": [
+      {
+        "name": "Phase 11 Run4 Documentary",
+        "id": "8671af7a-1b79-42b5-95b6-e827b8144aad",
+        "status": "NEEDS_REVIEW",
+        "seconds": null,
+        "steps": 15,
+        "steps_done": 14,
+        "owner_decisions": [
+          "EDITING_PLAN_APPROVAL",
+          "COLOR_APPROVAL",
+          "AUDIO_APPROVAL",
+          "FINAL_RIGHTS_REVIEW"
+        ],
+        "owner_starts": []
+      },
+      {
+        "name": "Phase 11 Run4 Photos",
+        "id": "6f210d95-899f-43f6-81b8-5f3f8c60c9ab",
+        "status": "COMPLETED",
+        "seconds": 55.5,
+        "steps": 12,
+        "steps_done": 12,
+        "owner_decisions": [
+          "PHOTO_PLAN_APPROVAL",
+          "PHOTO_EDIT_APPROVAL",
+          "PHOTO_FINAL_APPROVAL"
+        ],
+        "owner_starts": []
+      }
+    ]
+  },
+  "power_cuts": {
+    "PHOTO_EXPORT": {
+      "task_id": "78188d6c-83a5-4049-933c-3165d7e95d8b",
+      "worker": "worker-<machine>-512716-43aed0e4",
+      "at": "19:50:40",
+      "events": [
+        "13:50:32 PENDING -> QUEUED by system: dependencies satisfied",
+        "13:50:40 QUEUED -> RUNNING by worker-<machine>-512716-43aed0e4: worker claimed attempt 1",
+        "13:50:41 RUNNING -> SUCCEEDED by A18: output committed"
+      ],
+      "outputs": 1,
+      "final_status": "SUCCEEDED"
+    },
+    "RENDER": {
+      "task_id": "6c43011a-7496-471c-a179-d2ee27c855ab",
+      "worker": "worker-<machine>-512796-1413a3ae",
+      "at": "19:50:45",
+      "events": [
+        "13:50:45 PENDING -> QUEUED by system: dependencies satisfied",
+        "13:50:45 QUEUED -> RUNNING by worker-<machine>-512796-1413a3ae: worker claimed attempt 1",
+        "13:51:01 RUNNING -> QUEUED by reaper: worker heartbeat older than 15s; recovery 1/3",
+        "13:51:01 RENDERING -> FAILED by reaper: render phase-11-run4-documentary_v01_youtube_16x9.mp4: interrupted: the worker stopped (power cut or crash) during this render; its file is ",
+        "13:51:07 QUEUED -> RUNNING by worker-<machine>-514872-5fede396: worker claimed attempt 2",
+        "13:51:10 RUNNING -> NEEDS_REVIEW by A01: non-retryable failure: render_error"
+      ],
+      "outputs": 0,
+      "final_status": "NEEDS_REVIEW"
+    }
+  },
+  "log": [
+    "19:50:12 started backend (pid 512684)",
+    "19:50:12 started reaper (pid 512692)",
+    "19:50:12 started worker-1 (pid 512700)",
+    "19:50:14 backend answers /health",
+    "19:50:14 owner driver started (pid 512968)",
+    "19:50:40 PHOTO_EXPORT is running on worker-<machine>-512716-43aed0e4 (task 78188d6c-83a5-4049-933c-3165d7e95d8b)",
+    "19:50:41 POWER CUT: worker-1 (pid 512700) killed with no warning",
+    "19:50:43 started worker-2 (pid 512432)",
+    "19:50:45 RENDER is running on worker-<machine>-512796-1413a3ae (task 6c43011a-7496-471c-a179-d2ee27c855ab)",
+    "19:50:47 POWER CUT: worker-2 (pid 512432) killed with no warning",
+    "19:50:49 started worker-3 (pid 514856)",
+    "19:51:12 owner driver finished with exit code 1"
+  ]
+}

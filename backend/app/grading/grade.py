@@ -157,14 +157,21 @@ def correction(before: Dict[str, float], frames: List[np.ndarray], target_luma: 
                       reasons, at_limit)
 
 
+def _off_grey(balance: float) -> str:
+    """The cast as a person reads it. With (almost) no green in the picture the ratio is meaningless, so say so."""
+    if balance >= 10:
+        return "far off grey: one colour fills the picture (almost no green to compare with)"
+    return f"{balance * 100:.0f} % off grey"
+
+
 def check(before: Dict[str, float], frames: List[np.ndarray], cdl: Dict[str, Any], target_luma: float) -> Dict[str, Any]:
     """Apply the correction to the frames and measure again."""
     after = measure([apply_cdl(f, cdl) for f in frames])
     problems = []
     if after["balance"] > QC["balance"] and after["balance"] >= before["balance"] - 0.005:
-        problems.append(f"colour cast left: {after['balance'] * 100:.0f} % off grey")
+        problems.append(f"colour cast left: {_off_grey(after['balance'])}")
     elif after["balance"] > QC["balance"]:
-        problems.append(f"colour cast reduced but not gone: {after['balance'] * 100:.0f} % off grey (limited correction)")
+        problems.append(f"colour cast reduced but not gone: {_off_grey(after['balance'])} (limited correction)")
     if abs(after["luma"] - target_luma) > QC["luma"]:
         problems.append(f"brightness {after['luma']:.2f} is not near the target {target_luma:.2f}")
     if after["clipped"] > before["clipped"] + QC["clipping_increase"]:

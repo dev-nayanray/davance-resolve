@@ -55,6 +55,19 @@ def _version(input_data: Dict[str, Any]) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", input_data.get("input_version") or "initial")
 
 
+def _fresh_folder(base: str) -> str:
+    """`base`, or when an earlier attempt left files there, the first free `base_try2`, `base_try3`, ...
+
+    Resolve never exports into a folder that has files (nothing is overwritten), so a new attempt after Resolve closed
+    in the middle of an export goes next to the old one. The old files are left as they are.
+    """
+    candidate, attempt = base, 1
+    while os.path.isdir(candidate) and os.listdir(candidate):
+        attempt += 1
+        candidate = f"{base}_try{attempt}"
+    return candidate
+
+
 def export(input_data: Dict[str, Any], engine) -> Dict[str, Any]:
     """Export the approved recipes (and, with the local engine, their designs) to 09_Exports/photos/<version>."""
     choices = input_data.get("photo_choices") or {}
@@ -66,6 +79,8 @@ def export(input_data: Dict[str, Any], engine) -> Dict[str, Any]:
     if not exports:
         raise ValueError("the project has no 09_Exports folder")
     out_dir = os.path.join(exports, "photos", _version(input_data))
+    if engine.is_resolve:  # the local engine writes whole files over a cut-off attempt's; Resolve never overwrites
+        out_dir = _fresh_folder(out_dir)
     os.makedirs(out_dir, exist_ok=True)
     notes = []
     if engine.is_resolve:
@@ -86,7 +101,7 @@ def export(input_data: Dict[str, Any], engine) -> Dict[str, Any]:
     photos = sum(1 for f in files if f.get("kind") == "photo")
     designs = len(files) - photos
     summary = f"Exported {photos} photo(s)" + (f" and {designs} design(s)" if designs else "") + \
-        f" as {settings['format'].upper()} {settings['bit_depth']}-bit to 09_Exports/photos/{_version(input_data)}."
+        f" as {settings['format'].upper()} {settings['bit_depth']}-bit to 09_Exports/photos/{os.path.basename(out_dir)}."
     if not engine.is_resolve:
         notes.append(f"Made by the {engine.note}.")
     warnings = [f"{s['file']}: not exported ({s['why']})" for s in result.get("skipped", [])]

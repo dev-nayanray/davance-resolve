@@ -1,0 +1,82 @@
+{
+  "driver": {
+    "mode": "HYBRID",
+    "seconds": 51.1,
+    "problems": [
+      "Phase 11 Run2 Documentary: failed: RENDER NEEDS_REVIEW: render_error: render already exists for idempotency key with status VERIFYING"
+    ],
+    "projects": [
+      {
+        "name": "Phase 11 Run2 Documentary",
+        "id": "5c056168-9145-4ca1-a66b-97d806a85537",
+        "status": "NEEDS_REVIEW",
+        "seconds": null,
+        "steps": 15,
+        "steps_done": 14,
+        "owner_decisions": [
+          "EDITING_PLAN_APPROVAL",
+          "COLOR_APPROVAL",
+          "AUDIO_APPROVAL",
+          "FINAL_RIGHTS_REVIEW"
+        ],
+        "owner_starts": []
+      },
+      {
+        "name": "Phase 11 Run2 Photos",
+        "id": "458787cb-013a-4eb8-a084-618c8d2a2089",
+        "status": "COMPLETED",
+        "seconds": 21.8,
+        "steps": 12,
+        "steps_done": 12,
+        "owner_decisions": [
+          "PHOTO_PLAN_APPROVAL",
+          "PHOTO_EDIT_APPROVAL",
+          "PHOTO_FINAL_APPROVAL"
+        ],
+        "owner_starts": []
+      }
+    ]
+  },
+  "power_cuts": {
+    "PHOTO_EXPORT": {
+      "task_id": "8c8ed7ed-2849-48fe-bf59-be50bd2d013b",
+      "worker": "worker-<machine>-499144-a7907b13",
+      "at": "19:45:37",
+      "events": [
+        "13:45:36 PENDING -> QUEUED by system: dependencies satisfied",
+        "13:45:37 QUEUED -> RUNNING by worker-<machine>-499144-a7907b13: worker claimed attempt 1",
+        "13:45:37 RUNNING -> SUCCEEDED by A18: output committed"
+      ],
+      "outputs": 1,
+      "final_status": "SUCCEEDED"
+    },
+    "RENDER": {
+      "task_id": "1b79cf8c-6320-42bd-abf2-a0d31fa890c4",
+      "worker": "worker-<machine>-498692-a4e13fd7",
+      "at": "19:45:51",
+      "events": [
+        "13:45:51 PENDING -> QUEUED by system: dependencies satisfied",
+        "13:45:51 QUEUED -> RUNNING by worker-<machine>-498692-a4e13fd7: worker claimed attempt 1",
+        "13:46:09 RUNNING -> QUEUED by reaper: worker heartbeat older than 15s; recovery 1/3",
+        "13:46:15 QUEUED -> RUNNING by worker-<machine>-506704-d75cb7ec: worker claimed attempt 2",
+        "13:46:15 RUNNING -> NEEDS_REVIEW by A01: non-retryable failure: render_error"
+      ],
+      "outputs": 0,
+      "final_status": "NEEDS_REVIEW"
+    }
+  },
+  "log": [
+    "19:45:23 started backend (pid 495612)",
+    "19:45:23 started reaper (pid 503032)",
+    "19:45:23 started worker-1 (pid 498496)",
+    "19:45:25 backend answers /health",
+    "19:45:25 owner driver started (pid 504860)",
+    "19:45:37 PHOTO_EXPORT is running on worker-<machine>-499144-a7907b13 (task 8c8ed7ed-2849-48fe-bf59-be50bd2d013b)",
+    "19:45:38 POWER CUT: worker-1 (pid 498496) killed with no warning",
+    "19:45:40 started worker-2 (pid 505300)",
+    "19:45:51 RENDER is running on worker-<machine>-498692-a4e13fd7 (task 1b79cf8c-6320-42bd-abf2-a0d31fa890c4)",
+    "19:45:53 POWER CUT: worker-2 (pid 505300) killed with no warning",
+    "19:45:55 started worker-3 (pid 506688)",
+    "19:46:17 owner driver finished with exit code 1"
+  ]
+}

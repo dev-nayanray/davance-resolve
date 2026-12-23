@@ -1,0 +1,44 @@
+19:50:12 started backend (pid 512684)
+19:50:12 started reaper (pid 512692)
+19:50:12 started worker-1 (pid 512700)
+19:50:14 backend answers /health
+19:50:14 owner driver started (pid 512968)
+19:50:40 PHOTO_EXPORT is running on worker-<machine>-512716-43aed0e4 (task 78188d6c-83a5-4049-933c-3165d7e95d8b)
+19:50:41 POWER CUT: worker-1 (pid 512700) killed with no warning
+19:50:43 started worker-2 (pid 512432)
+19:50:45 RENDER is running on worker-<machine>-512796-1413a3ae (task 6c43011a-7496-471c-a179-d2ee27c855ab)
+19:50:47 POWER CUT: worker-2 (pid 512432) killed with no warning
+19:50:49 started worker-3 (pid 514856)
+19:51:12 owner driver finished with exit code 1
+{
+ "problems": [
+  "Phase 11 Run4 Documentary: failed: RENDER NEEDS_REVIEW: render_error: mock render failed: RuntimeError('ffmpeg render failed: [fc#0 @ 0000020e01e52d40] Error while filtering: Cannot allocate memory\\n[fc#0 @ 0000020e01e52d40] Task finished with error code: -12 (Cannot allocate memory)\\n[fc#0 @ 0000020e01e52d40] Terminating thread with return code -12 (Cannot allocate memory)')"
+ ],
+ "projects": [
+  [
+   "Phase 11 Run4 Documentary",
+   "NEEDS_REVIEW",
+   14,
+   15
+  ],
+  [
+   "Phase 11 Run4 Photos",
+   "COMPLETED",
+   12,
+   12
+  ]
+ ],
+ "cuts": {
+  "PHOTO_EXPORT": [
+   "SUCCEEDED",
+   1
+  ],
+  "RENDER": [
+   "NEEDS_REVIEW",
+   0
+  ]
+ }
+}
+stopped worker-3 (pid 514856)
+stopped reaper (pid 512692)
+stopped backend (pid 512684)

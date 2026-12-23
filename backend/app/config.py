@@ -115,6 +115,9 @@ class Settings(BaseSettings):
     # auto: Resolve in production, mock elsewhere. mock/resolve force the
     # path explicitly and keep test rendering separate from production.
     RENDER_MODE: str = "auto"
+    # Threads for the local (ffmpeg) render. 0 = ffmpeg's own choice. Each encoder thread needs its own memory, so a
+    # small number (2) keeps a render going on a machine that is short of memory, at some cost in speed.
+    FFMPEG_THREADS: int = 0
     # Speech recognition (optional `transcription` extra): the faster-whisper model, downloaded once (free) and run
     # on this machine. tiny (~75 MB) is fastest; small (~480 MB) is the default for usable word times.
     WHISPER_MODEL: str = "small"

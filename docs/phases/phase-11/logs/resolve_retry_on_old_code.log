@@ -1,0 +1,144 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+____________ test_resolve_closes_in_the_middle_of_the_photo_export ____________
+
+client = <starlette.testclient.TestClient object at 0x00000287B5129370>
+db = <sqlalchemy.orm.session.Session object at 0x00000287B3867A10>
+owner_token = ('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwiZW1haWwiOiJvd25lckBleGFtcGxlLmNvbSIsInJvbGUiOiJvd25lciIsInR5cGUiOiJhY2Nlc3MiLCJpYXQiOjE3OTgwMzMzNDQsImV4cCI6MTc5ODAzNTE0NH0.j0vJyGIYj4BpWV3klQzJZi9fVIBw1SPcu5jLFKQICR0', 1)
+tmp_path = WindowsPath('<temp>/pytest-of-<user>/pytest-241/test_resolve_closes_in_the_mid0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x00000287B3866E70>
+
+    def test_resolve_closes_in_the_middle_of_the_photo_export(client, db, owner_token, tmp_path, monkeypatch):
+        from app.photo import runner
+        from app.tests.test_photo_resolve import _adapter, _engine
+    
+        resolve, adapter = _adapter(tmp_path, monkeypatch)
+        sent: List[str] = []
+        state = {"close_once": True}
+        engine = _engine(adapter, sent)
+        real_run = engine.run
+    
+        def run_and_close(command, **kwargs):
+            if command == "photo_export_status" and state["close_once"]:
+                state["close_once"] = False
+                resolve.close()  # Resolve quits while the export runs
+            return real_run(command, **kwargs)
+    
+        engine.run = run_and_close
+        monkeypatch.setattr(runner, "photo_engine", lambda *a, **k: engine)
+        h = _auth(owner_token)
+        project = _create(client, h, tmp_path, "photo", "HYBRID", "Spring Shoot")  # the stand-in's project name
+        stopped = _run_until_stuck(client, h, db, project)
+        export = next(t for t in stopped if t["stage_name"] == "PHOTO_EXPORT")
+        assert export["status"] in STOPPED and export["can_retry"], export
+        assert "resolve" in export["error"].lower(), export["error"]
+        assert client.get(f"/projects/{project['id']}/photos/download", headers=h).status_code == 409
+        # Resolve is started again; the owner presses Try again.
+        first_attempt = sorted(os.listdir(os.path.join(str(project["root"]), "09_Exports", "photos", "initial")))
+        assert first_attempt  # Resolve left a cut-off export behind
+        resolve.reopen()
+        assert adapter.connect()
+        engine._opened = False
+        assert client.post(f"/tasks/{export['id']}/retry", headers=h).status_code == 200
+>       logs = _drive(client, h, db, [project])
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+app\tests\test_phase11_failures.py:203: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+app\tests\test_phase11_integration.py:139: in _drive
+    if not _step(client, h, db, project, logs[project["id"]], worker=f"worker-{n % 2}"):
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+client = <starlette.testclient.TestClient object at 0x00000287B5129370>
+h = {'Authorization': 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwiZW1haWwiOiJvd25lckBleGFtcGxlLmNvbSIsInJ...5lciIsInR5cGUiOiJhY2Nlc3MiLCJpYXQiOjE3OTgwMzMzNDQsImV4cCI6MTc5ODAzNTE0NH0.j0vJyGIYj4BpWV3klQzJZi9fVIBw1SPcu5jLFKQICR0'}
+db = <sqlalchemy.orm.session.Session object at 0x00000287B3867A10>
+project = {'id': '444a890e-0d0b-4c27-8a37-66e8a0ca6edf', 'kind': 'photo', 'mode': 'HYBRID', 'root': WindowsPath('<temp>/pytest-of-<user>/pytest-241/test_resolve_closes_in_the_mid0/spring-shoot'), ...}
+log = {'decided': [], 'started': []}, worker = 'worker-1'
+
+    def _step(client, h, db, project: Dict[str, Any], log: Dict[str, List[str]], worker: str) -> bool:
+        """One move: the worker runs a task, or the owner starts a held step or decides at a gate. False when done."""
+        if run_worker_once(db, worker_id=worker):
+            return True
+        db.expire_all()
+        detail = client.get(f"/projects/{project['id']}", headers=h).json()
+        if detail["status"] == "COMPLETED":
+            return False
+        pending = client.get("/approvals/pending", params={"project_id": project["id"]}, headers=h).json()
+        if pending:
+            item = pending[0]
+            body = {k: item[k] for k in ("project_id", "approval_type", "artifact_ref", "artifact_version")}
+            decided = client.post("/approvals", json={**body, "decision": "APPROVE"}, headers=h)
+            assert decided.status_code == 201, decided.text
+            log["decided"].append(item["stage_name"])
+            return True
+        startable = [t for t in detail["tasks"] if t["can_start"]]
+        if startable:
+            started = client.post(f"/tasks/{startable[0]['id']}/start", headers=h)
+            assert started.status_code == 200, started.text
+            log["started"].append(startable[0]["stage_name"])
+            return True
+        stuck = [(t["stage_name"], t["status"], t["hold_reason"], t["error"]) for t in detail["tasks"]
+                 if t["status"] not in ("SUCCEEDED", "APPROVED")]
+>       raise AssertionError(f"{project['kind']} project in {project['mode']} is stuck: {stuck}")
+E       AssertionError: photo project in HYBRID is stuck: [('PHOTO_EXPORT', 'NEEDS_REVIEW', None, 'photo_error: refusing to export into a folder that has files: <temp>\\pytest-of-<user>\\pytest-241\\test_resolve_closes_in_the_mid0\\spring-shoot\\09_Exports\\photos\\initial')]
+
+app\tests\test_phase11_integration.py:128: AssertionError
+---------------------------- Captured stderr setup ----------------------------
+2026-12-23 19:42:24.285 +06:00 | INFO     | app.main:lifespan:44 - Davance backend starting (env=test)
+2026-12-23 19:42:24.289 +06:00 | INFO     | app.main:lifespan:52 - SQLite tables created
+---------------------------- Captured stderr call -----------------------------
+2026-12-23 19:42:24.438 +06:00 | INFO     | controller.adapter:_load_verified:231 - probe report accepted for Resolve 21.2.2
+2026-12-23 19:42:24.438 +06:00 | WARNING  | controller.adapter:connect:302 - connected to the test stand-in, NOT to DaVinci Resolve
+2026-12-23 19:42:24.438 +06:00 | INFO     | controller.adapter:connect:303 - connected to DaVinci Resolve Studio STAND-IN (not real Resolve) 21.2.2
+2026-12-23 19:42:25.024 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker w claimed task 1b3e4e99 (stage 101, agent A13)
+2026-12-23 19:42:25.040 +06:00 | INFO     | controller.adapter:_backup:384 - backup: <temp>\pytest-of-<user>\pytest-241\test_resolve_closes_in_the_mid0\archive\Spring-Shoot_20261223_194225_15d6b89f.drp
+2026-12-23 19:42:25.917 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker w task 1b3e4e99 -> SUCCEEDED
+2026-12-23 19:42:25.939 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker w claimed task ffb5479a (stage 102, agent A08)
+2026-12-23 19:42:25.960 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker w task ffb5479a -> SUCCEEDED
+2026-12-23 19:42:26.027 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker w claimed task 1085cd86 (stage 104, agent A15)
+2026-12-23 19:42:26.044 +06:00 | INFO     | controller.adapter:_backup:384 - backup: <temp>\pytest-of-<user>\pytest-241\test_resolve_closes_in_the_mid0\archive\Spring-Shoot_20261223_194226_7929f462.drp
+2026-12-23 19:42:26.174 +06:00 | INFO     | controller.adapter:_backup:384 - backup: <temp>\pytest-of-<user>\pytest-241\test_resolve_closes_in_the_mid0\archive\Spring-Shoot_20261223_194226_d9ab3da7.drp
+2026-12-23 19:42:26.294 +06:00 | INFO     | controller.adapter:_backup:384 - backup: <temp>\pytest-of-<user>\pytest-241\test_resolve_closes_in_the_mid0\archive\Spring-Shoot_20261223_194226_a70409e8.drp
+2026-12-23 19:42:26.395 +06:00 | INFO     | controller.adapter:_backup:384 - backup: <temp>\pytest-of-<user>\pytest-241\test_resolve_closes_in_the_mid0\archive\Spring-Shoot_20261223_194226_d3074d79.drp
+2026-12-23 19:42:26.500 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker w task 1085cd86 -> SUCCEEDED
+2026-12-23 19:42:26.512 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker w claimed task 1158c60a (stage 105, agent A14)
+2026-12-23 19:42:26.532 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker w task 1158c60a -> SUCCEEDED
+2026-12-23 19:42:26.545 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker w claimed task 76119087 (stage 106, agent A16)
+2026-12-23 19:42:26.567 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker w task 76119087 -> SUCCEEDED
+2026-12-23 19:42:26.581 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker w claimed task caf1212f (stage 107, agent A17)
+2026-12-23 19:42:26.598 +06:00 | INFO     | controller.adapter:_backup:384 - backup: <temp>\pytest-of-<user>\pytest-241\test_resolve_closes_in_the_mid0\archive\Spring-Shoot_20261223_194226_2551b758.drp
+2026-12-23 19:42:26.708 +06:00 | INFO     | controller.adapter:_backup:384 - backup: <temp>\pytest-of-<user>\pytest-241\test_resolve_closes_in_the_mid0\archive\Spring-Shoot_20261223_194226_af2461cd.drp
+2026-12-23 19:42:26.810 +06:00 | INFO     | controller.adapter:_backup:384 - backup: <temp>\pytest-of-<user>\pytest-241\test_resolve_closes_in_the_mid0\archive\Spring-Shoot_20261223_194226_25d4ec6a.drp
+2026-12-23 19:42:26.907 +06:00 | INFO     | controller.adapter:_backup:384 - backup: <temp>\pytest-of-<user>\pytest-241\test_resolve_closes_in_the_mid0\archive\Spring-Shoot_20261223_194226_bc8ec88f.drp
+2026-12-23 19:42:27.012 +06:00 | INFO     | scripts.worker_loop:_finish_execution:185 - worker w task caf1212f -> SUCCEEDED
+2026-12-23 19:42:27.055 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker w claimed task 7c4204ce (stage 109, agent A18)
+2026-12-23 19:42:27.073 +06:00 | INFO     | controller.adapter:_backup:384 - backup: <temp>\pytest-of-<user>\pytest-241\test_resolve_closes_in_the_mid0\archive\Spring-Shoot_20261223_194227_40f09a10.drp
+2026-12-23 19:42:27.074 +06:00 | INFO     | controller.adapter:_backup:384 - backup: <temp>\pytest-of-<user>\pytest-241\test_resolve_closes_in_the_mid0\archive\Spring-Shoot_20261223_194227_dfbc42fa.drp
+2026-12-23 19:42:27.196 +06:00 | INFO     | controller.adapter:reconnect:323 - reconnect attempt 1/1...
+2026-12-23 19:42:27.197 +06:00 | ERROR    | controller.adapter:_connect_failed:271 - Resolve did not report its version
+2026-12-23 19:42:27.204 +06:00 | WARNING  | scripts.worker_loop:_finish_execution:199 - worker w task 7c4204ce -> NEEDS_REVIEW: resolve-not-connected (reconnect failed; is Resolve running?)
+2026-12-23 19:42:27.265 +06:00 | WARNING  | controller.adapter:connect:302 - connected to the test stand-in, NOT to DaVinci Resolve
+2026-12-23 19:42:27.265 +06:00 | INFO     | controller.adapter:connect:303 - connected to DaVinci Resolve Studio STAND-IN (not real Resolve) 21.2.2
+2026-12-23 19:42:27.285 +06:00 | INFO     | scripts.worker_loop:run_worker_once:251 - worker worker-0 claimed task 7c4204ce (stage 109, agent A18)
+2026-12-23 19:42:27.301 +06:00 | INFO     | controller.adapter:_backup:384 - backup: <temp>\pytest-of-<user>\pytest-241\test_resolve_closes_in_the_mid0\archive\Spring-Shoot_20261223_194227_3c5273b6.drp
+2026-12-23 19:42:27.302 +06:00 | INFO     | controller.adapter:_backup:384 - backup: <temp>\pytest-of-<user>\pytest-241\test_resolve_closes_in_the_mid0\archive\Spring-Shoot_20261223_194227_de50e44d.drp
+2026-12-23 19:42:27.309 +06:00 | WARNING  | scripts.worker_loop:_finish_execution:199 - worker worker-0 task 7c4204ce -> NEEDS_REVIEW: refusing to export into a folder that has files: <temp>\pytest-of-<user>\pytest-241\test_resolve_closes_in_the_mid0\spring-shoot\09_Exports\photos\initial
+-------------------------- Captured stderr teardown ---------------------------
+2026-12-23 19:42:27.511 +06:00 | INFO     | app.main:lifespan:54 - Davance backend shutting down
+============================== warnings summary ===============================
+app/tests/test_phase11_failures.py::test_resolve_closes_in_the_middle_of_the_photo_export
+  <scratch>\venv\Lib\site-packages\jwt\api_jwt.py:149: InsecureKeyLengthWarning: The HMAC key is 30 bytes long, which is below the minimum recommended length of 32 bytes for SHA256. See RFC 7518 Section 3.2.
+    return self._jws.encode(
+
+app/tests/test_phase11_failures.py::test_resolve_closes_in_the_middle_of_the_photo_export
+app/tests/test_phase11_failures.py::test_resolve_closes_in_the_middle_of_the_photo_export
+app/tests/test_phase11_failures.py::test_resolve_closes_in_the_middle_of_the_photo_export
+app/tests/test_phase11_failures.py::test_resolve_closes_in_the_middle_of_the_photo_export
+  <scratch>\venv\Lib\site-packages\jwt\api_jwt.py:370: InsecureKeyLengthWarning: The HMAC key is 30 bytes long, which is below the minimum recommended length of 32 bytes for SHA256. See RFC 7518 Section 3.2.
+    decoded = self.decode_complete(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED app/tests/test_phase11_failures.py::test_resolve_closes_in_the_middle_of_the_photo_export
+1 failed, 5 deselected, 5 warnings in 4.19s

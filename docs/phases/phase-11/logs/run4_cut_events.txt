@@ -1,0 +1,25 @@
+    at    |  stage_name  |     event_type     |  from_state  |   to_state   |                   by                   |                                      reason                                      
+----------+--------------+--------------------+--------------+--------------+----------------------------------------+----------------------------------------------------------------------------------
+ 13:50:32 | PHOTO_EXPORT | task_transition    | PENDING      | QUEUED       | system                                 | dependencies satisfied
+ 13:50:40 | PHOTO_EXPORT | task_transition    | QUEUED       | RUNNING      | worker-<machine>-512716-43aed0e4 | worker claimed attempt 1
+ 13:50:41 | PHOTO_EXPORT | task_transition    | RUNNING      | SUCCEEDED    | A18                                    | output committed
+ 13:50:45 | RENDER       | task_transition    | PENDING      | QUEUED       | system                                 | dependencies satisfied
+ 13:50:45 | RENDER       | task_transition    | QUEUED       | RUNNING      | worker-<machine>-512796-1413a3ae | worker claimed attempt 1
+ 13:51:01 | RENDER       | task_transition    | RUNNING      | QUEUED       | reaper                                 | worker heartbeat older than 15s; recovery 1/3
+ 13:51:01 | RENDER       | render_interrupted | RENDERING    | FAILED       | reaper                                 | render phase-11-run4-documentary_v01_youtube_16x9.mp4: interrupted: the worker s
+ 13:51:07 | RENDER       | task_transition    | QUEUED       | RUNNING      | worker-<machine>-514872-5fede396 | worker claimed attempt 2
+ 13:51:10 | RENDER       | task_transition    | RUNNING      | NEEDS_REVIEW | A01                                    | non-retryable failure: render_error
+ 13:52:05 | RENDER       | task_transition    | NEEDS_REVIEW | PENDING      | 1                                      | owner retry
+ 13:52:05 | RENDER       | task_transition    | PENDING      | QUEUED       | system                                 | dependencies satisfied
+ 13:52:06 | RENDER       | task_transition    | QUEUED       | RUNNING      | worker-<machine>-502664-a8d4ccf6 | worker claimed attempt 3
+ 13:52:08 | RENDER       | task_transition    | RUNNING      | NEEDS_REVIEW | A01                                    | non-retryable failure: render_error
+ 13:52:08 | RENDER       | task_transition    | NEEDS_REVIEW | PENDING      | 1                                      | owner retry
+ 13:52:08 | RENDER       | task_transition    | PENDING      | QUEUED       | system                                 | dependencies satisfied
+ 13:52:10 | RENDER       | task_transition    | QUEUED       | RUNNING      | worker-<machine>-502664-a8d4ccf6 | worker claimed attempt 4
+ 13:52:11 | RENDER       | task_transition    | RUNNING      | NEEDS_REVIEW | A01                                    | non-retryable failure: render_error
+ 13:53:07 | RENDER       | task_transition    | NEEDS_REVIEW | PENDING      | 1                                      | owner retry
+ 13:53:07 | RENDER       | task_transition    | PENDING      | QUEUED       | system                                 | dependencies satisfied
+ 13:53:07 | RENDER       | task_transition    | QUEUED       | RUNNING      | worker-<machine>-489580-5472bb95 | worker claimed attempt 5
+ 13:53:16 | RENDER       | task_transition    | RUNNING      | SUCCEEDED    | A01                                    | output committed
+(21 rows)
+

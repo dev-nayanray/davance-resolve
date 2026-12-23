@@ -1,0 +1,44 @@
+19:45:23 started backend (pid 495612)
+19:45:23 started reaper (pid 503032)
+19:45:23 started worker-1 (pid 498496)
+19:45:25 backend answers /health
+19:45:25 owner driver started (pid 504860)
+19:45:37 PHOTO_EXPORT is running on worker-<machine>-499144-a7907b13 (task 8c8ed7ed-2849-48fe-bf59-be50bd2d013b)
+19:45:38 POWER CUT: worker-1 (pid 498496) killed with no warning
+19:45:40 started worker-2 (pid 505300)
+19:45:51 RENDER is running on worker-<machine>-498692-a4e13fd7 (task 1b79cf8c-6320-42bd-abf2-a0d31fa890c4)
+19:45:53 POWER CUT: worker-2 (pid 505300) killed with no warning
+19:45:55 started worker-3 (pid 506688)
+19:46:17 owner driver finished with exit code 1
+{
+ "problems": [
+  "Phase 11 Run2 Documentary: failed: RENDER NEEDS_REVIEW: render_error: render already exists for idempotency key with status VERIFYING"
+ ],
+ "projects": [
+  [
+   "Phase 11 Run2 Documentary",
+   "NEEDS_REVIEW",
+   14,
+   15
+  ],
+  [
+   "Phase 11 Run2 Photos",
+   "COMPLETED",
+   12,
+   12
+  ]
+ ],
+ "cuts": {
+  "PHOTO_EXPORT": [
+   "SUCCEEDED",
+   1
+  ],
+  "RENDER": [
+   "NEEDS_REVIEW",
+   0
+  ]
+ }
+}
+stopped worker-3 (pid 506688)
+stopped reaper (pid 503032)
+stopped backend (pid 495612)

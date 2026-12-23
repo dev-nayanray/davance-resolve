@@ -93,10 +93,12 @@ class BaseAgent:
                 duration_ms=int((time.monotonic() - start) * 1000),
             )
         except Exception as exc:  # noqa: BLE001
+            from app.ops.disk import DISK_FULL, disk_problem
+
             logger.exception(f"agent {self.AGENT_ID} produce_output failed")
             return AgentRunResult(
                 ok=False,
-                error=f"produce_error: {exc!r}",
+                error=f"{DISK_FULL}: {disk}" if (disk := disk_problem(exc)) else f"produce_error: {exc!r}",
                 validation_status="INVALID",
                 duration_ms=int((time.monotonic() - start) * 1000),
             )

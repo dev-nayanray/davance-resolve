@@ -1,0 +1,9 @@
+19:52:00 started backend-resume (pid 492000)
+19:52:00 started reaper-resume (pid 511508)
+19:52:00 started worker-resume (pid 511724)
+19:52:05 owner pressed Try again on Phase 11 Run4 Documentary RENDER (NEEDS_REVIEW: render_error: mock render failed: RuntimeError('ffmpeg render failed: [fc#0 @ 0000020e01e5) -> 200
+19:52:08 owner pressed Try again on Phase 11 Run4 Documentary RENDER (NEEDS_REVIEW: render_error: mock render failed: RuntimeError('ffmpeg render failed: [fc#0 @ 000001e2f8f9) -> 200
+stopped worker-resume (pid 511724)
+stopped reaper-resume (pid 511508)
+stopped backend-resume (pid 492000)
+Phase 11 Run4 Documentary: RENDER NEEDS_REVIEW cannot be retried: render_error: mock render failed: RuntimeError('ffmpeg render failed: ideo frame to the encoder\n[vost#0:0/libx264 @ 000001d1eb4aad40] [enc:libx264 @ 000001d1ebf19c40] Error encoding a frame: Generic error in an external library\n[vost#0:0/libx264 @ 000001d1eb4aad40] Task finished with error code: -542398533 (Generic error in an external library)\n[vost#0:0/libx264 @ 000001d1eb4aad40] Terminating thread with return code -542398533 (Generic error in an external library)')

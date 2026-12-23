@@ -1,0 +1,68 @@
+{
+  "status": {
+    "Phase 11 Run4 Photos": "COMPLETED",
+    "Phase 11 Run4 Documentary": "COMPLETED"
+  },
+  "retries": [
+    [
+      "Phase 11 Run4 Documentary",
+      "RENDER",
+      200
+    ]
+  ],
+  "approved_after_resume": [
+    [
+      "Phase 11 Run4 Documentary",
+      "FINAL_RENDER_APPROVAL"
+    ],
+    [
+      "Phase 11 Run4 Documentary",
+      "PACKAGE_APPROVAL"
+    ],
+    [
+      "Phase 11 Run4 Documentary",
+      "PUBLISH_APPROVAL"
+    ]
+  ],
+  "renders": [
+    [
+      "1",
+      "FAILED",
+      "interrupted: the worker stopped (power cut or crash) during this render; its fil"
+    ],
+    [
+      "2",
+      "FAILED",
+      "mock render failed: RuntimeError('ffmpeg render failed: [fc#0 @ 0000020e01e52d40"
+    ],
+    [
+      "3",
+      "FAILED",
+      "mock render failed: RuntimeError('ffmpeg render failed: [fc#0 @ 000001e2f8f97c80"
+    ],
+    [
+      "4",
+      "FAILED",
+      "mock render failed: RuntimeError('ffmpeg render failed: ideo frame to the encode"
+    ],
+    [
+      "5",
+      "COMPLETED",
+      ""
+    ],
+    [
+      "1",
+      "COMPLETED",
+      ""
+    ]
+  ],
+  "log": [
+    "19:53:04 started backend-resume (pid 491804)",
+    "19:53:04 started reaper-resume (pid 511180)",
+    "19:53:04 started worker-resume (pid 505156)",
+    "19:53:07 owner pressed Try again on Phase 11 Run4 Documentary RENDER (NEEDS_REVIEW: render_error: mock render failed: RuntimeError('ffmpeg render failed: ideo frame to the en) -> 200",
+    "19:53:18 owner approved Phase 11 Run4 Documentary FINAL_RENDER_APPROVAL",
+    "19:53:23 owner approved Phase 11 Run4 Documentary PACKAGE_APPROVAL",
+    "19:53:25 owner approved Phase 11 Run4 Documentary PUBLISH_APPROVAL"
+  ]
+}

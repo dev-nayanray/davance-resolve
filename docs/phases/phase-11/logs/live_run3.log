@@ -1,0 +1,24 @@
+19:49:50 started backend (pid 468688)
+19:49:50 started reaper (pid 474688)
+19:49:50 started worker-1 (pid 502692)
+19:49:51 backend answers /health
+19:49:51 owner driver started (pid 485628)
+19:49:53 owner driver finished with exit code 1
+stopped worker-1 (pid 502692)
+stopped reaper (pid 474688)
+stopped backend (pid 468688)
+Traceback (most recent call last):
+  File "<scratch>\live11.py", line 113, in <module>
+    main()
+  File "<scratch>\live11.py", line 96, in main
+    report = json.loads((EV / "driver.json").read_text(encoding="utf-8"))
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\json\__init__.py", line 346, in loads
+    return _default_decoder.decode(s)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\json\decoder.py", line 338, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Python312\Lib\json\decoder.py", line 356, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)

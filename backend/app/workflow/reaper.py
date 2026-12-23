@@ -26,7 +26,15 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db.base import SessionLocal
-from app.db.models import ControllerCommand, ControllerCommandStatus, Event, Project, Task
+from app.db.models import (
+    ControllerCommand,
+    ControllerCommandStatus,
+    Event,
+    Project,
+    Render,
+    RenderStatus,
+    Task,
+)
 from app.workflow import machine
 from app.workflow.health import remove_health_marker, write_health_marker
 from app.workflow.states import TaskStatus
@@ -126,6 +134,7 @@ def reap_once(
                     reason=reason,
                 )
             )
+            _close_interrupted_renders(session, project_id, task_id, current)
             session.commit()
             recovered += 1
             logger.warning(f"recovered stale task {task_id} -> {new_status.value}")
@@ -144,6 +153,51 @@ def reap_once(
     finally:
         if own_session:
             session.close()
+
+
+# A render in one of these states was being driven by the worker that died. Nothing will ever move it on.
+IN_FLIGHT_RENDERS = (
+    RenderStatus.PENDING,
+    RenderStatus.QUEUED,
+    RenderStatus.ADDING_JOB,
+    RenderStatus.QUEUED_IN_RESOLVE,
+    RenderStatus.RENDERING,
+    RenderStatus.VERIFYING,
+    RenderStatus.CANCEL_REQUESTED,
+)
+INTERRUPTED = (
+    "interrupted: the worker stopped (power cut or crash) during this render; its file is not trusted "
+    "and the next attempt makes a new version"
+)
+
+
+def _close_interrupted_renders(session: Session, project_id: str, task_id: str, now: datetime) -> int:
+    """Mark the reclaimed task's unfinished renders FAILED, so the retry makes a new version.
+
+    Without this the retry finds the old render under the same idempotency key, still "VERIFYING", and
+    refuses forever. The old file is left where it is (never overwritten, never delivered).
+    """
+    rows = (
+        session.query(Render)
+        .filter(Render.task_id == task_id, Render.status.in_(IN_FLIGHT_RENDERS))
+        .all()
+    )
+    for render in rows:
+        session.add(
+            Event(
+                project_id=project_id,
+                task_id=task_id,
+                event_type="render_interrupted",
+                from_state=render.status.value,
+                to_state=RenderStatus.FAILED.value,
+                by="reaper",
+                reason=f"render {render.filename}: {INTERRUPTED}",
+            )
+        )
+        render.status = RenderStatus.FAILED
+        render.error = INTERRUPTED
+        render.updated_at = now
+    return len(rows)
 
 
 def _expire_controller_commands(session: Session, *, now: datetime) -> int:

@@ -68,8 +68,19 @@ class Segment:
 RENDER_TIMEOUT_SECONDS = 60 * 60
 
 
+def _thread_limits(args: List[str]) -> List[str]:
+    """Apply FFMPEG_THREADS (0 = unchanged): a global filter limit first, the encoder limit before the output file."""
+    from app.config import get_settings
+
+    threads = max(0, int(get_settings().FFMPEG_THREADS or 0))
+    if not threads or not args:
+        return args
+    return ["-filter_complex_threads", str(threads), *args[:-1], "-threads", str(threads), args[-1]]
+
+
 def _run_ffmpeg(args: List[str]) -> None:
-    subprocess.run(["ffmpeg", "-v", "error", *args], capture_output=True, text=True, check=True, timeout=RENDER_TIMEOUT_SECONDS)
+    subprocess.run(["ffmpeg", "-v", "error", *_thread_limits(args)], capture_output=True, text=True, check=True,
+                   timeout=RENDER_TIMEOUT_SECONDS)
 
 
 def _has_audio(path: str) -> bool:

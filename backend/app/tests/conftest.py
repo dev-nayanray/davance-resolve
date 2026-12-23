@@ -92,6 +92,14 @@ def db():
     get_settings.cache_clear()
     from app.db.base import Base, SessionLocal, engine, init_db
 
+    if not _is_postgres_test_db() and os.path.exists("test_davance.db"):
+        # A run that was killed leaves its file behind (Windows keeps it locked
+        # until the process ends); start each test from an empty database.
+        engine.dispose()
+        try:
+            os.remove("test_davance.db")
+        except OSError:
+            pass
     init_db()
     session = SessionLocal()
     try:

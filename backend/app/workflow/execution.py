@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, List, Optional
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.agents import permissions
+from app.ops.disk import DISK_FULL, disk_problem
 from app.agents.a07_post_render import A07PostRenderReal
 from app.agents.base import AgentRunResult
 from app.agents.input_builder import AgentInputValidationError, build_agent_input
@@ -93,13 +94,17 @@ def _agent_result(result: AgentRunResult) -> ExecutionResult:
         )
     error = result.error or "agent failed"
     misconfigured = error.startswith("ai_configuration")
-    non_retryable = misconfigured or error.startswith(("schema_error", "source_of_truth"))
+    disk = error.startswith(f"{DISK_FULL}: ")
+    if disk:  # the worker puts the kind of error in front itself
+        error = error[len(DISK_FULL) + 2:]
+    non_retryable = misconfigured or disk or error.startswith(("schema_error", "source_of_truth"))
     return ExecutionResult(
         ok=False,
         output_json=result.output_json,
         validation_status=result.validation_status,
         error=error,
-        error_type="ai_configuration" if misconfigured else "schema_error" if non_retryable else "agent_error",
+        error_type=("ai_configuration" if misconfigured else DISK_FULL if disk
+                    else "schema_error" if non_retryable else "agent_error"),
         retryable=not non_retryable,
         prompt_tokens=result.prompt_tokens,
         completion_tokens=result.completion_tokens,
@@ -632,6 +637,9 @@ def execute_task(
         )
     except Exception as exc:  # noqa: BLE001
         db.rollback()
+        disk = disk_problem(exc)
+        if disk:  # trying again in a few seconds cannot help: wait for the owner
+            return ExecutionResult(ok=False, error=disk, error_type=DISK_FULL, retryable=False)
         return ExecutionResult(
             ok=False,
             error=f"execution_error: {exc!r}",

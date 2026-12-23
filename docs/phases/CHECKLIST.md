@@ -16,8 +16,8 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 | 8 Agents 7–9 | `phase/08-agents-7-9` | **Acceptance passed on test clips against the Resolve stand-in** (listening by ear, the Sendai sample, real Resolve, paid AI voice, real translation, Docker, CI not verified) | [phase-08/REPORT.md](phase-08/REPORT.md) |
 | 9 Agents 10–12 | `phase/09-agents-10-12` | **Acceptance passed on test clips** (keyword search volumes, analytics, real AI wording, real platform upload, Docker, CI not verified) | [phase-09/REPORT.md](phase-09/REPORT.md) |
 | 10 Photo agents 13–18 | `phase/10-photo-agents` | **Acceptance passed on generated photos against the Resolve stand-in**; your 16 photos run locally, unchanged (real Resolve, RAW, faces, Docker, CI not verified) | [phase-10/REPORT.md](phase-10/REPORT.md) |
-| 11 Integration | | Next | |
-| 12 Optimization and deployment | | Not started | |
+| 11 Integration | `phase/11-integration` | **Acceptance passed**: documentary and photo project from brief to approved delivery in all four modes, alone and together, through power, network, disk and Resolve failures (stand-in documentary, stand-in Resolve, priced stand-in provider) | [phase-11/REPORT.md](phase-11/REPORT.md) |
+| 12 Optimization and deployment | | Next | |
 
 ## Phase 1 items
 
@@ -181,6 +181,26 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 - [ ] The real Resolve photo API: NOT VERIFIED (the free edition refuses outside scripts; Studio on the Mac mini)
 - [ ] RAW: NOT VERIFIED (no RAW files yet)
 - [x] Faces found automatically on this PC with the free YuNet model (approved): 15 of your 16 photos, retouched, QC 32/32 (Mac mini and Docker still need the model)
+- [ ] Docker stack started with the changes: NOT VERIFIED (database not backed up yet)
+- [ ] GitHub CI run: NOT VERIFIED (billing lock)
+
+## Phase 11 items
+
+- [x] Documentary (stand-in) from brief to approved delivery in AUTO, MANUAL, HYBRID and CUSTOM; every step, result and gate checked
+- [x] Photo project from intake to the delivery ZIP in all four modes
+- [x] Both projects at once in one studio, two workers, nothing mixed between them
+- [x] Power: a worker dies in the middle of a step (tests, and killed for real on the running stack); the step finishes once
+- [x] Found and fixed: a power cut during a render blocked the project for good; the reaper now closes the cut-off render and the retry makes a new version
+- [x] Network: both projects finish with every outside connection refused; nothing tried to connect
+- [x] Disk full in the middle of an export: plain message, no automatic retry into the same full disk, nothing delivered, Try again finishes it
+- [x] Resolve closes in the middle of an export (stand-in): stopped with the reason; found and fixed: Try again now exports into a new folder
+- [x] Cost totals: the priced stand-in provider's invoice, the ledger, the Cost page and the dashboard agree to the cent
+- [x] Optional `FFMPEG_THREADS` for machines short of memory (unset: unchanged)
+- [x] Full suite on SQLite and PostgreSQL
+- [ ] The real Sendai sample: NOT VERIFIED (not received; decision 10)
+- [ ] Real provider bills: NOT VERIFIED (no paid provider; decision 6)
+- [ ] Real Resolve closing: NOT VERIFIED (free edition refuses scripts; Mac mini)
+- [ ] A live power cut during the photo export: NOT CAUGHT (the export finished in the same second as the cut; covered by the test)
 - [ ] Docker stack started with the changes: NOT VERIFIED (database not backed up yet)
 - [ ] GitHub CI run: NOT VERIFIED (billing lock)
 
