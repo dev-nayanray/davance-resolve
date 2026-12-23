@@ -25,6 +25,7 @@ import os
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from app.auth.service_token import require_service_token, service_token_ok
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -183,9 +184,7 @@ def download_manual_delivery(
 
 
 def _require_service_token(x_service_token: Optional[str]) -> None:
-    from app.config import get_settings
-    settings = get_settings()
-    if not x_service_token or x_service_token != settings.CONTROLLER_SERVICE_TOKEN:
+    if not service_token_ok(x_service_token):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid service token")
 
 
@@ -202,7 +201,7 @@ class PendingPublishResponse(BaseModel):
     tasks: List[PendingPublishTask]
 
 
-@router.get("/pending", response_model=PendingPublishResponse)
+@router.get("/pending", response_model=PendingPublishResponse, dependencies=[Depends(require_service_token)])
 def pending_publish(
     x_service_token: Optional[str] = Header(None, alias="X-Service-Token"),
     db: Session = Depends(get_db),
@@ -256,7 +255,7 @@ class PublishResultRequest(BaseModel):
     error: Optional[str] = None
 
 
-@router.post("/result", status_code=status.HTTP_201_CREATED)
+@router.post("/result", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_service_token)])
 def submit_publish_result(
     result: PublishResultRequest,
     x_service_token: Optional[str] = Header(None, alias="X-Service-Token"),

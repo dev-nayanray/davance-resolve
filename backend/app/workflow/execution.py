@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, List, Optional
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.agents import permissions
-from app.ops.disk import DISK_FULL, disk_problem
+from app.ops.disk import MACHINE_PROBLEMS, OUT_OF_MEMORY, machine_problem, memory_problem_text
 from app.agents.a07_post_render import A07PostRenderReal
 from app.agents.base import AgentRunResult
 from app.agents.input_builder import AgentInputValidationError, build_agent_input
@@ -94,16 +94,16 @@ def _agent_result(result: AgentRunResult) -> ExecutionResult:
         )
     error = result.error or "agent failed"
     misconfigured = error.startswith("ai_configuration")
-    disk = error.startswith(f"{DISK_FULL}: ")
-    if disk:  # the worker puts the kind of error in front itself
-        error = error[len(DISK_FULL) + 2:]
-    non_retryable = misconfigured or disk or error.startswith(("schema_error", "source_of_truth"))
+    machine = next((kind for kind in MACHINE_PROBLEMS if error.startswith(f"{kind}: ")), None)
+    if machine:  # the worker puts the kind of error in front itself
+        error = error[len(machine) + 2:]
+    non_retryable = misconfigured or bool(machine) or error.startswith(("schema_error", "source_of_truth"))
     return ExecutionResult(
         ok=False,
         output_json=result.output_json,
         validation_status=result.validation_status,
         error=error,
-        error_type=("ai_configuration" if misconfigured else DISK_FULL if disk
+        error_type=("ai_configuration" if misconfigured else machine if machine
                     else "schema_error" if non_retryable else "agent_error"),
         retryable=not non_retryable,
         prompt_tokens=result.prompt_tokens,
@@ -328,10 +328,11 @@ def _execute_render(
         session_factory=session_factory,
     )
     if render.status.value != "COMPLETED":
+        memory = memory_problem_text(render.error)
         return ExecutionResult(
             ok=False,
-            error=render.error or f"render ended with status {render.status.value}",
-            error_type="render_error",
+            error=memory or render.error or f"render ended with status {render.status.value}",
+            error_type=OUT_OF_MEMORY if memory else "render_error",
             retryable=False,
         )
     conform = (render.command_ids or {}).get("conform") or {}
@@ -637,9 +638,9 @@ def execute_task(
         )
     except Exception as exc:  # noqa: BLE001
         db.rollback()
-        disk = disk_problem(exc)
-        if disk:  # trying again in a few seconds cannot help: wait for the owner
-            return ExecutionResult(ok=False, error=disk, error_type=DISK_FULL, retryable=False)
+        problem = machine_problem(exc)
+        if problem:  # a full disk or no memory: trying again in a few seconds cannot help, wait for the owner
+            return ExecutionResult(ok=False, error=problem[1], error_type=problem[0], retryable=False)
         return ExecutionResult(
             ok=False,
             error=f"execution_error: {exc!r}",

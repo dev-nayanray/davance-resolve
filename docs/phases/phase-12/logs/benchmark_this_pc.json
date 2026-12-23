@@ -1,0 +1,260 @@
+{
+  "started_at": "2026-12-23T14:59:26+00:00",
+  "machine": {
+    "system": "Windows 11",
+    "machine": "AMD64",
+    "processor": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+    "cpu_cores": 8,
+    "cpu_threads": 16,
+    "cpu_mhz": 3801,
+    "memory_total_gb": 16.2,
+    "memory_free_gb": 3.48,
+    "disk_total_gb": 453.8,
+    "disk_free_gb": 47.7,
+    "disk_free_percent": 10.5,
+    "python": "3.12.8",
+    "ffmpeg": "ffmpeg version 8.1.1-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers"
+  },
+  "production_machine": null,
+  "results": {
+    "clip": {
+      "ok": true,
+      "seconds": 0.467,
+      "peak_memory_mb": 369.1
+    },
+    "render": [
+      {
+        "preset": "ultrafast",
+        "threads": "ffmpeg's choice",
+        "output_mb": 21.9,
+        "ok": true,
+        "seconds": 0.636,
+        "peak_memory_mb": 453.0,
+        "realtime": 15.72
+      },
+      {
+        "preset": "ultrafast",
+        "threads": 2,
+        "output_mb": 21.9,
+        "ok": true,
+        "seconds": 0.918,
+        "peak_memory_mb": 201.6,
+        "realtime": 10.89
+      },
+      {
+        "preset": "medium",
+        "threads": "ffmpeg's choice",
+        "output_mb": 10.3,
+        "ok": true,
+        "seconds": 1.588,
+        "peak_memory_mb": 1063.4,
+        "realtime": 6.3
+      }
+    ],
+    "proxy": {
+      "proxy_mb": 2.07,
+      "ok": true,
+      "seconds": 0.803,
+      "peak_memory_mb": 501.7,
+      "realtime": 12.45
+    },
+    "photo": {
+      "photos": 3,
+      "megapixels": 24,
+      "ok": true,
+      "seconds": 3.871,
+      "peak_memory_mb": 962.1,
+      "seconds_per_photo": 1.29
+    },
+    "disk": {
+      "megabytes": 256,
+      "ok": true,
+      "seconds": 0.246,
+      "peak_memory_mb": 0.1,
+      "write_mb_s": 1040.7,
+      "read_mb_s": 4665.9,
+      "read_note": "read just after writing, so partly from the system's cache"
+    },
+    "database": {
+      "query_ms_median": 0.103,
+      "query_ms_p95": 0.171,
+      "step_times": {
+        "RENDER": {
+          "runs": 25,
+          "median_s": 3.4,
+          "max_s": 237.72
+        },
+        "AUDIO": {
+          "runs": 36,
+          "median_s": 3.02,
+          "max_s": 100.36
+        },
+        "MEDIA_SCAN": {
+          "runs": 56,
+          "median_s": 2.73,
+          "max_s": 21.95
+        },
+        "FOOTAGE_ANALYSIS": {
+          "runs": 51,
+          "median_s": 2.36,
+          "max_s": 16.05
+        },
+        "POST_RENDER_QC": {
+          "runs": 24,
+          "median_s": 2.1,
+          "max_s": 12.28
+        },
+        "PHOTO_INTAKE": {
+          "runs": 13,
+          "median_s": 1.21,
+          "max_s": 2.84
+        },
+        "PHOTO_EXPORT": {
+          "runs": 12,
+          "median_s": 1.15,
+          "max_s": 1.37
+        },
+        "FINAL_DELIVERY": {
+          "runs": 11,
+          "median_s": 1.08,
+          "max_s": 1.75
+        },
+        "PHOTO_DESIGN": {
+          "runs": 7,
+          "median_s": 1.06,
+          "max_s": 1.77
+        },
+        "SOCIAL_PUBLISHING_PACKAGE": {
+          "runs": 16,
+          "median_s": 0.89,
+          "max_s": 2.54
+        },
+        "PHOTO_COLOR": {
+          "runs": 7,
+          "median_s": 0.47,
+          "max_s": 1.43
+        },
+        "COLOR": {
+          "runs": 44,
+          "median_s": 0.44,
+          "max_s": 4.71
+        },
+        "PHOTO_QC": {
+          "runs": 12,
+          "median_s": 0.42,
+          "max_s": 0.7
+        },
+        "PHOTO_COMPOSITE": {
+          "runs": 7,
+          "median_s": 0.14,
+          "max_s": 0.17
+        },
+        "THUMBNAIL": {
+          "runs": 14,
+          "median_s": 0.13,
+          "max_s": 4.71
+        },
+        "PUBLISHING_OR_MANUAL": {
+          "runs": 11,
+          "median_s": 0.09,
+          "max_s": 0.29
+        },
+        "RESOLVE_TIMELINE": {
+          "runs": 40,
+          "median_s": 0.08,
+          "max_s": 4.16
+        },
+        "PHOTO_DELIVERY": {
+          "runs": 7,
+          "median_s": 0.08,
+          "max_s": 0.09
+        },
+        "SEO": {
+          "runs": 16,
+          "median_s": 0.04,
+          "max_s": 0.08
+        },
+        "PROJECT_INTAKE": {
+          "runs": 62,
+          "median_s": 0.03,
+          "max_s": 0.2
+        },
+        "FINAL_RIGHTS_REVIEW": {
+          "runs": 31,
+          "median_s": 0.03,
+          "max_s": 0.16
+        },
+        "PRE_RENDER_QC": {
+          "runs": 29,
+          "median_s": 0.03,
+          "max_s": 0.1
+        },
+        "FUSION": {
+          "runs": 34,
+          "median_s": 0.03,
+          "max_s": 0.22
+        },
+        "RIGHTS_INTAKE": {
+          "runs": 52,
+          "median_s": 0.02,
+          "max_s": 0.11
+        },
+        "PHOTO_RETOUCH": {
+          "runs": 7,
+          "median_s": 0.02,
+          "max_s": 0.03
+        },
+        "EDITING_PLAN": {
+          "runs": 54,
+          "median_s": 0.02,
+          "max_s": 0.13
+        },
+        "PHOTO_RIGHTS": {
+          "runs": 13,
+          "median_s": 0.02,
+          "max_s": 0.03
+        }
+      },
+      "ai_spending": {},
+      "ok": true,
+      "seconds": 0.306,
+      "peak_memory_mb": 25.7
+    }
+  },
+  "finished_at": "2026-12-23T14:59:41+00:00",
+  "advice": {
+    "summary": "No hardware advice: this run is not on the production machine. Run it on the Mac mini with --production-machine \"Mac mini\" to compare with the targets."
+  },
+  "targets": {
+    "render_realtime": {
+      "min": 1.0,
+      "unit": "x real time",
+      "why": "a 10-minute film renders in 10 minutes or less"
+    },
+    "proxy_realtime": {
+      "min": 2.0,
+      "unit": "x real time",
+      "why": "an hour of footage gets its proxies in 30 minutes"
+    },
+    "photo_seconds": {
+      "max": 5.0,
+      "unit": "s per 24 MP photo",
+      "why": "a 200-photo shoot exports in under 17 minutes"
+    },
+    "free_memory_gb": {
+      "min": 4.0,
+      "unit": "GB free at rest",
+      "why": "room for a render, the photo engine and the app"
+    },
+    "free_disk_percent": {
+      "min": 20.0,
+      "unit": "% free",
+      "why": "room for a shoot plus its exports and backups"
+    },
+    "disk_write_mb_s": {
+      "min": 200.0,
+      "unit": "MB/s",
+      "why": "copying a card and writing renders without waiting"
+    }
+  }
+}

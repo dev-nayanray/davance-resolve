@@ -15,6 +15,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from app.auth.service_token import require_service_token, service_token_ok
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -510,8 +511,7 @@ class ControllerHeartbeatResponse(BaseModel):
 
 
 def _require_service_token(x_service_token: Optional[str]) -> None:
-    settings = get_settings()
-    if not x_service_token or x_service_token != settings.CONTROLLER_SERVICE_TOKEN:
+    if not service_token_ok(x_service_token):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid service token")
 
 
@@ -519,7 +519,7 @@ class ControllerHeartbeatRequest(BaseModel):
     status: Dict[str, Any] = Field(default_factory=dict)
 
 
-@controller_router.post("/heartbeat", response_model=ControllerHeartbeatResponse)
+@controller_router.post("/heartbeat", response_model=ControllerHeartbeatResponse, dependencies=[Depends(require_service_token)])
 def controller_heartbeat_report(
     req: ControllerHeartbeatRequest,
     x_service_token: Optional[str] = Header(default=None),
@@ -543,7 +543,7 @@ def controller_heartbeat_report(
     return _heartbeat_response(db, verified=bool(req.status.get("verified")))
 
 
-@controller_router.get("/heartbeat", response_model=ControllerHeartbeatResponse)
+@controller_router.get("/heartbeat", response_model=ControllerHeartbeatResponse, dependencies=[Depends(require_service_token)])
 def controller_heartbeat(
     x_service_token: Optional[str] = Header(default=None),
     db: Session = Depends(get_db),
@@ -599,7 +599,7 @@ class ControllerResultRequest(BaseModel):
     duration_ms: int = 0
 
 
-@controller_router.get("/pending_commands", response_model=PendingCommandsResponse)
+@controller_router.get("/pending_commands", response_model=PendingCommandsResponse, dependencies=[Depends(require_service_token)])
 def controller_pending_commands(
     x_service_token: Optional[str] = Header(default=None),
     x_controller_id: Optional[str] = Header(default=None),
@@ -620,7 +620,7 @@ def controller_pending_commands(
     return PendingCommandsResponse(commands=[PendingCommand(**claimed)])
 
 
-@controller_router.post("/result", status_code=status.HTTP_201_CREATED)
+@controller_router.post("/result", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_service_token)])
 def controller_submit_result(
     result: ControllerResultRequest,
     x_service_token: Optional[str] = Header(default=None),

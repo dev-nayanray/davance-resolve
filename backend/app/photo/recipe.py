@@ -102,13 +102,28 @@ def cdl_strings(cdl: Dict[str, Any]) -> Dict[str, str]:
 # ─── Local rendering ────────────────────────────────────────────────────────
 
 
+LUMA = np.array([0.2126, 0.7152, 0.0722], np.float32)
+
+
 def apply_cdl(rgb: np.ndarray, cdl: Dict[str, Any]) -> np.ndarray:
+    """Slope, offset, power, then saturation around luma. Works in place on one new array (Phase 12: a 24 MP photo
+    needed about four full-size temporary copies); the arithmetic and its order are unchanged, so is the result."""
     slope = np.array(cdl["slope"], np.float32)
     offset = np.array(cdl["offset"], np.float32)
     power = np.array(cdl["power"], np.float32)
-    out = np.clip(rgb * slope + offset, 0.0, 1.0) ** power
-    y = (out * np.array([0.2126, 0.7152, 0.0722], np.float32)).sum(axis=2, keepdims=True)
-    return np.clip(y + float(cdl["saturation"]) * (out - y), 0.0, 1.0)
+    out = rgb * slope
+    out += offset
+    np.clip(out, 0.0, 1.0, out=out)
+    np.power(out, power, out=out)
+    y = out[..., 0] * LUMA[0]
+    y += out[..., 1] * LUMA[1]
+    y += out[..., 2] * LUMA[2]
+    y = y[..., None]
+    out -= y
+    out *= np.float32(cdl["saturation"])
+    out += y
+    np.clip(out, 0.0, 1.0, out=out)
+    return out
 
 
 def look_cdl(name: str) -> Dict[str, Any]:

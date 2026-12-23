@@ -17,7 +17,7 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 | 9 Agents 10–12 | `phase/09-agents-10-12` | **Acceptance passed on test clips** (keyword search volumes, analytics, real AI wording, real platform upload, Docker, CI not verified) | [phase-09/REPORT.md](phase-09/REPORT.md) |
 | 10 Photo agents 13–18 | `phase/10-photo-agents` | **Acceptance passed on generated photos against the Resolve stand-in**; your 16 photos run locally, unchanged (real Resolve, RAW, faces, Docker, CI not verified) | [phase-10/REPORT.md](phase-10/REPORT.md) |
 | 11 Integration | `phase/11-integration` | **Acceptance passed**: documentary and photo project from brief to approved delivery in all four modes, alone and together, through power, network, disk and Resolve failures (stand-in documentary, stand-in Resolve, priced stand-in provider) | [phase-11/REPORT.md](phase-11/REPORT.md) |
-| 12 Optimization and deployment | | Next | |
+| 12 Optimization and deployment | `phase/12-optimization-deployment` | **Phase tests passed**: benchmark on this PC, security review, full restore on a clean folder; final acceptance (blueprint Part 9): 13 of 17 met, the rest wait for the Mac mini, the Sendai sample, an AI provider and your sign-off | [phase-12/REPORT.md](phase-12/REPORT.md) |
 
 ## Phase 1 items
 
@@ -204,6 +204,19 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 - [ ] Docker stack started with the changes: NOT VERIFIED (database not backed up yet)
 - [ ] GitHub CI run: NOT VERIFIED (billing lock)
 
+## Phase 12 items
+
+- [x] Benchmark command (render, proxy, photo, disk, database, step times, AI spending); run on this PC; no hardware advice from a PC that is not the Mac mini
+- [x] Memory: in-place colour and save, 24 MP photo peak about 1,190 to about 740 MB, pictures identical; "out of memory" said plainly and waits for you
+- [x] Storage report: sizes, largest files, free space, what could be cleaned with the reason; never deletes
+- [x] Security review: every route checked without credentials; machine token checked first and in constant time (fixed); production refuses open CORS and insecure cookies; pip-audit and npm audit
+- [x] Backup with the project files, restore into a new database and a new empty folder; full drill with the app started on the restored copy
+- [x] User guide, developer guide, maintenance schedule; deployment guide updated
+- [ ] The benchmark on the Mac mini, with the targets: NOT RUN (the Mac mini; decision 4)
+- [ ] Final acceptance (blueprint Part 9): 13 of 17 met; real Resolve, real AI, the Sendai sample, and your sign-off are open
+- [ ] Docker stack started with the changes: NOT VERIFIED (database not backed up yet)
+- [ ] GitHub CI run: NOT VERIFIED (billing lock)
+
 ## Decisions needed from you
 
 1. Is there real data in the Docker database? If yes, may I back it up (with the new `scripts.backup` command) before Docker is touched?
@@ -223,3 +236,5 @@ anything that could not be tested is listed as NOT VERIFIED in that phase's repo
 15. An analytics connection (for example YouTube Analytics, which needs access to your channel) for performance and engagement: yes or no. (Phase 9)
 16. A few RAW files from each of your cameras, for the RAW check. (Phase 10)
 17. ~~May I download the free YuNet face model?~~ Approved and installed on this PC; set `PHOTO_FACE_MODEL` on the Mac mini too. (Phase 10)
+18. Your sign-off on the final acceptance (blueprint Part 9), once the open criteria are closed. (Phase 12)
+19. The benchmark targets in phase-12/REPORT.md are assumptions: change any you disagree with before the Mac mini run. (Phase 12)

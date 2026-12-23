@@ -53,7 +53,10 @@ def save_image(rgb: np.ndarray, path: str, *, alpha: Optional[np.ndarray] = None
             raise PhotoEngineError(f"could not write {os.path.basename(path)}")
         return {"path": path, "format": fmt, "bit_depth": 16, "icc_profile": False,
                 "note": "16-bit files are written without an ICC profile by the local engine"}
-    img8 = (np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8)
+    img8 = np.clip(rgb, 0, 1)  # one working copy, scaled in place (same arithmetic, less memory; Phase 12)
+    img8 *= 255
+    img8 += 0.5
+    img8 = img8.astype(np.uint8)
     image = Image.fromarray(img8, "RGB")
     if alpha is not None:
         image.putalpha(Image.fromarray((np.clip(alpha, 0, 1) * 255 + 0.5).astype(np.uint8), "L"))

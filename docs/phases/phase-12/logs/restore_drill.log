@@ -1,0 +1,51 @@
+20:50:24 1. clean copy of the code: 565 files, no database, no media
+20:50:25 $ python -m scripts.backup --database-url postgresql+psycopg://postgres:@127.0.0.1:2174/p12_source --out <scratch>\p12drill\backups --with-media  -> exit 0
+    backup written to <scratch>\p12drill\backups\davance-20261223-145024
+      schema 0014_photo_pipeline, 23 tables, 3625 rows
+      media: {'files': 7, 'missing': 0, 'checksum_mismatches': 0, 'verified': False}
+      files copied: 71 (92.8 MB) from 2 places; registered but not found: 0
+20:50:25 2. backup davance-20261223-145024: 3625 rows in 23 tables, 71 files (92.8 MB)
+20:50:26 $ python -m scripts.restore <scratch>\p12drill\backups\davance-20261223-145024 --target-url postgresql+psycopg://postgres:@127.0.0.1:2174/p12_restored --media-to <scratch>\p12drill\new_machine\projects  -> exit 0
+    {
+      "ok": true,
+      "schema_revision": {
+        "backup": "0014_photo_pipeline",
+        "restored": "0014_photo_pipeline"
+      },
+      "tables_checked": 23,
+      "rows_restored": 3625,
+      "differences": {},
+      "media_files_present": "7 of 7",
+      "media_restore": {
+        "folder": "<scratch>\\p12drill\\new_machine\\projects",
+        "copied": 71,
+        "copy_mismatches": [],
+        "moved": [
+          {
+            "from": "<scratch>\\p11live\\run4\\documentary",
+            "to": "<scratch>\\p12drill\\new_machine\\projects\\documentary"
+          },
+          {
+            "from": "<scratch>\\p11live\\run4\\photos",
+            "to": "<scratch>\\p12drill\\new_machine\\projects\\photos"
+          }
+        ],
+        "paths_rewritten": 52,
+        "old_paths_left": 0,
+        "tables_without_key": [],
+        "not_in_backup": [],
+        "project_folders": 2,
+        "project_folders_missing": [],
+        "files_checked": 7,
+        "files_missing": [],
+        "checksum_mismatches": []
+      }
+    }
+    <scratch>\p12drill\clean_checkout\backend\app\ops\backups.py:315: SAWarning: Cannot correctly sort tables; there are unresolvable cycles between tables "agent_outputs, tasks", which is usually caused by mutually dependent foreign key constraints.  Foreign key constraints involving these tables will not be considered; this warning may raise an error in a future release.
+      for table in metadata.sorted_tables:
+20:50:26 3. restore ok=True: 3625 rows, differences {}, schema {'backup': '0014_photo_pipeline', 'restored': '0014_photo_pipeline'}; files checked 7, missing 0, checksum mismatches 0, paths rewritten 52, old paths left 0
+20:50:26 4. moved 2 original project folders away
+20:50:29 5. the app on the restored copy, through the API as the owner:
+20:50:29    Phase 11 Run4 Photos: {"status": "COMPLETED", "source_status": "COMPLETED", "tasks": 12, "source_tasks": 12, "steps_done": 12, "source_approvals": 3, "approvals_api": 3, "root_is_new": true, "delivery_zip": {"status": 200, "bytes": 756217, "sha256_matches_backup": true}}
+20:50:29    Phase 11 Run4 Documentary: {"status": "COMPLETED", "source_status": "COMPLETED", "tasks": 24, "source_tasks": 24, "steps_done": 24, "source_approvals": 7, "approvals_api": 7, "root_is_new": true, "renders": {"completed": 2, "downloaded_and_checksum_ok": 2}}
+20:50:29 DRILL PASSED

@@ -1,0 +1,10 @@
+disk C:: 44.4 GB free of 422.6 GB (10.5 %)
+projects: 2, 88.5 MB in all; could be cleaned: 7.5 MB
+- Phase 11 Run4 Documentary (COMPLETED): 85.0 MB in 46 files; 06_AI_Assets 36.1 MB, 09_Exports 25.1 MB, 13_Reports 9.7 MB, 11_SEO_Package 9.7 MB
+    could be cleaned: 2.1 MB <scratch>\p11live\run4\documentary\08_Proxy_Media (proxies of a finished project; they can be made again from the originals)
+    could be cleaned: 3.3 MB <scratch>\p11live\run4\documentary\09_Exports\phase-11-run4-documentary\phase-11-run4-documentary_v01_youtube_16x9.mp4 (a render that ended FAILED; never delivered)
+    could be cleaned: 1.8 MB <scratch>\p11live\run4\documentary\09_Exports\phase-11-run4-documentary\phase-11-run4-documentary_v02_youtube_16x9.mp4 (a render that ended FAILED; never delivered)
+    could be cleaned: 282.8 KB <scratch>\p11live\run4\documentary\09_Exports\phase-11-run4-documentary\phase-11-run4-documentary_v03_youtube_16x9.mp4 (a render that ended FAILED; never delivered)
+    could be cleaned: 29.5 KB <scratch>\p11live\run4\documentary\09_Exports\phase-11-run4-documentary\phase-11-run4-documentary_v04_youtube_16x9.mp4 (a render that ended FAILED; never delivered)
+- Phase 11 Run4 Photos (COMPLETED): 3.4 MB in 25 files; 08_Proxy_Media 1.2 MB, 09_Exports 779.6 KB, 14_Archive 738.5 KB, 04_Images 728.9 KB
+Nothing was deleted. Cleaning is your decision.

@@ -203,6 +203,11 @@ def _validate_production_secrets(settings: Settings) -> None:
         errors.append(f"CONTROLLER_SERVICE_TOKEN is too short ({len(settings.CONTROLLER_SERVICE_TOKEN)} chars) — use 32+ chars")
     if settings.DATABASE_URL.startswith("sqlite"):
         errors.append("DATABASE_URL is SQLite — use PostgreSQL in production")
+    # Phase 12 security review: sign-in cookies are sent with cross-site requests from the listed origins.
+    if any(origin == "*" or "*" in origin for origin in settings.cors_origins_list):
+        errors.append("CORS_ORIGINS contains '*' — list the dashboard's own address(es); any site could act as you")
+    if settings.AUTH_COOKIE_SECURE is False:
+        errors.append("AUTH_COOKIE_SECURE is false — the sign-in cookie must only travel over HTTPS in production")
     if errors:
         import sys
         print("\n" + "=" * 60, file=sys.stderr)

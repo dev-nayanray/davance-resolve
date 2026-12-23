@@ -138,16 +138,25 @@ from writes by processing code. Verify this with a real project before Gate A.
 
 ## 7. Backup and restore
 
-PostgreSQL backup example:
+Use the checked commands (Phase 3, with files since Phase 12). They write a manifest with every table's row count,
+the schema version and every file's checksum:
 
 ```bash
-docker compose exec -T postgres pg_dump -U davance -d davance -Fc > davance.dump
+cd backend
+python -m scripts.backup --out /backups --with-media      # database + every project folder
+python -m scripts.restore /backups/davance-YYYYMMDD-HHMMSS \
+    --target-url postgresql+psycopg://davance@localhost:5432/davance_restored \
+    --media-to /restore/projects                          # a NEW database and a NEW, empty folder
 ```
 
-Restore into a disposable database first and verify Alembic version, row
-counts, JSONB values, and constraints before any production restore. CI tests
-dump/restore mechanics against PostgreSQL 16; scheduled production backups
-and monitoring still require target-host verification.
+The restore never writes over data. It refuses a database that has tables, and a folder that has files. It then:
+- points every stored path at the new folder;
+- checks every file against its checksum;
+- prints a report (`ok` only if every row, the schema and every file match).
+
+Phase 12 ran this as a full drill: from a clean copy of the code, into a new database and folder, with the app
+started on the restored copy (`docs/phases/phase-12/REPORT.md`). Stop the workers during a backup with
+`--with-media`, so no file changes while it is copied. The schedule is in [MAINTENANCE.md](MAINTENANCE.md).
 
 Resolve `.drp` backups are created before critical controller commands and
 verified non-empty by the adapter, but workstation behavior remains
